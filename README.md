@@ -256,7 +256,7 @@ The last row is a public directory: anybody who can reach the page can scan anyb
 | `GOSINT_PUBLISH` | Comma separated logins that may be stored and published. Empty or unset stores **nothing at all** |
 | `GOSINT_PUBLISH_ALL` | `1` stores **and publishes** every finished scan instead of only the named ones: the cover lists each one and its page asks to be indexed, so a visitor who scans somebody has made a page about them that anybody can find. `quiet` stores every scan and publishes none, which is a page at its own address carrying `noindex` and on no list |
 | `GOSINT_HOSTED_WRITE` | `1` lets a scan the **browser** carried between steps be stored. Off unless set, and no longer needed for the ordinary case: see "where a running scan keeps its report" below |
-| `GOSINT_ADMIN_TOKEN` | The bearer token the operator's own routes ask for: `DELETE /api/stored?login=<login>`, which removes an account and every scan of it, and `GET /api/stored?recent=1`, which lists what this deployment has scanned lately. With no token configured both refuse everything |
+| `GOSINT_ADMIN_TOKEN` | The bearer token `DELETE /api/stored?login=<login>` asks for, which removes an account and its scan. With no token configured that route refuses everything |
 | `GOSINT_CLAIM` | `1` lets an account publish its own page by proving it holds the login, as below. Off unless set, so a deployment that wants only the hand written list keeps exactly today's behaviour |
 | `GOSINT_CONTACT` | Who to write to about a page on this deployment. Claiming needs it and is off without it: a page published at an account's request is largely about other people, and they are owed an address |
 | `GOSINT_STORE_MAX_MB` | The most megabytes of stored reports the store may hold. Unset is 384, which fits about a thousand accounts and is a safe share of the gigabyte a small managed plan gives. `0` turns the ceiling off, for a database whose size is looked after elsewhere |
@@ -268,14 +268,6 @@ A scan that could not be stored is still a scan. It comes back to the visitor wi
 Reading what is kept: `/{login}` is the account's scan, and `GET /api/stored` lists the published accounts. **One account is one scan.** A write replaces what was there, so there is no history to page through here and no second scan to address. The local store is the other thing: `gosint runs` lists every scan your own machine has kept and `gosint diff` compares two of them, and none of that is touched by what a deployment keeps.
 
 **Every time this page shows is UTC, and says so.** Not the reader's own clock, which is friendlier for a calendar and wrong here: every timestamp inside a report is UTC, because GitHub stamps them that way and the collectors keep them that way, right down to the contribution calendar counting days by the UTC date. A page that rendered the scan's own date locally would put two zones in one document and mark neither, so a reader in Hanoi would read a seven hour gap between "scanned 23:35" and a commit at 16:35 that is not there.
-
-#### What the operator can see, and nobody else
-
-`GET /api/stored?recent=1`, with `Authorization: Bearer <GOSINT_ADMIN_TOKEN>`, lists the accounts scanned on this deployment, most recently scanned first. The cover has the same listing behind a field for that token, held for the tab only and never offered a "keep it on this device": it is the credential that also removes pages.
-
-It is behind the token on purpose, and the reason is not that the rows are secret. Each row is a login and a date. What the listing as a whole says is **who has been looked into here**, which is in no report and which nobody being scanned agreed to. `GOSINT_PUBLISH_ALL` deliberately stores a scan without listing it, so that an account nobody chose to publish has a page at its own address and appears on no public list; a public version of this listing would undo exactly that. The public listing is the other one, `GET /api/stored`, and it still shows published accounts only.
-
-It is ordered by when each scan **finished**, read from the scans themselves, and deliberately not by `profiles.updated_at`: that column moves when a page is published as well as when a scan is saved, so ordering by it would float an account to the top because somebody published a scan from last week.
 
 `gosint publish <user>` pushes the newest scan held on your machine to that database and marks its page as published; `gosint publish --remove <user>` deletes the account and every scan of it. It reads `GOSINT_DATABASE_URL` from the environment and says so plainly when none is set.
 

@@ -11,7 +11,7 @@
 
 import { escapeHtml, num, when } from "./format";
 import { isUsername } from "./scan";
-import type { PublishedProfile, RecentAccount, StoredScan } from "./types";
+import type { PublishedProfile, StoredScan } from "./types";
 
 /**
  * Reads /{login} out of a path, and returns null for every other path.
@@ -133,65 +133,6 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
       ${num(profiles.length)} ${profiles.length === 1 ? "account has" : "accounts have"} a scan kept here and
       published at an address of its own. Each one is a scan as it stood on its date, not the account as it is now.
-    </p>
-    <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
-}
-
-/* ------------------------------------- what this deployment has scanned --- */
-
-/**
- * The listing of accounts scanned here lately, for whoever runs the
- * deployment.
- *
- * It is drawn apart from publishedList and worded so the two can never be
- * read as one. That one is the public list of accounts with a page here; this
- * one says who has been looked into, which is not in any report and which the
- * server hands over only against the deployment's own token. A row for an
- * account nobody published is a row only the operator sees, and the listing
- * says so rather than leaving it to be noticed.
- */
-export function recentList(accounts: readonly RecentAccount[]): string {
-  const rows = (accounts ?? [])
-    .filter((a) => a && isUsername(a.login ?? ""))
-    .map((a) => {
-      const href = profileHref(a.login);
-      if (!href) return "";
-      const date = when(a.last_scanned) || when(a.last_stored) || "at an unrecorded time";
-      const name = a.display_name
-        ? `<span class="min-w-0 truncate text-ink-soft">${escapeHtml(a.display_name)}</span>`
-        : "";
-      // What the operator needs at a glance: whether this page is one the
-      // world can find, and how much history is behind it.
-      const marks = [
-        a.published ? "published" : "not listed",
-        a.scans > 1 ? `${num(a.scans)} scans` : "",
-      ]
-        .filter(Boolean)
-        .join(", ");
-      return `<li class="border-b border-rule-soft">
-        <a class="stored-run" href="${escapeHtml(href)}">
-          <span class="flex min-w-0 items-baseline gap-2">
-            <span class="data min-w-0 truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(a.login)}</span>
-            ${name}
-          </span>
-          <span class="flex min-w-0 shrink-0 items-baseline gap-2 text-ink-soft">
-            <span class="truncate text-sm">${escapeHtml(marks)}</span>
-            <span class="shrink-0">${escapeHtml(date)}</span>
-          </span>
-        </a>
-      </li>`;
-    })
-    .join("");
-  if (!rows) {
-    return `<p class="mt-2 text-sm leading-relaxed text-ink-soft">
-      This deployment is holding no scans yet.
-    </p>`;
-  }
-  return `<p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      ${num(accounts.length)} ${accounts.length === 1 ? "account" : "accounts"}, most recently scanned first, by
-      when the scan itself finished and not by when it reached this deployment. Every time on this page is UTC.
-      An account marked <span class="font-medium">not listed</span> has a page at its own address that asks not
-      to be indexed and is on no public list: this listing is the only place it appears, and it is yours alone.
     </p>
     <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
 }

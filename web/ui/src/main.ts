@@ -15,14 +15,11 @@ import {
   fetchRuns,
   claim,
   finishHosted,
-  fetchRecent,
   fetchStored,
-  loadOwnerToken,
   loadToken,
   scanHosted,
   scanLocal,
   stepHosted,
-  storeOwnerToken,
   storeToken,
 } from "./api";
 import type { ScanProgress } from "./api";
@@ -34,10 +31,10 @@ import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { missingNote, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
+import { missingNote, publishedList, setRobots, storedAddress, storedNote } from "./stored";
 import { SECTIONS, gapCount, kindOf, renderRepoHistory, renderSection, sectionByKey } from "./views";
 import type { Layout } from "./views";
-import type { Changes, Meta, QuotaBucket, RecentAccount, RepoHistory, Report, StoredScan } from "./types";
+import type { Changes, Meta, QuotaBucket, RepoHistory, Report, StoredScan } from "./types";
 
 interface State {
   meta: Meta;
@@ -299,12 +296,10 @@ function mountCover(): void {
       </aside>
       </div>
 
-      <section id="owner" class="mt-12 max-w-[42rem] border-t border-rule-soft pt-8" aria-labelledby="owner-title"></section>
     </main>
   </div>`;
 
   drawClaim();
-  drawOwner();
 
   const form = byId<HTMLFormElement>("cover-form");
   form?.addEventListener("submit", (event) => {
@@ -436,84 +431,6 @@ async function showPublished(): Promise<void> {
   if (!box || profiles.length === 0) return;
   box.innerHTML = publishedList(profiles);
   box.hidden = box.innerHTML === "";
-}
-
-/* --------------------------------------------- the operator's own listing --- */
-
-/**
- * What this deployment has scanned lately, shown only to whoever runs it.
- *
- * It is on the cover rather than at an address of its own because it is a
- * glance and not a page, and because there is nothing to link to: the token
- * is what makes it appear, and nothing about it is in the address.
- *
- * The token is held for this tab alone and never offered a "keep it on this
- * device": it removes pages and reads who has been looked into here, so it
- * is a worse thing to leave behind than the read only GitHub token beside it.
- */
-let ownerAccounts: RecentAccount[] | null = null;
-let ownerError = "";
-
-function drawOwner(): void {
-  const box = byId("owner");
-  if (!box) return;
-  const held = loadOwnerToken();
-  const list = ownerAccounts ? recentList(ownerAccounts) : "";
-  const problem = ownerError
-    ? `<p class="mt-3 text-sm text-alert" role="alert">${escapeHtml(ownerError)}</p>`
-    : "";
-  box.innerHTML = `<details id="owner-details" class="group" ${ownerAccounts || ownerError ? "open" : ""}>
-    <summary id="owner-title" class="cursor-pointer text-sm font-medium">Scanned on this deployment</summary>
-    <p class="mt-1 max-w-[60ch] text-sm leading-relaxed text-ink-soft">
-      For whoever runs this deployment. It lists every account scanned here, including the ones that
-      are kept without being published, so it is not shown to visitors and is not a public page. Paste
-      this deployment's own token to read it.
-    </p>
-    <form id="owner-form" class="mt-3 flex flex-wrap items-center gap-2" novalidate>
-      <label for="owner-token" class="sr-only">This deployment's token</label>
-      <input id="owner-token" name="owner-token" type="password" autocomplete="off"
-        spellcheck="false" placeholder="deployment token"
-        class="min-w-0 flex-1 border-b border-rule bg-transparent py-1 font-mono text-sm outline-none focus:border-signal"
-        value="${escapeHtml(held)}">
-      <button id="owner-read" type="submit" class="btn">Show</button>
-      ${held ? `<button id="owner-forget" type="button" class="btn">Forget it</button>` : ""}
-    </form>
-    ${problem}
-    ${list}
-  </details>`;
-
-  byId<HTMLFormElement>("owner-form")?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    void showRecent();
-  });
-  byId("owner-forget")?.addEventListener("click", () => {
-    storeOwnerToken("");
-    ownerAccounts = null;
-    ownerError = "";
-    drawOwner();
-  });
-}
-
-async function showRecent(): Promise<void> {
-  const field = byId<HTMLInputElement>("owner-token");
-  const token = field?.value.trim() ?? "";
-  if (!token) {
-    ownerError = "This needs the deployment's own token.";
-    ownerAccounts = null;
-    drawOwner();
-    return;
-  }
-  try {
-    ownerAccounts = await fetchRecent(token);
-    ownerError = "";
-    // Kept only once it is known to work, so a mistyped token is not held on
-    // to for the rest of the visit.
-    storeOwnerToken(token);
-  } catch (error) {
-    ownerAccounts = null;
-    ownerError = error instanceof Error ? error.message : String(error);
-  }
-  drawOwner();
 }
 
 /**

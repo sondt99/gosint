@@ -563,7 +563,7 @@ function gridCells(cell: HTMLElement): HTMLElement[] {
   return Array.from(cell.parentElement?.querySelectorAll<HTMLElement>(".heat-cell") ?? []);
 }
 
-function show(target: HTMLElement, x: number, y: number): void {
+function show(target: Element & HTMLOrSVGElement, x: number, y: number): void {
   if (!bubble) {
     bubble = document.createElement("div");
     bubble.className = "chart-tip";
@@ -594,8 +594,13 @@ function hide(): void {
  * the table below already says.
  */
 export function wireCharts(root: HTMLElement): void {
+  // Element and not HTMLElement: the calendar's days are SVG rects, which
+  // are Elements and are not HTMLElements, so a check for the second is a
+  // check the whole calendar fails.
   const marked = (node: EventTarget | null) =>
-    node instanceof HTMLElement ? (node.closest("[data-tip-value]") as HTMLElement | null) : null;
+    node instanceof Element
+      ? (node.closest("[data-tip-value]") as (Element & HTMLOrSVGElement) | null)
+      : null;
 
   root.addEventListener("pointermove", (event) => {
     const target = marked(event.target);
@@ -609,8 +614,9 @@ export function wireCharts(root: HTMLElement): void {
     const box = target.getBoundingClientRect();
     show(target, box.left + box.width / 2, box.top);
     // Whichever cell holds focus is the one Tab comes back to, so leaving
-    // the grid and returning does not lose the reader's place.
-    if (target.classList.contains("heat-cell")) {
+    // the grid and returning does not lose the reader's place. Only the
+    // rhythm grid has that behaviour, and only its cells are HTMLElements.
+    if (target instanceof HTMLElement && target.classList.contains("heat-cell")) {
       for (const cell of gridCells(target)) cell.tabIndex = cell === target ? 0 : -1;
     }
   });
@@ -723,6 +729,12 @@ export function calendarGrids(report: Report): CalendarGrid[] {
 }
 
 const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+/** A day as a reader says it: "Wednesday, 12 Nov 2026". */
+function longDay(at: Date): string {
+  return `${DAY_LONG[at.getUTCDay()]}, ${at.getUTCDate()} ${MONTH_SHORT[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+}
 
 /** Draws one year as the grid of squares. */
 export function calendarGrid(grid: CalendarGrid): string {
@@ -758,11 +770,14 @@ export function calendarGrid(grid: CalendarGrid): string {
     // The same four step ramp the rhythm grid uses, by the same data-l
     // convention, so the page has one heat scale and not two that drift.
     const fill = read ? `class="cal-day" data-l="${step}"` : `class="cal-day cal-unread"`;
-    const title = read
-      ? `${count === 1 ? "1 contribution" : `${num(count)} contributions`} on ${date}`
-      : `${date} was not read by this scan`;
+    // The page's own tooltip and not an SVG <title>: a title is a native
+    // tooltip a second late and unstyled, and this grid is the one place a
+    // reader needs the exact number of a day they are pointing at.
+    const value = read
+      ? `${num(count)} ${count === 1 ? "contribution" : "contributions"}`
+      : "not read by this scan";
     squares.push(
-      `<rect x="${column * DAY_STEP}" y="${row * DAY_STEP}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2" ${fill}><title>${title}</title></rect>`,
+      `<rect x="${column * DAY_STEP}" y="${row * DAY_STEP}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2" ${fill}${tip(value, longDay(at))}></rect>`,
     );
   }
 

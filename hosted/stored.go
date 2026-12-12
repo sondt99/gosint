@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -130,9 +129,6 @@ type scanStore interface {
 	// that was not written down is still a read.
 	MarkRead(ctx context.Context, in pgstore.ScanInfo) error
 	ListProfiles(ctx context.Context, limit int, publishedOnly bool) ([]pgstore.Profile, error)
-	// RecentlyScanned is the operator's listing, and is never served to a
-	// visitor: see storedRecent.
-	RecentlyScanned(ctx context.Context, limit int) ([]pgstore.Recent, error)
 	Delete(ctx context.Context, login string) error
 }
 
@@ -396,7 +392,6 @@ type StoredList struct {
 //
 //	GET    /api/stored                      the accounts this deployment publishes
 //	GET    /api/stored?login=<login>        the stored scan of that account
-//	GET    /api/stored?recent=1             what this deployment has scanned lately, for its operator
 //	DELETE /api/stored?login=<login>        removes the account and its scan
 //
 // Nothing here spends GitHub quota, so nothing here is charged against the
@@ -419,13 +414,6 @@ func Stored(w http.ResponseWriter, r *http.Request) {
 }
 
 func storedRead(w http.ResponseWriter, r *http.Request) {
-	// Asked for before the login, because it is a listing and not a lookup,
-	// and because it is the one route here that is not public: see
-	// storedRecent.
-	if r.URL.Query().Has("recent") {
-		storedRecent(w, r)
-		return
-	}
 	login := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("login"), "@"))
 	if login == "" {
 		storedProfiles(w, r)
@@ -631,93 +619,19 @@ func storedProfiles(w http.ResponseWriter, r *http.Request) {
 // id for up to ten minutes. That is the price of the whole of issue #45, it
 // is written down in the README, and it is why those numbers are minutes and
 // not hours.
-// ownerAsking reports whether a request carries the deployment's own token.
-// It writes its own refusal and returns false when it does not.
-//
-// `what` names the thing being asked for, so a refusal says which route
-// turned it down rather than making the reader guess. Nothing here is
-// cached by the edge: an answer to a request carrying an Authorization
-// header is not, and every caller sends no-store besides.
-func ownerAsking(w http.ResponseWriter, r *http.Request, what string) bool {
+func storedRemove(w http.ResponseWriter, r *http.Request) {
 	want := strings.TrimSpace(os.Getenv(adminTokenVar))
 	if want == "" {
 		// Not "unauthorized": there is no token that would work, and saying
 		// so saves whoever is asking from trying to find one.
-		fail(w, http.StatusForbidden, what+" is not configured on this deployment")
-		return false
+		fail(w, http.StatusForbidden, "removal is not configured on this deployment")
+		return
 	}
 	got := strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(r.Header.Get("Authorization")), "Bearer "))
 	// Constant time, so the answer cannot be used to read the token back one
 	// character at a time.
 	if subtle.ConstantTimeCompare([]byte(got), []byte(want)) != 1 {
-		fail(w, http.StatusUnauthorized, what+" needs the deployment's own token")
-		return false
-	}
-	return true
-}
-
-// storedRecent answers what this deployment has scanned lately, to whoever
-// runs it and to nobody else.
-//
-// Why it is behind the token at all, when every fact in it is a login and a
-// date: the listing says who has been looked into here. An account kept under
-// GOSINT_PUBLISH_ALL is stored without being listed on purpose, so that
-// somebody nobody chose to publish stays unlisted, and a public version of
-// this would undo exactly that half of the decision. It would also publish
-// something no report contains and nobody consented to, which is that a
-// particular account was the subject of somebody's interest.
-//
-// The public listing is the other one, storedProfiles, and it still shows
-// published accounts only.
-func storedRecent(w http.ResponseWriter, r *http.Request) {
-	if !ownerAsking(w, r, "the listing of recent scans") {
-		return
-	}
-	limit := 10
-	if raw := strings.TrimSpace(r.URL.Query().Get("limit")); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n <= 0 {
-			fail(w, http.StatusBadRequest, "limit must be how many accounts to list")
-			return
-		}
-		limit = n
-	}
-
-	s, err := storeFor(r.Context())
-	if err != nil {
-		if storingOff(err) {
-			// A deployment that keeps nothing has scanned nobody it still
-			// holds, which is an empty list and not a failure.
-			writeJSON(w, RecentScans{Mode: "stored", Accounts: []pgstore.Recent{}})
-			return
-		}
-		fail(w, http.StatusServiceUnavailable, "the store for kept scans could not be reached: "+pgstore.Safe(err))
-		return
-	}
-	ctx, cancel := context.WithTimeout(r.Context(), storedTimeout)
-	defer cancel()
-	accounts, err := s.RecentlyScanned(ctx, limit)
-	if err != nil {
-		fail(w, http.StatusServiceUnavailable, "the recent scans could not be listed: "+pgstore.Safe(err))
-		return
-	}
-	if accounts == nil {
-		accounts = []pgstore.Recent{}
-	}
-	// Never cached, by this handler and by the edge: it is the one answer
-	// here that is not a public document.
-	cacheAs(w, freshNever)
-	writeJSON(w, RecentScans{Mode: "stored", Accounts: accounts})
-}
-
-// RecentScans is the listing of what this deployment has scanned lately.
-type RecentScans struct {
-	Mode     string           `json:"mode"`
-	Accounts []pgstore.Recent `json:"accounts"`
-}
-
-func storedRemove(w http.ResponseWriter, r *http.Request) {
-	if !ownerAsking(w, r, "removal") {
+		fail(w, http.StatusUnauthorized, "removal needs the deployment's own token")
 		return
 	}
 	login := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("login"), "@"))
