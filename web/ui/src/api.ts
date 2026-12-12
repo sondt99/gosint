@@ -320,6 +320,13 @@ export class StepError extends Error {
     readonly status: number,
     /** The server's own name for the refusal, when it gave one. */
     readonly code = "",
+    /**
+     * Where the run actually is, on the one refusal that says so. A page
+     * reloaded while a step was in flight comes back believing the run is
+     * behind where the server took it, and this is the number that lets it
+     * carry on rather than give the run up.
+     */
+    readonly step = -1,
   ) {
     super(message);
     this.name = "StepError";
@@ -544,16 +551,19 @@ export async function stepHosted(req: StepRequest): Promise<StepResult> {
     );
   }
 
-  let body: Partial<StepResult> & { error?: string; code?: string };
+  let body: Partial<StepResult> & { error?: string; code?: string; step?: number };
   try {
-    body = (await res.json()) as Partial<StepResult> & { error?: string; code?: string };
+    body = (await res.json()) as Partial<StepResult> & { error?: string; code?: string; step?: number };
   } catch {
     if (signal.aborted) throw new ScanCancelled();
     // No JSON means the answer came from the platform in front of the server,
     // not from the server, so the status is all there is to go on.
     throw new StepError(platformReason(res.status), res.status);
   }
-  if (!res.ok) throw new StepError(body.error ?? `the server answered ${res.status}`, res.status, body.code ?? "");
+  if (!res.ok) {
+    const ahead = typeof body.step === "number" && Number.isSafeInteger(body.step) ? body.step : -1;
+    throw new StepError(body.error ?? `the server answered ${res.status}`, res.status, body.code ?? "", ahead);
+  }
   if (!body.report) throw new StepError("the server returned no report", res.status);
   return body as StepResult;
 }

@@ -2,8 +2,10 @@ package hosted
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -209,7 +211,20 @@ func (rs *runState) seed(w http.ResponseWriter, r *http.Request, target string, 
 		// The caller is asking for a collector this run has already been
 		// past. Running it would be work the page cannot use and a report
 		// going backwards, so it is refused rather than quietly repeated.
-		fail(w, http.StatusConflict, "that part of this scan has already been run")
+		//
+		// The refusal says where the run actually is, because the ordinary
+		// way to arrive here is not a mistake: a page reloaded while a step
+		// was in flight comes back believing the run is one behind where the
+		// server took it, and that server finished the step after the page
+		// had gone. Told the number, the caller carries on from there
+		// instead of giving the run up and starting over.
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusConflict)
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"code":  "run_ahead",
+			"step":  run.Step,
+			"error": "that part of this scan has already been run: this scan has reached part " + strconv.Itoa(run.Step),
+		})
 		return nil, false
 	}
 	if report == nil {

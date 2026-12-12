@@ -1501,3 +1501,71 @@ describe("a scan picked up after the page reloaded", () => {
     expect(places.every((p) => p === null)).toBe(true);
   });
 });
+
+/**
+ * The case a reload actually produces. The page goes away in the middle of a
+ * step; the server finishes that step anyway, so the run is one further on
+ * than the note the page left itself. It used to answer 409, the loop gave
+ * the run up, and with no report yet to carry the scan died.
+ */
+describe("a run further on than the page believed", () => {
+  const every = (reply: Reply): Record<string, Reply> => Object.fromEntries(NAMES.map((n) => [n, reply]));
+  const keeping = (id: string): Reply => (sent) => returned(sent, { run: id });
+  const finisher = () => {
+    const calls: string[] = [];
+    return {
+      calls,
+      finish: async (target: string, run: string) => {
+        calls.push(run);
+        return { login: target, stored: true, published: true, report: { ...EMPTY, stats: [{ label: "stored", value: 1 }] } };
+      },
+    };
+  };
+
+  it("carries on from where the server says it is, keeping the run", async () => {
+    const { calls, finish } = finisher();
+    let refused = 0;
+    const replies: Record<string, Reply> = {
+      ...every(keeping("gosintrun-AAA")),
+      // The page resumes at 4 and the server is already past 5.
+      [nth(NAMES, 4)]: () => {
+        refused++;
+        throw new StepError("already run", 409, "run_ahead", 6);
+      },
+    };
+    const scan = start(replies, { finish, resume: { run: "gosintrun-AAA", at: 4 } });
+    await scan.done;
+    expect(refused).toBe(1);
+    // It did not go back to collector 4, and it did not start over.
+    expect(scan.sent.map((s) => s.collector)).toEqual([nth(NAMES, 4), ...NAMES.slice(6)]);
+    for (const sent of scan.sent) expect(sent.run).toBe("gosintrun-AAA");
+    // And the run was still the server's to finish, so the scan is stored.
+    expect(calls).toEqual(["gosintrun-AAA"]);
+  });
+
+  it("ends the scan when the run is said to be past the last collector", async () => {
+    const { calls, finish } = finisher();
+    const replies: Record<string, Reply> = {
+      ...every(keeping("gosintrun-AAA")),
+      [nth(NAMES, 4)]: () => {
+        throw new StepError("already run", 409, "run_ahead", NAMES.length);
+      },
+    };
+    const scan = start(replies, { finish, resume: { run: "gosintrun-AAA", at: 4 } });
+    await scan.done;
+    // Nothing more to run, and the server still finishes it.
+    expect(calls).toEqual(["gosintrun-AAA"]);
+  });
+
+  it("still ends the scan when a refusal carries no number and there is no report yet", async () => {
+    const { finish } = finisher();
+    const replies: Record<string, Reply> = {
+      ...every(keeping("gosintrun-AAA")),
+      [nth(NAMES, 4)]: () => {
+        throw new StepError("this scan is no longer being kept", 410);
+      },
+    };
+    const scan = start(replies, { finish, resume: { run: "gosintrun-AAA", at: 4 } });
+    await expect(scan.done).rejects.toThrow(/no longer being kept/);
+  });
+});

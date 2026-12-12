@@ -339,12 +339,26 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       if (signal.aborted) throw new ScanCancelled();
       const status = error instanceof StepError ? error.status : 0;
       const reason = error instanceof Error ? error.message : String(error);
-      // The server lost track of the run, or disagrees about how far it got.
-      // Neither is a reason to lose this collector: the page still holds the
-      // report, so the same step is made again carrying it, and the rest of
-      // the scan goes on that way. `run` is empty by then, so this cannot
-      // happen twice for one collector.
+      // The run is further on than this loop believed, which is what a
+      // reload in the middle of a step leaves behind: the page went away,
+      // the server finished that step anyway. It says where it got to, so
+      // the scan carries on from there with the run intact rather than
+      // giving up everything the server had collected.
+      if (run && error instanceof StepError && error.code === "run_ahead" && error.step > step) {
+        if (error.step >= names.length) break;
+        step = error.step - 1;
+        continue;
+      }
+      // The server lost track of the run, or disagrees about how far it got
+      // in a way it could not put a number on. Neither is a reason to lose
+      // this collector when the page is holding the report: the same step is
+      // made again carrying it. With no report to carry there is nothing to
+      // continue from, and the scan ends.
       if (run && (status === 409 || status === 410)) {
+        if (!report) {
+          scan.onPlace?.(null);
+          throw new Error(reason);
+        }
         run = "";
         scan.onPlace?.(null);
         step--;
@@ -374,16 +388,17 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       onProgress({ collector: name, message: `did not return: ${reason}`, done: step + 1, total: names.length, error: true });
     }
   }
-  if (!report) {
-    scan.onPlace?.(null);
-    throw new Error("The scan returned nothing.");
-  }
-
   // A scan the server kept the state of ends with the server, however the
-  // loop above ended: run to the last collector, stopped by a failure, or cut
-  // short by the deployment's limit for visitors. The report that comes back
-  // is the one that was stored, so what is drawn here and what is at
+  // loop above ended: run to the last collector, stopped by a failure, cut
+  // short by the deployment's limit for visitors, or found to be finished
+  // already by a page that came back after a reload. The report that comes
+  // back is the one that was stored, so what is drawn here and what is at
   // /{login} are the same document and not two versions of it.
+  //
+  // This sits before the check for a report, and must: a page that reloaded
+  // into a run the server had already carried to the end has no report of
+  // its own at all, and the whole of it is waiting on the other side of this
+  // request.
   if (run && scan.finish) {
     try {
       const ended = await scan.finish(target, run, signal);
@@ -395,6 +410,7 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       scan.onPlace?.(null);
       if (error instanceof ScanCancelled) throw error;
       if (signal.aborted) throw new ScanCancelled();
+      if (!report) throw error instanceof Error ? error : new Error(String(error));
       // Nothing is lost that the reader can see: the report is in front of
       // them. What they are owed is that it will not be at an address of its
       // own, which a report that silently was not kept would not say.
@@ -408,6 +424,10 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
         },
       ];
     }
+  }
+  if (!report) {
+    scan.onPlace?.(null);
+    throw new Error("The scan returned nothing.");
   }
   report.finished_at = new Date().toISOString();
   return report;
