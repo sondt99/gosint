@@ -39,7 +39,6 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 	card := ogcard.Card{
 		Login: "octocat", Name: "The Octocat",
 		ScannedAt: time.Date(2026, 12, 12, 10, 5, 0, 0, time.UTC),
-		Repos:     86, Commits: 1072, Gaps: 10,
 	}
 	tags := OGTags(card, 139, true, "https://example.test")
 	for _, want := range []string{
@@ -50,6 +49,14 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 	} {
 		if !strings.Contains(tags, want) {
 			t.Errorf("the tags do not carry %s\n%s", want, tags)
+		}
+	}
+	// A description is unfurled into a chat beside the picture, so it
+	// reaches exactly the people the picture does, and carries no finding
+	// about the account for the same reason the card does not.
+	for _, number := range []string{"86", "1072", "1,072", "10 recorded", "repositories", "commits"} {
+		if strings.Contains(tags, number) {
+			t.Errorf("the tags carry %q, which is a finding about a person\n%s", number, tags)
 		}
 	}
 	// An account nothing is stored for gets nothing at all: a link that

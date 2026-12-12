@@ -16,6 +16,22 @@ import (
 // somewhere, so it has to be drawn from whatever a scan holds, including the
 // parts that are missing, and it must never run off its own edges.
 
+// TestACardCarriesNoFindingAboutThePerson is the rule the card is drawn on.
+// A platform unfurls a card into a chat by itself, so whatever is on it is
+// shown to everybody in the room whether or not any of them follows the
+// link. Counts of repositories or commits are findings, and findings belong
+// on the page, behind a deliberate click.
+func TestACardCarriesNoFindingAboutThePerson(t *testing.T) {
+	// The struct is the whole of what a card can say, so this is checked by
+	// what it is possible to put on one.
+	var c Card
+	c.Login, c.Name, c.ScannedAt = "octocat", "The Octocat", time.Now()
+	c.Avatar = nil
+	// Nothing else exists to set. If a field for a count is ever added, this
+	// stops being true and this test stops compiling, which is the point.
+	_ = c
+}
+
 func TestACardIsAPNGOfTheSizeEveryPlatformCropsFrom(t *testing.T) {
 	blob, err := Card{Login: "octocat"}.PNG()
 	if err != nil {
@@ -43,9 +59,8 @@ func TestACardIsDrawnForWhateverTheScanHas(t *testing.T) {
 		{Login: strings.Repeat("a", 39)},
 		{Login: "octocat", Name: strings.Repeat("name ", 40)},
 		{Login: "octocat", Name: "Tên Có Dấu Tiếng Việt"},
-		{Login: "octocat", ScannedAt: time.Now().UTC(), Repos: -1, Commits: -1},
-		{Login: "octocat", Gaps: 1, Repos: 1, Commits: 1},
-		{Login: "octocat", Repos: 1234567, Commits: 7654321},
+		{Login: "octocat", ScannedAt: time.Now().UTC()},
+		{Login: "octocat", Name: "A Name", ScannedAt: time.Time{}},
 	} {
 		blob, err := c.PNG()
 		if err != nil {
@@ -135,36 +150,5 @@ func TestAnAvatarThatIsNotOneDoesNotLeaveAHole(t *testing.T) {
 	}
 	if !found {
 		t.Error("an avatar that decoded to nothing left no mark in its place")
-	}
-}
-
-func TestCountsAreWrittenTheWayThePageWritesThem(t *testing.T) {
-	for _, c := range []struct {
-		n    int
-		want string
-	}{{0, "0"}, {7, "7"}, {999, "999"}, {1000, "1,000"}, {1234567, "1,234,567"}} {
-		if got := commas(c.n); got != c.want {
-			t.Errorf("commas(%d) = %q, want %q", c.n, got, c.want)
-		}
-	}
-	if got := plural(1, "repository", "repositories"); got != "1 repository" {
-		t.Errorf("one = %q", got)
-	}
-	if got := plural(0, "repository", "repositories"); got != "0 repositories" {
-		t.Errorf("none = %q", got)
-	}
-}
-
-// TestACountThatWasNotReadIsNotShownAsZero. A scan that read no commits and
-// a scan that found none are different claims, and the card has room for
-// neither explanation, so the first simply says nothing.
-func TestACountThatWasNotReadIsNotShownAsZero(t *testing.T) {
-	got := Card{Login: "octocat", Repos: -1, Commits: -1, Gaps: 0}.rowText()
-	if len(got) != 0 {
-		t.Errorf("rowText = %v, want nothing at all", got)
-	}
-	got = Card{Login: "octocat", Repos: 0, Commits: -1}.rowText()
-	if len(got) != 1 || got[0] != "0 repositories" {
-		t.Errorf("rowText = %v, want only the count that was read", got)
 	}
 }

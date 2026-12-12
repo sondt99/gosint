@@ -63,9 +63,6 @@ func cardFor(ctx context.Context, login string) (card ogcard.Card, version int64
 		Login:     info.Login,
 		Name:      info.DisplayName,
 		ScannedAt: info.FinishedAt,
-		Gaps:      info.Gaps,
-		Repos:     len(report.Repos),
-		Commits:   len(report.Commits),
 	}
 	if report.Profile != nil {
 		if report.Profile.Name != "" {
@@ -200,10 +197,14 @@ func OGTags(card ogcard.Card, version int64, ok bool, origin string) string {
 	if name := strings.TrimSpace(card.Name); name != "" {
 		who = name + " (@" + card.Login + ")"
 	}
-	said := "What this account has left in public on GitHub"
+	// What the account has left in public, and when it was read. No count of
+	// anything: see the note on the card itself. A description is unfurled
+	// into a chat beside the picture, so it reaches exactly the people the
+	// picture does.
+	said := "What this account has left in public on GitHub."
 	if !card.ScannedAt.IsZero() {
-		said = fmt.Sprintf("Scanned %s UTC. %d repositories, %d commits read.",
-			card.ScannedAt.UTC().Format("02 Jan 2006, 15:04"), card.Repos, card.Commits)
+		said = "What this account had left in public on GitHub, read " +
+			card.ScannedAt.UTC().Format("02 Jan 2006, 15:04") + " UTC."
 	}
 	page := origin + "/" + url.PathEscape(card.Login)
 	img := cardURL(origin, card.Login, version)

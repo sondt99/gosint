@@ -14,11 +14,20 @@
 // in the same typeface a reader sees when they follow the link, and nothing
 // was downloaded to make that true.
 //
-// What the card says is deliberately little: the account, its name, when it
-// was scanned and how many gaps the scan recorded. A card is read in a second
-// at the size of a postage stamp, and a card that tried to summarise a
-// dossier would say nothing legibly. The gaps are on it because a reader who
-// opens the page is owed the same warning as a reader who does not.
+// What the card says is deliberately almost nothing: the account's own face
+// and name, and when the scan was read. No count of repositories, commits or
+// anything else.
+//
+// That is a decision about people and not about design. A card is unfurled
+// into a chat by the platform itself, so it is shown to everybody in the
+// room whether or not any of them follows the link. A number of repositories
+// or of commits is a finding about a person, and putting findings on a card
+// publishes them to readers who never asked for them and never opened the
+// page. The page is where the findings are, behind a deliberate click.
+//
+// The date stays because without it a card reads as the account NOW. It says
+// something about the report rather than about the person, which is the line
+// this is drawn on.
 package ogcard
 
 import (
@@ -76,13 +85,13 @@ type Card struct {
 	// mark in its place rather than a hole.
 	Avatar image.Image
 	// ScannedAt is when the scan finished. A zero time leaves the line off.
+	//
+	// It is the only thing on the card that is not simply the account's own
+	// name and face, and it is here because without it a card reads as the
+	// account NOW. It says something about the report and nothing about the
+	// person, which is the line this card is drawn on: see the note at the
+	// top of this file.
 	ScannedAt time.Time
-	// Gaps is how many parts of the scan fell short.
-	Gaps int
-	// Repos and Commits are the two counts worth a glance. Negative leaves
-	// the pair off, which is how a card for a scan that read neither avoids
-	// claiming it found nothing.
-	Repos, Commits int
 }
 
 // faces holds the two sizes of the two weights the card uses. Building a face
@@ -141,8 +150,10 @@ func (c Card) PNG() ([]byte, error) {
 	draw.Draw(img, image.Rect(0, 0, 14, Height), &image.Uniform{signal}, image.Point{}, draw.Src)
 
 	const left = 92
-	avatarAt := image.Point{X: left, Y: 150}
-	const avatarSize = 160
+	const avatarSize = 176
+	// Centred down the card, now there is nothing along the bottom to
+	// balance against.
+	avatarAt := image.Point{X: left, Y: (Height - avatarSize) / 2}
 	if c.Avatar != nil {
 		drawAvatar(img, c.Avatar, avatarAt, avatarSize)
 	} else {
@@ -156,11 +167,11 @@ func (c Card) PNG() ([]byte, error) {
 
 	// The account, at the size the page gives it, with the @ in the faint
 	// ink the page uses so the login itself is what the eye lands on.
-	at := fixed.P(textLeft, 268)
+	at := fixed.P(textLeft, 300)
 	at = drawText(img, f.login, inkFaint, at, "@")
 	drawText(img, f.login, ink, at, fit(f.login, c.Login, room-font.MeasureString(f.login, "@").Round()))
 
-	y := 330
+	y := 362
 	if name := strings.TrimSpace(c.Name); name != "" {
 		drawText(img, f.name, inkSoft, fixed.P(textLeft, y), fit(f.name, name, room))
 		y += 54
@@ -173,9 +184,6 @@ func (c Card) PNG() ([]byte, error) {
 			"Scanned "+c.ScannedAt.UTC().Format("02 Jan 2006, 15:04")+" UTC")
 	}
 
-	// The counts, and the gaps beside them, along the bottom.
-	drawRow(img, f, c)
-
 	// The tool's name, bottom right, small.
 	w := font.MeasureString(f.small, "gosint")
 	drawText(img, f.small, inkFaint, fixed.P(Width-92-w.Round(), Height-60), "gosint")
@@ -185,61 +193,6 @@ func (c Card) PNG() ([]byte, error) {
 		return nil, fmt.Errorf("ogcard: the card could not be encoded: %w", err)
 	}
 	return buf.Bytes(), nil
-}
-
-// drawRow writes the counts along the bottom, above a rule.
-func (c Card) rowText() []string {
-	var out []string
-	if c.Repos >= 0 {
-		out = append(out, plural(c.Repos, "repository", "repositories"))
-	}
-	if c.Commits >= 0 {
-		out = append(out, plural(c.Commits, "commit", "commits"))
-	}
-	if c.Gaps > 0 {
-		out = append(out, plural(c.Gaps, "recorded gap", "recorded gaps"))
-	}
-	return out
-}
-
-func drawRow(img *image.RGBA, f *faces, c Card) {
-	parts := c.rowText()
-	if len(parts) == 0 {
-		return
-	}
-	const y = Height - 110
-	draw.Draw(img, image.Rect(92, y-46, Width-92, y-45), &image.Uniform{rule}, image.Point{}, draw.Src)
-	at := fixed.P(92, y)
-	for i, part := range parts {
-		if i > 0 {
-			at = drawText(img, f.line, inkFaint, at, "  ·  ")
-		}
-		at = drawText(img, f.line, inkSoft, at, part)
-	}
-}
-
-func plural(n int, one, many string) string {
-	if n == 1 {
-		return fmt.Sprintf("1 %s", one)
-	}
-	return fmt.Sprintf("%s %s", commas(n), many)
-}
-
-// commas groups thousands the way the page does, so a number on the card and
-// the same number on the page are written alike.
-func commas(n int) string {
-	s := fmt.Sprintf("%d", n)
-	if n < 0 {
-		return s
-	}
-	var b strings.Builder
-	for i, r := range s {
-		if i > 0 && (len(s)-i)%3 == 0 {
-			b.WriteByte(',')
-		}
-		b.WriteRune(r)
-	}
-	return b.String()
 }
 
 // drawText writes a string and returns where the next one would start.
