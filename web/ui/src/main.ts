@@ -13,6 +13,7 @@ import {
   fetchRepoHistory,
   fetchRun,
   fetchRuns,
+  claim,
   fetchStored,
   fetchStoredScans,
   loadToken,
@@ -28,6 +29,8 @@ import { clock, duration, escapeHtml, num, when } from "./format";
 import { renderMarkdown } from "./markdown";
 import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
+import { claimDone, claimOffer, claimSteps } from "./claim";
+import type { ClaimIssued } from "./claim";
 import { earlierScans, missingNote, publishedList, setRobots, storedAddress, storedNote } from "./stored";
 import { SECTIONS, gapCount, kindOf, renderRepoHistory, renderSection, sectionByKey } from "./views";
 import type { Layout } from "./views";
@@ -260,11 +263,14 @@ function mountCover(): void {
           : ""
       }
       ${state.missing ? missingNote(state.missing) : ""}
+      <section id="claim" class="max-w-[64rem]"></section>
       ${repoBlock}
       <section id="stored" class="mt-12 max-w-[36rem]" aria-labelledby="stored-title" hidden></section>
       <section id="published" class="mt-12 max-w-[36rem] border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
     </main>
   </div>`;
+
+  drawClaim();
 
   const form = byId<HTMLFormElement>("cover-form");
   form?.addEventListener("submit", (event) => {
@@ -396,6 +402,99 @@ async function showPublished(): Promise<void> {
   if (!box || profiles.length === 0) return;
   box.innerHTML = publishedList(profiles);
   box.hidden = box.innerHTML === "";
+}
+
+/**
+ * The claim, in three states: the offer, the string and its steps, and what
+ * it says once a proof was read.
+ *
+ * Nothing here decides anything. The server re-reads the proof from GitHub
+ * on every action, so a page cannot be published or taken down from this
+ * page by anybody who did not put the string where the server can see it.
+ */
+let claiming: ClaimIssued | null = null;
+
+function drawClaim(): void {
+  const box = byId("claim");
+  if (!box) return;
+  // Only on the page of an account nothing is stored for, and only where
+  // the deployment says it takes a claim at all.
+  if (!state.missing || !state.meta.claim) {
+    box.innerHTML = "";
+    return;
+  }
+  write(box, claiming ? claimSteps(claiming) : claimOffer(state.missing, true));
+
+  byId("claim-start")?.addEventListener("click", () => void askForString());
+  byId("claim-verify")?.addEventListener("click", () => void proveIt());
+  byId("claim-cancel")?.addEventListener("click", () => {
+    claiming = null;
+    drawClaim();
+  });
+}
+
+/** Says what went wrong without losing the string already on screen. */
+function claimFailed(error: unknown): void {
+  const box = byId("claim-error");
+  const said = error instanceof Error ? error.message : String(error);
+  if (!box) {
+    state.error = said;
+    state.errorFrom = "scan";
+    mountCover();
+    return;
+  }
+  box.textContent = said;
+  box.hidden = false;
+}
+
+async function askForString(): Promise<void> {
+  const login = state.missing;
+  if (!login) return;
+  const button = byId<HTMLButtonElement>("claim-start");
+  if (button) {
+    button.disabled = true;
+    button.textContent = "Asking...";
+  }
+  try {
+    claiming = await claim(login);
+    drawClaim();
+  } catch (error) {
+    claimFailed(error);
+    if (button) {
+      button.disabled = false;
+      button.textContent = "This is me";
+    }
+  }
+}
+
+async function proveIt(): Promise<void> {
+  const login = state.missing;
+  const proof = (claiming?.proof ?? "").trim();
+  if (!login) return;
+  const button = byId<HTMLButtonElement>("claim-verify");
+  if (button) {
+    button.disabled = true;
+    // A successful verify runs a whole scan on the server, so this is a
+    // wait of minutes and not of seconds.
+    button.textContent = "Checking, then scanning...";
+  }
+  try {
+    const proved = await claim(login, proof);
+    claiming = null;
+    const box = byId("claim");
+    if (box) write(box, claimDone(proved));
+    // The page exists now, so it is loaded rather than left as a 404 with
+    // a note sitting under it.
+    if (proved.published) {
+      window.setTimeout(() => void openStoredPage(login, 0), 1500);
+    }
+  } catch (error) {
+    claimFailed(error);
+    if (button) {
+      button.disabled = false;
+      button.textContent = "I have published it, check now";
+    }
+  }
 }
 
 /** How many stored scans the cover lists before pointing at the command line. */

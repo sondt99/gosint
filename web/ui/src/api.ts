@@ -1,4 +1,5 @@
 import type { Changes, Meta, PublishedProfile, QuotaBucket, RepoHistory, Report, RunInfo, StoredScan, StoredScanInfo, StoredScanList } from "./types";
+import type { ClaimIssued, ClaimProved } from "./claim";
 
 export interface ScanProgress {
   collector: string;
@@ -311,6 +312,38 @@ export class StoredMissing extends Error {
  * has already loaded, and a reader who gets the scan they asked for should
  * not be shown a failure about the list of the others.
  */
+/**
+ * Asks the server for a string to publish, or hands one back to be checked.
+ *
+ * Nothing is decided here. The server re-reads the proof from GitHub on
+ * every action, so this cannot publish or take down a page on its own.
+ */
+export async function claim(login: string, proof = ""): Promise<ClaimIssued & ClaimProved> {
+  const query = new URLSearchParams({ login });
+  if (proof) {
+    query.set("verify", "1");
+    query.set("proof", proof);
+  }
+  let res: Response;
+  try {
+    res = await fetch(`/api/claim?${query.toString()}`, { method: "POST" });
+  } catch (error) {
+    throw new Error(
+      `Could not reach the server (${error instanceof Error ? error.message : String(error)}). Check your connection and try again.`,
+    );
+  }
+  let body: Partial<ClaimIssued & ClaimProved> & { error?: string; code?: string };
+  try {
+    body = (await res.json()) as typeof body;
+  } catch {
+    throw new StepError(`The server answered ${res.status} with something this page could not read.`, res.status);
+  }
+  if (!res.ok) {
+    throw new StepError(body.error || `The server refused that (${res.status}).`, res.status, body.code);
+  }
+  return body as ClaimIssued & ClaimProved;
+}
+
 export async function fetchStoredScans(login: string): Promise<StoredScanInfo[]> {
   try {
     const res = await fetch(`/api/stored?login=${encodeURIComponent(login)}&scans=1`);

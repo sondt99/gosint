@@ -793,6 +793,14 @@ export interface Meta {
   steps?: boolean;
   /** The server reads one repository's commit history at /api/repo. */
   repo_history?: boolean;
+  /**
+   * The server takes a claim at /api/claim: an account can prove it
+   * controls a login and have a page of its own. Off unless the owner of
+   * the deployment turned it on and named somewhere to write.
+   */
+  claim?: boolean;
+  /** Where to write about a page published here. */
+  contact?: string;
   max_duration_s?: number;
   notice?: string;
   whoami?: string;
