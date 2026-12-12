@@ -1583,10 +1583,14 @@ describe("access", () => {
     expect(marked).toEqual(["not listed publicly"]);
   });
 
+  // It used to say this inside a "How to read this" disclosure, with the
+  // rest of them. The disclosures are gone; this one sentence was not
+  // decoration but the thing that stops a reader taking a date for the day
+  // access was granted, so it moved into the section's own description.
   it("says the dates are the threads' and not the access's", () => {
     const pane = render("access", FULL, "table");
     expect(pane.textContent).toContain(
-      "the dates on a row are those of the threads that were read and not of when access was given",
+      "The dates on a row are those of the threads that were read and not of when access was given",
     );
     expect(columnOf("access", FULL, "First seen")).toEqual(["2021-03-04", "2019-02-01", "2022-01-04"]);
   });

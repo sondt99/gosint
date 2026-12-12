@@ -520,14 +520,6 @@
     }
   }
 
-  .disclosure > summary {
-    display: inline-block;
-    cursor: pointer;
-    list-style: none;
-  }
-  .disclosure > summary::-webkit-details-marker {
-    display: none;
-  }
 
   /* The section index on narrow screens: one bar that says where you are and
      opens into the whole table of contents. */

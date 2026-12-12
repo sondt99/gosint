@@ -273,18 +273,10 @@ function asEntries(cols: Column[], rows: Row[], options: LedgerOptions): string 
  * records; anything longer goes behind `more`, so a phone shows data on the
  * first screen instead of eight lines of method.
  */
-function heading(title: string, note?: string, more?: { label: string; body: string }): string {
+function heading(title: string, note?: string): string {
   return `<header class="mb-5 max-w-[64ch]">
     <h2 id="pane-title" class="text-2xl font-semibold tracking-tight">${escapeHtml(title)}</h2>
     ${note ? `<p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">${note}</p>` : ""}
-    ${
-      more
-        ? `<details class="disclosure mt-2 text-[0.9375rem] leading-relaxed">
-             <summary class="link">${escapeHtml(more.label)}</summary>
-             <p class="mt-2 text-ink-soft">${more.body}</p>
-           </details>`
-        : ""
-    }
   </header>`;
 }
 
@@ -573,10 +565,6 @@ function advisories(r: Report, layout: Layout): string {
     heading(
       "Security advisories crediting this account",
       "Each one names this account in its credits. A dashed mark means the advisory was listed by the credit search but its full record was not read.",
-      {
-        label: "How these were found",
-        body: "GitHub has no API for finding advisories by who is credited: its GraphQL advisory type has no credits field, and the credit parameter on the REST list is silently ignored. So the advisory database is searched for the login, and each match is then read through the API for its credits, severity and the repository it affects. Any match whose credits turn out not to include the account is dropped.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -637,10 +625,6 @@ function relations(r: Report, layout: Layout): string {
     heading(
       "Who this account actually works with",
       "Ranked by a score built from measured interactions. It is a weighted sum, not a measurement of a real relationship, and every count behind it is shown so it can be recomputed or disputed.",
-      {
-        label: "How the score is worked out",
-        body: "Each interaction adds a fixed weight. A commit written together adds 12, following each other 10, a pull request into their repository 6, a review of their pull request 6, a repository both committed to 5, a shared organization 4, a one way follow 3, a comment on a thread they opened 2, and a star in either direction 1. Strength is read straight off the score: 40 or more is strong, 20 moderate, 10 weak. Ten is where weak begins because following each other, with no measured work together, scores exactly that.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1006,10 +990,6 @@ function mentions(r: Report, layout: Layout): string {
     heading(
       "Named by others",
       "Public threads, opened by someone else, in which this account is named: a maintainer's thanks, a credit for a finding, a request for a review.",
-      {
-        label: "How to read this",
-        body: "The thread is what is listed. A search result does not say where in a thread the account is named or by whom, so the person shown opened the thread and is not always the one who wrote the mention. Issues and pull requests come from GitHub's own index of mentions. Discussions have no such index: they are found by their text, and are marked as inferred unless the passage that matched addresses the account by name.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1132,10 +1112,6 @@ function removedCommits(r: Report, layout: Layout): string {
     heading(
       "Removed commits",
       "These are commits a later push took out of a branch: a force push, an amend or a reset. One of them may have been rewritten and pushed again under another id, so a commit listed here is not proof that its work was thrown away.",
-      {
-        label: "How these were found",
-        body: "A push that moves a branch somewhere its old tip cannot be reached from leaves that tip out of the branch, and GitHub keeps serving it by its id. The scan reads the account's recent public pushes for ones that did this. That feed is a window of the newest events and not a history, so an empty list here is not evidence that nothing was ever rewritten. An author address is shown only on a commit GitHub attributes to this account.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1283,10 +1259,6 @@ function elsewhere(r: Report, layout: Layout): string {
     heading(
       "Elsewhere",
       "Accounts, profiles and pages outside GitHub that are tied to this account, strongest tie first. Every row says what the tie rests on. A row marked Lead is tied to this account by nothing that was checked, a shared name at most: it has to be checked before it is read as the same person.",
-      {
-        label: "How to read this",
-        body: "Proved on both sides: a statement that can be checked from each account, such as a signed proof posted on both. Signs in with this GitHub account: the other service signs its users in through GitHub and reports this one. The account links to it: this account names it in its profile, its profile README or a funding file, which is a claim made on one side only. Publishes this account's packages: it is the registry account that publishes packages built from these repositories. Registered to an address the account commits under: the two share an email address. Same name only: somebody uses the same name there, which anyone can do, so it is a lead to check and never a finding.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1495,11 +1467,7 @@ function access(r: Report, layout: Layout): string {
   return (
     heading(
       "Access",
-      "Repositories where GitHub marks this account as standing above a contributor. The collaborator mark means the account has been given access: that is true of an outside collaborator and of a member of the owning organization who does not show the membership, and GitHub does not say which. Rows whose owner does not list the account publicly come first.",
-      {
-        label: "How these were read",
-        body: "GitHub stamps the author's standing on every pull request, issue and comment, and that stamp is public. The standing here was read from the threads this scan holds, so a repository where the account wrote none of them cannot appear, whatever access it has there. The stamp carries today's standing even on an old thread, so the dates on a row are those of the threads that were read and not of when access was given or taken away. The standing recorded is the one an outside observer is shown. Listed publicly means the account is in the owner's public member list; not known covers an owner that is not an organization at all and one this scan did not ask about.",
-      },
+      "Repositories where GitHub marks this account as standing above a contributor. The collaborator mark means the account has been given access: that is true of an outside collaborator and of a member of the owning organization who does not show the membership, and GitHub does not say which. The dates on a row are those of the threads that were read and not of when access was given or taken away. Rows whose owner does not list the account publicly come first.",
     ) +
     (rows.length
       ? ledger(
@@ -1559,10 +1527,6 @@ function unlinked(r: Report, layout: Layout): string {
     heading(
       "Unlinked authors",
       "Commit authors in this account's own repositories whose address belongs to no GitHub account at all. A name on a commit is free text that anyone can write, so a name by itself ties nobody to anything. A row marked Lead carries a name or an address this report already holds as the account's, which makes it a lead that the commits are the account's own and not proof of it.",
-      {
-        label: "How to read this",
-        body: "GitHub lists such authors apart from the accounts it recognises, as anonymous contributors of the repository. In a person's own repository one of them is very often the person, committing from a machine whose git was set up with another address. An address is shown only on a row taken for the account: on any other row it belongs to somebody else, and other people's addresses are not harvested into this report. A row with no address and no reason is a name and a count, and nothing more.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1648,10 +1612,6 @@ function signing(r: Report, layout: Layout): string {
     heading(
       "Signing keys",
       "Keys this account's commits were signed with, read out of the signatures themselves. Listed on the profile, not listed, and could not be checked are three different things and are said apart. A key marked Lead is one the profile does not list now. GitHub's own web flow key is not a key of this account's: the commits it signs were made in a browser and not on a machine of the account's.",
-      {
-        label: "How these were read",
-        body: "A signature comes back only from a full walk of a repository's commits. The commit search a scan uses instead returns neither the signature nor GitHub's verdict on it, so an empty section here says nothing about whether the account signs. Whether a key is still listed is read from the keys the profile publishes: when those could not be read, the row says so rather than guessing.",
-      },
     ) +
     (rows.length
       ? ledger(
@@ -1756,10 +1716,6 @@ function calendarSection(r: Report, layout: Layout): string {
     heading(
       "Calendar",
       "GitHub's own day by day count of this account's contributions, a square for every day, one grid for each year. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them.",
-      {
-        label: "How to read this",
-        body: "A square is one day and the shade is that day against the busiest day of its own year, so a quiet year is not drawn as an empty one. A day the scan did not read is drawn as an outline rather than as a zero: an account scanned in July has no second half of the year, and an empty square there would say nothing happened where the truth is that nothing was read. GitHub dates a day in UTC, so a late evening in one time zone is counted on the next day in another. The grid keeps its real size and scrolls sideways on a narrow screen, as GitHub's own does, because a grid squeezed to fit is a grid nobody can read.",
-      },
     ) +
     calendarYearGrids(r) +
     calendar(r) +
@@ -1992,10 +1948,6 @@ function codeMentions(r: Report, layout: Layout): string {
     heading(
       "Named in code",
       "Files in other people's repositories that name this account or carry an address it commits under, grouped by what was searched for. Each group says what its kind of match is worth.",
-      {
-        label: "How these were found",
-        body: "GitHub's code search matches words and not phrases, so a file can hold the words of a name apart and still be returned. Where GitHub gave back the passage it matched, the row was checked against it; where it gave none, the row is a lead and carries the dashed mark. Files in this account's own repositories, and in forks of them, are not a mention by somebody else and were dropped. GitHub's own count for a code search is an estimate and is not reported here as a number of files.",
-      },
     ) +
     (groups.length
       ? groups
