@@ -244,6 +244,8 @@ Given a Postgres database it can keep finished scans and serve one at `/{login}`
 | `GOSINT_PUBLISH_ALL` | `1` stores every finished scan instead of only the named ones. Those scans are readable at their address but are not published: they carry `noindex` and are not listed |
 | `GOSINT_HOSTED_WRITE` | `1` lets a scan run from the page be stored. Off unless set, because a hosted scan is handed back by the browser between steps and cannot be told apart from a report somebody wrote. Without it the only way in is `gosint publish` |
 | `GOSINT_ADMIN_TOKEN` | The bearer token `DELETE /api/stored?login=<login>` asks for, which removes an account and every scan of it. With no token configured that route refuses everything |
+| `GOSINT_CLAIM` | `1` lets an account publish its own page by proving it holds the login, as below. Off unless set, so a deployment that wants only the hand written list keeps exactly today's behaviour |
+| `GOSINT_CONTACT` | Who to write to about a page on this deployment. Claiming needs it and is off without it: a page published at an account's request is largely about other people, and they are owed an address |
 | `GOSINT_STORE_MAX_MB` | The most megabytes of stored reports the store may hold. Unset is 384, which fits about a thousand accounts and is a safe share of the gigabyte a small managed plan gives. `0` turns the ceiling off, for a database whose size is looked after elsewhere |
 
 The connection string is a credential and belongs only in the environment: on the deployment, and in a git ignored `.env` locally. It is never written to a file in this repository, never logged, and never put in an error a visitor can see. Anything that shows a database failure strips it first, because the transport writes the address it was asking into its own error text.
@@ -254,7 +256,22 @@ Reading what is kept: `/{login}` is the newest scan, `/{login}/{id}` a particula
 
 `gosint publish <user>` pushes the newest scan held on your machine to that database and marks its page as published; `gosint publish --remove <user>` deletes the account and every scan of it. It reads `GOSINT_DATABASE_URL` from the environment and says so plainly when none is set. This is the only way in by default. A hosted scan runs a collector at a time and the page holds the report between steps, so a deployment cannot tell a report its collectors produced from one a visitor wrote, and `/{login}` is an address that reads as what this tool found. `GOSINT_HOSTED_WRITE=1` opens that path for a deployment whose owner accepts it.
 
-Removal, in words, for the page itself: an account that wants its page taken down asks the operator of that deployment, who runs `gosint publish --remove <user>` or sends the `DELETE` above. Both really delete the rows rather than hiding them.
+Removal, in words, for the page itself: an account that wants its page taken down asks the operator of that deployment, who runs `gosint publish --remove <user>` or sends the `DELETE` above. Both really delete the rows rather than hiding them. With claiming turned on, below, it can also take the page down itself.
+
+#### An account claiming its own page
+
+`GOSINT_PUBLISH` is the operator naming accounts by hand, which is safe and does not scale past the people they know. With `GOSINT_CLAIM=1` and a `GOSINT_CONTACT` address, an account can ask for its own page instead, by proving it holds the login. There is no sign in here and there is not going to be one: the proof is the authorisation, and it is the kind this tool already reads off other services.
+
+1. `POST /api/claim?login=<login>` answers with a one time string, good for thirty minutes. It asks GitHub nothing, so a name nobody holds costs the shared allowance nothing. Asking again while a string is standing keeps that one and does not hand it out a second time.
+2. The account publishes the string on GitHub: as the description of a **public gist**, or as the name of a file in one. Measured on 2026-12-12, anonymously: `GET /users/{login}/gists?per_page=100` answers 200 with no token and carries each gist's description, file names, owner and whether it is public, and **not** what is in a file. File contents would be one more request for each gist, so they are not read. Only the newest 100 gists are read, so the string goes in a new gist. A secret gist proves nothing: nobody but a token that can see it could read it.
+3. `POST /api/claim?login=<login>&verify=1&proof=<string>` reads it back. The scan behind the page is then run here, by this deployment's own collectors, and published at `/{login}`. A report handed back by a browser is never stored, here or anywhere else: that rule does not change.
+4. `DELETE /api/claim?login=<login>&proof=<string>`, with the string still published, removes the account and every scan of it, exactly as the operator's own route does.
+
+**A proof is re-read from GitHub in the request that relies on it, every time.** An account can change hands, and a row saying somebody once proved control is not a proof that they still have it. The string itself stands for thirty days from the last time it was proved, after which a new one is asked for and published; taking the gist down ends it at once. The caller has to name the string as well, so that a page cannot be published or taken down by somebody who never looked at the account.
+
+Every page published this way carries a line in the report itself saying who to write to about it, because a page about an account is largely about the people it works with and none of them proved anything or was asked. `GOSINT_ADMIN_TOKEN` still removes any page, proof or no proof.
+
+What it spends: reading a proof is one GitHub request out of the 60 an hour everybody using the deployment shares, and the visitor is charged for it before the request is made, so a string that is not there costs exactly what one that is there costs. The scan that follows is charged as a whole scan. Every request this route makes is made on the deployment's own credential, so a visitor's own token is not a way past that limit here.
 
 #### How much it may hold
 

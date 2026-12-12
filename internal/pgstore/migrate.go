@@ -102,6 +102,54 @@ var migrations = []migration{
 			`ALTER TABLE profiles ADD COLUMN IF NOT EXISTS last_read_at timestamptz`,
 		},
 	},
+	{
+		// An account has to be able to say that /{login} is its own, because
+		// the hand written list of logins is safe and does not scale past the
+		// people the owner knows (issue #46). The proof is a string this
+		// deployment issues and the account publishes on GitHub, and this is
+		// where the string waits in between.
+		//
+		// It is its own table and not a column on profiles, because a claim is
+		// normally made before there is a profile row at all: the route proves
+		// control first and runs the scan after. There is no foreign key for
+		// the same reason, and because removing an account's page is not a
+		// reason to lose the record that its holder proved who they are.
+		//
+		// Nothing older breaks: a build from before this step never names this
+		// table, and a deployment that never turns claiming on has an empty one.
+		version: 3,
+		note:    "claims, so an account can prove its own page",
+		stmts: []string{
+			// The same citext and the same written out rule as profiles: one
+			// account is one row whatever case the login is asked for in, and a
+			// name that cannot be a GitHub login cannot be written by anything
+			// holding the credential.
+			//
+			// The token is checked in the database too, so a row can only ever
+			// hold a string of the shape this code issues. It is stored as it
+			// is and not hashed on purpose: it is published on a public gist by
+			// design, so it is not a secret, and a hash could not be recognised
+			// in what GitHub hands back.
+			`CREATE TABLE IF NOT EXISTS claims (
+			  login       citext PRIMARY KEY,
+			  token       text NOT NULL,
+			  issued_at   timestamptz NOT NULL DEFAULT now(),
+			  expires_at  timestamptz NOT NULL,
+			  verified_at timestamptz,
+			  CONSTRAINT claims_login_shape CHECK (
+			    length(login::text) BETWEEN 1 AND 39
+			    AND login::text ~ '^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$'
+			  ),
+			  CONSTRAINT claims_token_shape CHECK (token ~ '^gosint-[A-Z2-7]{32}$')
+			)`,
+
+			// One row per login is the whole of the table's size, and every
+			// write clears out what expired long ago, so this index is for the
+			// clearing out and not for a reader: without it that statement
+			// walks every row each time a string is issued.
+			`CREATE INDEX IF NOT EXISTS claims_expiry ON claims (expires_at)`,
+		},
+	},
 }
 
 // migrateLock is the advisory lock two instances contend for. Two serverless
