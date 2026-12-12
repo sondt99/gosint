@@ -386,6 +386,8 @@ var entrypointFiles = []entrypointFile{
 	{"repo", "RepoHistory"},
 	{"stored", "Stored"},
 	{"claim", "Claim"},
+	{"og", "OGImage"},
+	{"page", "Page"},
 }
 
 func TestEntrypointSourceKeepsWhatTheRuntimeNeeds(t *testing.T) {
@@ -542,12 +544,15 @@ func TestThePageRouteCannotSwallowTheApiOrTheAssets(t *testing.T) {
 	// The platform's pattern language puts the path segment's own rule in
 	// parentheses after the parameter. Read it out and ask Go the same
 	// questions, anchored the way one path segment is.
-	// One segment, so nothing with a slash in it: the rewrite that serves a
-	// particular stored scan at /{login}/{id} is a different pattern.
+	// One segment, so nothing with a slash in it.
+	//
+	// The destination is the page function and no longer the static file: the
+	// meta tags that make a link unfurl have to be in the HTML the server
+	// returns, because the crawlers that read them do not run JavaScript.
 	param := regexp.MustCompile(`^/:[a-z]+\(([^/]*)\)$`)
 	var page *regexp.Regexp
 	for _, rw := range config.Rewrites {
-		if rw.Destination != "/index.html" {
+		if !strings.HasPrefix(rw.Destination, "/api/page") {
 			continue
 		}
 		m := param.FindStringSubmatch(rw.Source)

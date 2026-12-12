@@ -85,8 +85,13 @@ func bringsOwnToken(r *http.Request) bool {
 // sent. Those headers are believed only when the platform says it is there:
 // anywhere else a client could set them and be a new visitor on every
 // request.
+// onPlatform reports whether this process is running behind the hosting
+// platform's own proxy, which is the only place the forwarded headers mean
+// anything: anywhere else a client sets them itself.
+func onPlatform() bool { return os.Getenv("VERCEL") != "" }
+
 func visitor(r *http.Request) string {
-	if os.Getenv("VERCEL") != "" {
+	if onPlatform() {
 		if ip := strings.TrimSpace(r.Header.Get("X-Real-Ip")); ip != "" {
 			return ip
 		}

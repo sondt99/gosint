@@ -35,6 +35,18 @@ import (
 //go:embed assets
 var assets embed.FS
 
+// IndexHTML is the built page, for the deployment's own entrypoint at
+// /{login}: it serves the page itself so the meta tags that make a link
+// unfurl can be put in its head, and the HTML lives here because this is the
+// package that embeds the build.
+func IndexHTML() []byte {
+	b, err := assets.ReadFile("assets/index.html")
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Config configures the server.
@@ -83,6 +95,7 @@ func (s *server) routes() (http.Handler, error) {
 		mux.HandleFunc("/api/render", hosted.Render)
 		mux.HandleFunc("/api/stored", hosted.Stored)
 		mux.HandleFunc("/api/claim", hosted.Claim)
+		mux.HandleFunc("/api/og", hosted.OGImage)
 	} else {
 		mux.Handle("/", files)
 		mux.HandleFunc("/api/meta", s.handleMeta)
@@ -123,12 +136,9 @@ func pageAtLogin(assets fs.FS, files http.Handler) http.Handler {
 			http.Error(w, "the page is not in this build", http.StatusInternalServerError)
 			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		// The page is a stored dossier here, and whether it may be indexed is
-		// a decision the page makes from what /api/stored says. Nothing is
-		// cached in between.
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write(page)
+		// The same handler the deployment uses, so a link unfurls the same
+		// way whichever server answered it.
+		hosted.Page(w, r, page)
 	})
 }
 
