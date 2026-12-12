@@ -10,6 +10,8 @@ import (
 	"testing"
 	"time"
 
+	"fmt"
+	"github.com/sondt99/gosint/internal/ghclient"
 	"github.com/sondt99/gosint/internal/model"
 	"github.com/sondt99/gosint/internal/pgstore"
 	"github.com/sondt99/gosint/internal/scan"
@@ -819,5 +821,57 @@ func TestAScanThatCouldNotBeRunLeavesTheProofStanding(t *testing.T) {
 	}
 	if f.published["octocat"] {
 		t.Error("a page with no scan behind it was published")
+	}
+}
+
+// TestVerifyingForAnAccountGitHubDoesNotHaveIsSaidInWords.
+//
+// Found by running the route: asking GitHub for the gists of a login nobody
+// has answered 404, which fell through to the catch all and reached the
+// visitor as "502: ghclient: not found: https://api.github.com/users/.../
+// gists?per_page=100". Wrong status, and the address of the request is of
+// no use to whoever is reading it.
+func TestVerifyingForAnAccountGitHubDoesNotHaveIsSaidInWords(t *testing.T) {
+	code, msg := explain(fmt.Errorf("%w: %s", ghclient.ErrNotFound,
+		"https://api.github.com/users/nobody-has-this/gists?per_page=100"), "nobody-has-this", true)
+	if code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404: GitHub having no such account is an answer", code)
+	}
+	if !strings.Contains(msg, "nobody-has-this") {
+		t.Errorf("the message does not name the account: %q", msg)
+	}
+	if strings.Contains(msg, "http") || strings.Contains(msg, "gists?per_page") {
+		t.Errorf("the request address reached the visitor: %q", msg)
+	}
+}
+
+// TestNoErrorCarriesARequestAddressToAVisitor: the catch all used to hand
+// back whatever the client said, and the client says which address it was
+// asking.
+func TestNoErrorCarriesARequestAddressToAVisitor(t *testing.T) {
+	for _, tc := range []struct{ name, in string }{
+		{"one address", "something failed at https://api.github.com/users/x/gists?per_page=100 while reading"},
+		{"two", "https://api.github.com/a then https://github.com/b"},
+		{"nothing but an address", "https://api.github.com/users/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			code, msg := explain(errors.New(tc.in), "target", true)
+			if code != http.StatusBadGateway {
+				t.Errorf("status = %d", code)
+			}
+			if strings.Contains(msg, "http") {
+				t.Errorf("an address survived: %q", msg)
+			}
+			if strings.TrimSpace(msg) == "" {
+				t.Errorf("the message was emptied instead of replaced")
+			}
+		})
+	}
+	// The cases that were already handled keep their own wording.
+	if code, _ := explain(errors.New("not found on GitHub"), "target", true); code != http.StatusNotFound {
+		t.Errorf("a wrapped missing account = %d", code)
+	}
+	if code, _ := explain(errors.New("Bad credentials"), "target", false); code != http.StatusUnauthorized {
+		t.Errorf("a bad token = %d", code)
 	}
 }

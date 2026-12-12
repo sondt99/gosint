@@ -82,6 +82,7 @@ func (s *server) routes() (http.Handler, error) {
 		mux.HandleFunc("/api/repo", hosted.RepoHistory)
 		mux.HandleFunc("/api/render", hosted.Render)
 		mux.HandleFunc("/api/stored", hosted.Stored)
+		mux.HandleFunc("/api/claim", hosted.Claim)
 	} else {
 		mux.Handle("/", files)
 		mux.HandleFunc("/api/meta", s.handleMeta)

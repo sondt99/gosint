@@ -217,8 +217,28 @@ func explain(err error, target string, anonymous bool) (int, string) {
 		return http.StatusUnauthorized, "GitHub rejected that token. It may be mistyped, expired or revoked. Remove it to scan anonymously, or paste a working one."
 	case errors.Is(err, context.DeadlineExceeded):
 		return http.StatusGatewayTimeout, "The scan ran out of time before it could read the profile. Try again in a moment."
+	case errors.Is(err, ghclient.ErrNotFound):
+		// A plain 404 from the client, which a collector that does not
+		// wrap it hands straight here. Found when the claim route asked
+		// GitHub for the gists of a login nobody has: it answered 502 and
+		// quoted the whole request address at the visitor.
+		return http.StatusNotFound, "GitHub has no account named " + target + ", or nothing of it that could be read here. Check the spelling."
 	}
-	return http.StatusBadGateway, msg
+	// The address of whatever request failed is of no use to a reader and
+	// says more about this server than it does about their problem.
+	return http.StatusBadGateway, withoutURLs(msg)
+}
+
+// urlLike matches an address in an error, so one does not travel to a
+// visitor inside a message meant for them.
+var urlLike = regexp.MustCompile(`https?://\S+`)
+
+func withoutURLs(msg string) string {
+	out := strings.TrimSpace(urlLike.ReplaceAllString(msg, "a GitHub address"))
+	if out == "" {
+		return "GitHub did not answer in a way this server could read."
+	}
+	return out
 }
 
 func addBoundedNotice(report *model.Report) {

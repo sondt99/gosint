@@ -167,6 +167,11 @@ func metaBody(ctx context.Context, r *http.Request) map[string]any {
 		// The page offers the repository history form when this is set.
 		"repo_history":   true,
 		"max_duration_s": int(PlatformLimit().Seconds()),
+		// Whether an account may claim its own page here, and where to
+		// write about one. The page offers the claim only when both are
+		// set, which is the same pair the route itself requires.
+		"claim":   Claiming(),
+		"contact": ContactLine(),
 		"notice": "Hosted scans are bounded by the server's time limit. Commit and pull request " +
 			"history come from a search sample here. Run the command line tool for a complete scan.",
 	}
