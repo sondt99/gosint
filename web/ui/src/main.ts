@@ -33,7 +33,7 @@ import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { missingNote, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import { missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
 import { SECTIONS, gapCount, kindOf, renderRepoHistory, renderSection, sectionByKey } from "./views";
 import type { Layout } from "./views";
 import type { Changes, Meta, QuotaBucket, RepoHistory, Report, StoredScan } from "./types";
@@ -667,6 +667,60 @@ function accountHeading(target: string): string {
   return `<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(target)}`;
 }
 
+/**
+ * Puts the address at the account's own page.
+ *
+ * It is pushed and not replaced, so the browser's back button leaves a scan
+ * the way a reader expects: back to wherever they came from, not stuck on a
+ * page they cannot leave. Called when a scan starts rather than when it
+ * finishes, so the address is worth copying from the first second and a
+ * reload lands on the account instead of the cover.
+ */
+function atAccount(login: string): void {
+  const href = profileHref(login);
+  if (!href) return;
+  if (window.location.pathname !== href) window.history.pushState(null, "", href);
+}
+
+/**
+ * Copies the address of the account's page, and says so on the button.
+ *
+ * The address is the one in the bar, which is the account's own page from
+ * the moment a scan starts. What is copied is therefore a link somebody else
+ * can open, not a link to whatever this tab happens to be showing.
+ *
+ * The clipboard is refused in plenty of ordinary cases: an insecure origin, a
+ * browser that wants a user gesture it did not see, a permission the reader
+ * declined. The button says what happened either way rather than appearing to
+ * work.
+ */
+async function copyLink(): Promise<void> {
+  const button = byId<HTMLButtonElement>("copy-link");
+  if (!button) return;
+  const href = profileHref(state.report?.target ?? state.target);
+  const link = href ? new URL(href, window.location.origin).href : window.location.href;
+  const say = (text: string) => {
+    button.textContent = text;
+    window.setTimeout(() => {
+      button.textContent = "Copy link";
+    }, 1800);
+  };
+  try {
+    await navigator.clipboard.writeText(link);
+    say("Copied");
+  } catch {
+    say("Press ctrl C");
+    // Left selected, so the keystroke the button just named actually works.
+    const field = document.createElement("input");
+    field.value = link;
+    field.setAttribute("readonly", "");
+    field.className = "fixed left-0 top-0 opacity-0";
+    document.body.append(field);
+    field.select();
+    window.setTimeout(() => field.remove(), 12000);
+  }
+}
+
 function wireHome(): void {
   byId("home")?.addEventListener("click", goHome);
 }
@@ -883,6 +937,7 @@ function mountDossier(report: Report): void {
           </div>
         </div>
         <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
+          <button id="copy-link" type="button" class="btn">Copy link</button>
           <button id="dl-report" type="button" class="btn">Download report</button>
           <button id="dl-data" type="button" class="btn">Download data</button>
           <button id="restart" type="button" class="btn btn-primary hidden sm:inline-flex">New scan</button>
@@ -915,6 +970,7 @@ function mountDossier(report: Report): void {
   const paneEl = byId("pane");
   if (paneEl) wireCharts(paneEl);
   wireHome();
+  byId("copy-link")?.addEventListener("click", copyLink);
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("go-gaps")?.addEventListener("click", () => showSection("warnings", true));
@@ -1187,6 +1243,11 @@ async function startScan(): Promise<void> {
   // stored page the reader may have arrived on.
   state.stored = null;
   state.missing = "";
+  // The address becomes the account's the moment the scan starts, not when
+  // it finishes. It is the address the report will live at once the scan is
+  // kept, so it is worth copying and sending from the first second, and a
+  // reload lands somewhere that means something instead of on the cover.
+  atAccount(target);
 
   try {
     let report: Report;
@@ -1223,9 +1284,9 @@ async function startScan(): Promise<void> {
     }
     state.report = report;
     state.section = "summary";
-    history.replaceState(null, "", "/");
+    atAccount(report.target || target);
     mountDossier(report);
-  drawRanOut();
+    drawRanOut();
   } catch (error) {
     window.clearInterval(ticker);
     state.error =
@@ -1354,11 +1415,12 @@ async function resumeScan(): Promise<boolean> {
     return false;
   }
   state.target = place.target;
+  atAccount(place.target);
   try {
     const report = await runStepScan(place.target, loadToken().token, { run: place.run, at: place.at });
     state.report = report;
     state.section = "summary";
-    history.replaceState(null, "", "/");
+    atAccount(report.target || place.target);
     mountDossier(report);
     drawRanOut();
   } catch (error) {
