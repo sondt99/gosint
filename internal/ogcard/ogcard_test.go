@@ -32,6 +32,27 @@ func TestACardCarriesNoFindingAboutThePerson(t *testing.T) {
 	_ = c
 }
 
+// TestTheDateIsCarriedAndNeverDrawn. ScannedAt is on the card only for
+// og:updated_time, which no reader sees and which the platforms use to
+// decide whether a page is worth reading again. Two cards that differ only
+// in it must come out as the same picture.
+func TestTheDateIsCarriedAndNeverDrawn(t *testing.T) {
+	a, err := Card{Login: "octocat", Name: "The Octocat"}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := Card{
+		Login: "octocat", Name: "The Octocat",
+		ScannedAt: time.Date(2026, 12, 12, 10, 5, 0, 0, time.UTC),
+	}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(a, b) {
+		t.Error("the scan's date reached the picture, where nothing about the report belongs")
+	}
+}
+
 func TestACardIsAPNGOfTheSizeEveryPlatformCropsFrom(t *testing.T) {
 	blob, err := Card{Login: "octocat"}.PNG()
 	if err != nil {

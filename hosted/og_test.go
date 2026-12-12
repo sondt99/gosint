@@ -54,10 +54,19 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 	// A description is unfurled into a chat beside the picture, so it
 	// reaches exactly the people the picture does, and carries no finding
 	// about the account for the same reason the card does not.
-	for _, number := range []string{"86", "1072", "1,072", "10 recorded", "repositories", "commits"} {
-		if strings.Contains(tags, number) {
-			t.Errorf("the tags carry %q, which is a finding about a person\n%s", number, tags)
+	for _, said := range []string{
+		"86", "1072", "1,072", "10 recorded", "repositories", "commits",
+		// And no date either. og:updated_time carries one, which is machine
+		// readable and never shown; the description is shown, so it says
+		// what the account HAD left rather than when it was read.
+		"12 Dec", "2026,", "10:05",
+	} {
+		if strings.Contains(describedBy(tags), said) {
+			t.Errorf("the description carries %q, which is shown in a chat beside the picture\n%s", said, tags)
 		}
+	}
+	if !strings.Contains(tags, "og:updated_time") {
+		t.Error("og:updated_time is gone, and the platforms use it to decide whether to read a page again")
 	}
 	// An account nothing is stored for gets nothing at all: a link that
 	// unfurls into an empty frame is worse than one that stays a link.
@@ -68,6 +77,22 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 
 // TestADisplayNameCannotBreakOutOfAnAttribute. The name is text the scanned
 // account chose and it is going into an attribute on a page.
+// describedBy pulls out just the description, which is the part a reader
+// sees beside the picture.
+func describedBy(tags string) string {
+	const key = `property="og:description" content="`
+	at := strings.Index(tags, key)
+	if at < 0 {
+		return ""
+	}
+	rest := tags[at+len(key):]
+	end := strings.Index(rest, `"`)
+	if end < 0 {
+		return rest
+	}
+	return rest[:end]
+}
+
 func TestADisplayNameCannotBreakOutOfAnAttribute(t *testing.T) {
 	card := ogcard.Card{Login: "octocat", Name: `" /><script>alert(1)</script><meta x="`}
 	tags := OGTags(card, 1, true, "https://example.test")

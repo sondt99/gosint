@@ -197,15 +197,14 @@ func OGTags(card ogcard.Card, version int64, ok bool, origin string) string {
 	if name := strings.TrimSpace(card.Name); name != "" {
 		who = name + " (@" + card.Login + ")"
 	}
-	// What the account has left in public, and when it was read. No count of
-	// anything: see the note on the card itself. A description is unfurled
-	// into a chat beside the picture, so it reaches exactly the people the
-	// picture does.
-	said := "What this account has left in public on GitHub."
-	if !card.ScannedAt.IsZero() {
-		said = "What this account had left in public on GitHub, read " +
-			card.ScannedAt.UTC().Format("02 Jan 2006, 15:04") + " UTC."
-	}
+	// No count of anything and no date: see the note on the card itself. A
+	// description is unfurled into a chat beside the picture, so it reaches
+	// exactly the people the picture does and is held to the same rule.
+	//
+	// The past tense is doing the work the date used to. "Had left" says the
+	// card is a photograph without saying when it was taken, so a reader is
+	// not told that this is the account as it stands now.
+	said := "What this account had left in public on GitHub, when it was scanned."
 	page := origin + "/" + url.PathEscape(card.Login)
 	img := cardURL(origin, card.Login, version)
 	e := html.EscapeString

@@ -15,8 +15,8 @@
 // was downloaded to make that true.
 //
 // What the card says is deliberately almost nothing: the account's own face
-// and name, and when the scan was read. No count of repositories, commits or
-// anything else.
+// and its own name. No count of repositories or commits, and not even the
+// date the scan was read.
 //
 // That is a decision about people and not about design. A card is unfurled
 // into a chat by the platform itself, so it is shown to everybody in the
@@ -25,9 +25,12 @@
 // publishes them to readers who never asked for them and never opened the
 // page. The page is where the findings are, behind a deliberate click.
 //
-// The date stays because without it a card reads as the account NOW. It says
-// something about the report rather than about the person, which is the line
-// this is drawn on.
+// The date went the same way. It is the one thing here that was about the
+// report rather than about the person, and it was kept for a while on the
+// grounds that without it a card reads as the account NOW. That is still
+// true, and it is answered in the words beside the card instead: the
+// description says what the account HAD left in public, so the card claims
+// nothing about the present without putting a date on anybody.
 package ogcard
 
 import (
@@ -84,13 +87,9 @@ type Card struct {
 	// Avatar is the account's picture, already decoded. Nil draws the ring
 	// mark in its place rather than a hole.
 	Avatar image.Image
-	// ScannedAt is when the scan finished. A zero time leaves the line off.
-	//
-	// It is the only thing on the card that is not simply the account's own
-	// name and face, and it is here because without it a card reads as the
-	// account NOW. It says something about the report and nothing about the
-	// person, which is the line this card is drawn on: see the note at the
-	// top of this file.
+	// ScannedAt is when the scan finished. It is NOT drawn: it is carried
+	// only for og:updated_time, which no reader sees and which the platforms
+	// use to decide whether a page is worth reading again.
 	ScannedAt time.Time
 }
 
@@ -171,17 +170,8 @@ func (c Card) PNG() ([]byte, error) {
 	at = drawText(img, f.login, inkFaint, at, "@")
 	drawText(img, f.login, ink, at, fit(f.login, c.Login, room-font.MeasureString(f.login, "@").Round()))
 
-	y := 362
 	if name := strings.TrimSpace(c.Name); name != "" {
-		drawText(img, f.name, inkSoft, fixed.P(textLeft, y), fit(f.name, name, room))
-		y += 54
-	}
-
-	// The scan's own date, because a card is a photograph of a photograph
-	// and a reader who takes it for the present is being misled twice.
-	if !c.ScannedAt.IsZero() {
-		drawText(img, f.line, inkFaint, fixed.P(textLeft, y),
-			"Scanned "+c.ScannedAt.UTC().Format("02 Jan 2006, 15:04")+" UTC")
+		drawText(img, f.name, inkSoft, fixed.P(textLeft, 362), fit(f.name, name, room))
 	}
 
 	// The tool's name, bottom right, small.
