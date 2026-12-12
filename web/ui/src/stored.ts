@@ -118,15 +118,18 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
     .map((p) => {
       const href = profileHref(p?.login ?? "");
       if (!href) return "";
-      // The name truncates and the date does not: at phone width a long
-      // display name must not push the date off the row.
+      // The name truncates and the date does not: a long display name must
+      // not push the date off the row.
       const name = p.display_name
-        ? `<span class="min-w-0 truncate text-ink-soft">${escapeHtml(p.display_name)}</span>`
+        ? `<span class="min-w-0 truncate">${escapeHtml(p.display_name)}</span>`
         : "";
+      // Stacked, because this list lives in the cover's narrow sidebar. The
+      // login is on its own line and is never shortened: see
+      // .stored-run-stack.
       return `<li class="border-b border-rule-soft">
-        <a class="stored-run" href="${escapeHtml(href)}">
-          <span class="data min-w-0 truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
-          <span class="flex min-w-0 items-baseline gap-2">${name}<span class="shrink-0 text-ink-soft">${escapeHtml(when(p.updated_at))}</span></span>
+        <a class="stored-run stored-run-stack" href="${escapeHtml(href)}">
+          <span class="data min-w-0 max-w-full truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
+          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-sm text-ink-soft">${name}<span class="shrink-0">${escapeHtml(when(p.updated_at))}</span></span>
         </a>
       </li>`;
     })

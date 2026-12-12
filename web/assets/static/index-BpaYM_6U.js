@@ -117,10 +117,10 @@
       a report of an account with nothing to find: nobody has scanned it here. Run one below and read
       it in this browser.
     </p>
-  </div>`}function Qs(e){const n=e.map(s=>{const t=Fe(s?.login??"");if(!t)return"";const o=s.display_name?`<span class="min-w-0 truncate text-ink-soft">${l(s.display_name)}</span>`:"";return`<li class="border-b border-rule-soft">
-        <a class="stored-run" href="${l(t)}">
-          <span class="data min-w-0 truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${l(s.login)}</span>
-          <span class="flex min-w-0 items-baseline gap-2">${o}<span class="shrink-0 text-ink-soft">${l(D(s.updated_at))}</span></span>
+  </div>`}function Qs(e){const n=e.map(s=>{const t=Fe(s?.login??"");if(!t)return"";const o=s.display_name?`<span class="min-w-0 truncate">${l(s.display_name)}</span>`:"";return`<li class="border-b border-rule-soft">
+        <a class="stored-run stored-run-stack" href="${l(t)}">
+          <span class="data min-w-0 max-w-full truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${l(s.login)}</span>
+          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-sm text-ink-soft">${o}<span class="shrink-0">${l(D(s.updated_at))}</span></span>
         </a>
       </li>`}).join("");return n?`<h2 id="published-title" class="text-sm font-medium">Pages on this deployment</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
@@ -249,7 +249,7 @@
 
       <aside class="w-full min-w-0 space-y-10 lg:w-[21rem] lg:shrink-0">
         <section id="stored" aria-labelledby="stored-title" hidden></section>
-        <section id="published" class="border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+        <section id="published" aria-labelledby="published-title" hidden></section>
       </aside>
       </div>
 

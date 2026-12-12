@@ -196,6 +196,21 @@ describe("the accounts this deployment publishes", () => {
     expect(html).not.toContain("<script>");
     expect(html).toContain("&lt;script&gt;");
   });
+
+  // This list lives in the cover's narrow sidebar. A one line row takes its
+  // width from whichever part may truncate, and there that part was the
+  // login: "@sondt99" came out "@sondt...", which makes the one thing the
+  // row is about unreadable. A date can sit on its own line; an identifier
+  // cannot be shortened.
+  it("gives the login a line of its own, so it is never shortened", () => {
+    const html = publishedList([profile({ login: "sondt99", display_name: "A Long Display Name" })]);
+    expect(html).toContain("stored-run-stack");
+    // The login carries no truncate of its own that could cut it.
+    const row = html.slice(html.indexOf("stored-run-stack"));
+    const loginAt = row.indexOf("sondt99");
+    const dateAt = row.indexOf("Mar") >= 0 ? row.indexOf("Mar") : row.length;
+    expect(loginAt).toBeLessThan(dateAt);
+  });
 });
 
 /* -------------------------------------------------------- the request --- */

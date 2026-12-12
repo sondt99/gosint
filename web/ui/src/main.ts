@@ -296,7 +296,7 @@ function mountCover(): void {
 
       <aside class="w-full min-w-0 space-y-10 lg:w-[21rem] lg:shrink-0">
         <section id="stored" aria-labelledby="stored-title" hidden></section>
-        <section id="published" class="border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+        <section id="published" aria-labelledby="published-title" hidden></section>
       </aside>
       </div>
 

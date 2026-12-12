@@ -284,6 +284,19 @@
     font-size: 0.9375rem;
     cursor: pointer;
   }
+  /* The same row in a narrow column: the login keeps a line of its own and
+     everything else drops below it.
+
+     A one line row works down to about 30rem and then starts taking the
+     width from whichever part is allowed to truncate. In the cover's 21rem
+     sidebar that part was the login, which came out as "@sondt..." and made
+     the one thing the row is about unreadable. A date can sit on its own
+     line; an identifier cannot be shortened. */
+  .stored-run-stack {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.125rem;
+  }
   .stored-run:hover {
     background: var(--color-paper-raised);
   }
