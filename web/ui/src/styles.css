@@ -622,6 +622,54 @@
   .heat-key[data-l="4"] {
     background: var(--color-heat-4);
   }
+  /* The contribution calendar's day squares. They are SVG rects and the
+     heat cells are divs, so the ramp is applied twice, to fill and to
+     background, from the same four tokens. One scale, not two. */
+  .cal-day {
+    fill: var(--color-paper-sunk);
+  }
+  .cal-day[data-l="1"] {
+    fill: var(--color-heat-1);
+  }
+  .cal-day[data-l="2"] {
+    fill: var(--color-heat-2);
+  }
+  .cal-day[data-l="3"] {
+    fill: var(--color-heat-3);
+  }
+  .cal-day[data-l="4"] {
+    fill: var(--color-heat-4);
+  }
+  /* A day the scan never read: an outline and no fill, so it reads as a
+     question rather than as a quiet day. */
+  .cal-unread {
+    fill: none;
+    stroke: var(--color-rule-soft);
+    stroke-width: 1;
+  }
+  .cal-key-unread {
+    background: transparent;
+    box-shadow: inset 0 0 0 1px var(--color-rule-soft);
+  }
+  /* The year buttons beside the grid. */
+  .cal-year {
+    border-radius: 0.25rem;
+    padding: 0.25rem 0.625rem;
+    text-align: left;
+    font-size: 0.8125rem;
+    color: var(--color-ink-soft);
+    cursor: pointer;
+  }
+  .cal-year:hover {
+    background: var(--color-paper-raised);
+  }
+  .cal-year-on,
+  .cal-year-on:hover {
+    background: var(--color-signal);
+    color: var(--color-paper);
+    font-weight: 500;
+  }
+
   .heat-day,
   .heat-hour {
     font-size: 0.6875rem;

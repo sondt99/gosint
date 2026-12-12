@@ -616,6 +616,25 @@ export function wireCharts(root: HTMLElement): void {
   });
   root.addEventListener("focusout", hide);
 
+  // The calendar's year buttons. Every year is already drawn into the page,
+  // so this only moves which one is on screen: there is nothing to fetch and
+  // a reader who saves the page keeps all of it.
+  root.addEventListener("click", (event) => {
+    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-cal-year]") : null;
+    if (!button) return;
+    const wrap = button.closest(".cal-wrap");
+    if (!wrap) return;
+    const year = button.dataset["calYear"] ?? "";
+    for (const other of wrap.querySelectorAll<HTMLElement>("[data-cal-year]")) {
+      const on = other === button;
+      other.classList.toggle("cal-year-on", on);
+      other.setAttribute("aria-pressed", String(on));
+    }
+    for (const panel of wrap.querySelectorAll<HTMLElement>("[data-cal-panel]")) {
+      panel.hidden = panel.dataset["calPanel"] !== year;
+    }
+  });
+
   // The rhythm grid has 168 cells. As 168 tab stops they would sit between
   // the reader and the rest of the page, so the grid is one stop and the
   // arrow keys move inside it, which is how a grid is expected to behave.
@@ -632,4 +651,137 @@ export function wireCharts(root: HTMLElement): void {
     cells[next]?.focus();
   });
   window.addEventListener("scroll", hide, { passive: true });
+}
+
+/* ------------------------------------------- the calendar, day by day --- */
+
+/**
+ * One year of the contribution calendar, drawn the way GitHub draws it: a
+ * column per week, a row per weekday, one square per day.
+ *
+ * The monthly chart beside this exists because a day grid at phone width is a
+ * column every six pixels. The answer here is GitHub's own: the grid keeps
+ * its real size and the box around it scrolls sideways when the screen is
+ * narrower than a year. A grid squeezed to fit is a grid nobody can read, and
+ * a page that refuses to draw one at all is why this was a monthly chart for
+ * so long.
+ *
+ * Every square is a real day. A year is drawn from the Sunday on or before
+ * the first of January to the Saturday on or after the thirty first of
+ * December, so the weeks line up as columns, and the days that fall outside
+ * the year are left blank rather than being borrowed from its neighbours.
+ *
+ * Days the scan did not read are not drawn as zero. The calendar is a window
+ * GitHub answers for, and an account scanned in July has no second half of
+ * the year: an empty square there would say "nothing happened" where the
+ * truth is "nothing was read".
+ */
+
+/** The width of one week column and the size of a day square, in pixels. */
+const DAY_BOX = 11;
+const DAY_GAP = 3;
+const DAY_STEP = DAY_BOX + DAY_GAP;
+
+/** How many days of the week there are, which is not a number to tune. */
+const WEEK = 7;
+
+/** The five steps a day's count is drawn in, from nothing to busiest. */
+function dayStep(count: number, most: number): number {
+  if (count <= 0) return 0;
+  if (most <= 1) return 4;
+  // Quarters of the busiest day, so the scale is the account's own and a
+  // quiet year is not drawn as an empty one.
+  const share = count / most;
+  if (share > 0.75) return 4;
+  if (share > 0.5) return 3;
+  if (share > 0.25) return 2;
+  return 1;
+}
+
+/** The days of one year, by their date, and what the busiest of them holds. */
+export interface CalendarGrid {
+  year: number;
+  /** Keyed by YYYY-MM-DD, holding only the days the scan actually read. */
+  days: Map<string, number>;
+  total: number;
+  most: number;
+}
+
+/** Groups the calendar into one grid per year, newest year first. */
+export function calendarGrids(report: Report): CalendarGrid[] {
+  const years = new Map<number, CalendarGrid>();
+  for (const entry of report.calendar ?? []) {
+    const at = calendarPoint(entry);
+    if (!at) continue;
+    const grid = years.get(at.year) ?? { year: at.year, days: new Map(), total: 0, most: 0 };
+    grid.days.set(calendarDay(at), at.count);
+    grid.total += at.count;
+    if (at.count > grid.most) grid.most = at.count;
+    years.set(at.year, grid);
+  }
+  return [...years.values()].sort((a, b) => b.year - a.year);
+}
+
+const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+/** Draws one year as the grid of squares. */
+export function calendarGrid(grid: CalendarGrid): string {
+  // The Sunday on or before 1 January, so every column is a whole week.
+  const first = new Date(Date.UTC(grid.year, 0, 1));
+  const start = new Date(first);
+  start.setUTCDate(start.getUTCDate() - start.getUTCDay());
+  const last = new Date(Date.UTC(grid.year, 11, 31));
+
+  const squares: string[] = [];
+  const monthLabels: string[] = [];
+  let seenMonth = -1;
+  let column = 0;
+  for (const at = new Date(start); at <= last; at.setUTCDate(at.getUTCDate() + 1)) {
+    const row = at.getUTCDay();
+    if (row === 0 && at > start) column++;
+    if (at.getUTCFullYear() !== grid.year) continue;
+
+    // A month's label sits over the column its first drawn day falls in.
+    if (at.getUTCMonth() !== seenMonth) {
+      seenMonth = at.getUTCMonth();
+      monthLabels.push(
+        `<text x="${column * DAY_STEP}" y="9" class="fill-ink-soft text-[9px]">${MONTH_SHORT[seenMonth]}</text>`,
+      );
+    }
+
+    const date = `${grid.year}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-${String(at.getUTCDate()).padStart(2, "0")}`;
+    const read = grid.days.has(date);
+    const count = grid.days.get(date) ?? 0;
+    const step = dayStep(count, grid.most);
+    // A day the scan never read is drawn as an outline and not as a zero:
+    // "nothing was read" and "nothing happened" are different claims.
+    // The same four step ramp the rhythm grid uses, by the same data-l
+    // convention, so the page has one heat scale and not two that drift.
+    const fill = read ? `class="cal-day" data-l="${step}"` : `class="cal-day cal-unread"`;
+    const title = read
+      ? `${count === 1 ? "1 contribution" : `${num(count)} contributions`} on ${date}`
+      : `${date} was not read by this scan`;
+    squares.push(
+      `<rect x="${column * DAY_STEP}" y="${row * DAY_STEP}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2" ${fill}><title>${title}</title></rect>`,
+    );
+  }
+
+  // Monday, Wednesday and Friday only, as GitHub labels them: seven labels
+  // in eleven pixel rows do not fit and three are enough to orient a reader.
+  const LEFT = 26;
+  const dayLabels = [1, 3, 5]
+    .map(
+      (row) =>
+        `<text x="0" y="${row * DAY_STEP + 9}" class="fill-ink-soft text-[9px]">${["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][row]}</text>`,
+    )
+    .join("");
+
+  const width = LEFT + (column + 1) * DAY_STEP;
+  const height = WEEK * DAY_STEP;
+  return `<svg viewBox="0 0 ${width} ${height + 14}" width="${width}" height="${height + 14}"
+      role="img" aria-label="${num(grid.total)} contributions in ${grid.year}, one square per day">
+    <g transform="translate(${LEFT},14)">${squares.join("")}</g>
+    <g transform="translate(0,14)">${dayLabels}</g>
+    <g transform="translate(${LEFT},0)">${monthLabels.join("")}</g>
+  </svg>`;
 }

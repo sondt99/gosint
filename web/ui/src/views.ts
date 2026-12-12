@@ -8,7 +8,7 @@ import {
   subject,
   uniq,
 } from "./format";
-import { calendar, calendarDay, calendarPoint, languages, rhythm, starTimeline, yearly } from "./charts";
+import { calendar, calendarDay, calendarGrid, calendarGrids, calendarPoint, languages, rhythm, starTimeline, yearly } from "./charts";
 import type {
   Access,
   CodeMention,
@@ -1700,6 +1700,47 @@ function calendarYears(r: Report): CalendarYear[] {
   return [...years.values()].sort((a, b) => b.year - a.year);
 }
 
+/**
+ * The day by day grids, one per year, with the years to choose between.
+ *
+ * The newest year is shown and the rest are a click away, which is how
+ * GitHub's own page does it and the only way six years of squares fits on a
+ * screen. Every grid is drawn into the page rather than built when a year is
+ * clicked: the whole calendar is already in the report, there is nothing to
+ * fetch, and a reader who saves the page keeps all of it.
+ */
+export function calendarYearGrids(r: Report): string {
+  const grids = calendarGrids(r);
+  if (grids.length === 0) return "";
+  const years = grids
+    .map(
+      (g, i) =>
+        `<button type="button" class="cal-year${i === 0 ? " cal-year-on" : ""}" data-cal-year="${g.year}"
+           aria-pressed="${i === 0}">${g.year}</button>`,
+    )
+    .join("");
+  const panels = grids
+    .map(
+      (g, i) => `<div class="cal-panel" data-cal-panel="${g.year}"${i === 0 ? "" : " hidden"}>
+        <p class="text-[0.9375rem] font-medium">${num(g.total)} ${g.total === 1 ? "contribution" : "contributions"} in ${g.year}
+          <span class="font-normal text-ink-soft">${num(g.days.size)} of the year's days were read</span></p>
+        <div class="mt-2 overflow-x-auto pb-1">${calendarGrid(g)}</div>
+      </div>`,
+    )
+    .join("");
+  return `<div class="cal-wrap mt-4 flex flex-col gap-4 sm:flex-row sm:items-start">
+      <div class="min-w-0 flex-1">${panels}</div>
+      <div class="flex shrink-0 flex-wrap gap-1 sm:flex-col">${years}</div>
+    </div>
+    <div class="mt-2 mb-8 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
+      <span>Less</span>
+      <span class="heat-key" data-l="0"></span><span class="heat-key" data-l="1"></span><span class="heat-key" data-l="2"></span>
+      <span class="heat-key" data-l="3"></span><span class="heat-key" data-l="4"></span>
+      <span>More</span>
+      <span class="ml-2 flex items-center gap-1.5"><span class="heat-key cal-key-unread"></span>not read</span>
+    </div>`;
+}
+
 function calendarSection(r: Report, layout: Layout): string {
   const rows: Row[] = calendarYears(r).map((y) => ({
     cells: [
@@ -1714,12 +1755,13 @@ function calendarSection(r: Report, layout: Layout): string {
   return (
     heading(
       "Calendar",
-      "GitHub's own day by day count of this account's contributions: added up by month in the chart, and by year below. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them.",
+      "GitHub's own day by day count of this account's contributions, a square for every day, one grid for each year. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them.",
       {
         label: "How to read this",
-        body: "The chart adds the days up by month because a day by day grid is a column every six pixels on a phone, which is why GitHub's own page scrolls sideways to show one. The figures a month loses are in the table: how many days of each year the calendar holds, how many of them had anything on them at all, and the busiest single day. GitHub dates a day in UTC, so a late evening in one time zone is counted on the next day in another.",
+        body: "A square is one day and the shade is that day against the busiest day of its own year, so a quiet year is not drawn as an empty one. A day the scan did not read is drawn as an outline rather than as a zero: an account scanned in July has no second half of the year, and an empty square there would say nothing happened where the truth is that nothing was read. GitHub dates a day in UTC, so a late evening in one time zone is counted on the next day in another. The grid keeps its real size and scrolls sideways on a narrow screen, as GitHub's own does, because a grid squeezed to fit is a grid nobody can read.",
       },
     ) +
+    calendarYearGrids(r) +
     calendar(r) +
     (rows.length
       ? ledger(

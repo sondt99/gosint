@@ -1942,9 +1942,20 @@ describe("the sections added for what GitHub says in passing", () => {
   it.each(cases)("%s as %s holds a control character and a very long value as text", (key, layout) => {
     const pen: Pen = { text: (field) => `${field}${CONTROL}${HUGE}`, url: PLAIN.url, time: PLAIN.time };
     const html = renderSection(key, build(pen), layout);
-    expect(html).not.toMatch(/<script|<img|<svg|onerror|onload/i);
+    expect(html).not.toMatch(/<script|<img|onerror|onload/i);
     const pane = mount(html);
-    expect(all(pane, "script, img, svg, iframe, style")).toHaveLength(0);
+    expect(all(pane, "script, img, iframe, style")).toHaveLength(0);
+    // The calendar draws a grid of squares, so an <svg> there is the page's
+    // own drawing and not a leak. What the ban on it stood for still has to
+    // hold, and is checked directly instead: every number in that drawing
+    // went through calendarPoint, which refuses anything that is not a date
+    // GitHub wrote, so none of the attacker's text can be inside it.
+    for (const svg of all(pane, "svg")) {
+      expect(key).toBe("calendar");
+      expect(svg.outerHTML).not.toContain(CONTROL);
+      expect(svg.outerHTML).not.toContain("x".repeat(100));
+    }
+    if (key !== "calendar") expect(all(pane, "svg")).toHaveLength(0);
     for (const el of all(pane, "*")) {
       for (const attr of Array.from(el.attributes)) expect(attr.name).not.toMatch(/^on/i);
     }
@@ -2339,11 +2350,23 @@ function shape(root: Element): string[] {
   return out;
 }
 
+/** Every <svg> in a render, as its own markup, so two renders can be compared. */
+function svgsOf(html: string): string[] {
+  return Array.from(mount(html).querySelectorAll("svg"), (el) => el.outerHTML);
+}
+
 function expectInert(html: string, twin: string): void {
   // 1. The plain reading of the task: none of the payload's tags is live.
+  //
+  //    <svg> used to be on this list and is not any more, because the
+  //    calendar draws one. Nothing is given up: an <svg> the page drew is
+  //    identical in the attack render and the harmless twin, and step 2
+  //    compares the two tag by tag, so an <svg> the ATTACK produced would
+  //    fail there. The two renders are compared directly here as well, so
+  //    the claim does not rest on the tag walker alone.
   expect(html).not.toMatch(/<script/i);
   expect(html).not.toMatch(/<img/i);
-  expect(html).not.toMatch(/<svg/i);
+  expect(svgsOf(html)).toEqual(svgsOf(twin));
 
   // 2. By pattern. The attack must not add, remove or alter a single tag
   //    compared with harmless text in the same fields.
@@ -2361,7 +2384,7 @@ function expectInert(html: string, twin: string): void {
   // 3. By parser. The same claim, checked on the tree a DOM builds.
   const tree = mount(html);
   expect(shape(tree)).toEqual(shape(mount(twin)));
-  expect(all(tree, "script, img, svg, iframe, object, embed, style, base, form")).toHaveLength(0);
+  expect(all(tree, "script, img, iframe, object, embed, style, base, form")).toHaveLength(0);
   for (const el of all(tree, "*")) {
     for (const attr of Array.from(el.attributes)) expect(attr.name).not.toMatch(/^on/i);
   }
@@ -2387,6 +2410,10 @@ describe("the inertness check itself", () => {
     ["a single quoted attribute value", (html) => html.replace('<table class="ledger"', "<table class='ledger'")],
     ["a class that account text reached", (html) => html.replace('class="link"', 'class="link fixed inset-0"')],
     ["a script address in a link", (html) => html.replace(/href="[^"]*"/, 'href="javascript:alert(1)"')],
+    // The one the <svg> ban used to cover. It has to stay rejected now that
+    // the ban is gone, or dropping it would have cost something real.
+    ["an svg cut in where the page drew none", (html) => html.replace(HARMLESS, "<svg onload=\'alert(1)\'></svg>")],
+    ["an svg the page did draw, with an extra one beside it", (html) => `${html}<svg></svg>`],
   ];
 
   it.each(leaks)("rejects %s", (_what, cut) => {
