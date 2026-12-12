@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -47,18 +48,18 @@ const avatarHost = "avatars.githubusercontent.com"
 
 // cardFor builds the card for one account, or reports that there is nothing
 // to draw.
-func cardFor(ctx context.Context, login string) (ogcard.Card, bool) {
+func cardFor(ctx context.Context, login string) (card ogcard.Card, version int64, ok bool) {
 	s, err := storeFor(ctx)
 	if err != nil {
-		return ogcard.Card{}, false
+		return ogcard.Card{}, 0, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, ogTimeout)
 	defer cancel()
 	info, report, err := s.Latest(ctx, login)
 	if err != nil || report == nil {
-		return ogcard.Card{}, false
+		return ogcard.Card{}, 0, false
 	}
-	card := ogcard.Card{
+	card = ogcard.Card{
 		Login:     info.Login,
 		Name:      info.DisplayName,
 		ScannedAt: info.FinishedAt,
@@ -72,7 +73,36 @@ func cardFor(ctx context.Context, login string) (ogcard.Card, bool) {
 		}
 		card.Avatar = avatarOf(ctx, report.Profile.AvatarURL)
 	}
-	return card, true
+	// The scan's own id. The store keeps one scan of an account, so a new
+	// scan is a new id, which is exactly what a cache key needs: see
+	// cardURL for why the picture's address carries it.
+	return card, info.ID, true
+}
+
+// cardURL is where a card lives, and it carries the id of the scan it was
+// drawn from.
+//
+// This is the whole answer to the one thing that would otherwise make these
+// cards wrong over time. Every platform that unfurls a link caches the
+// picture by its address, several of them for a very long time and one or
+// two of them for good. An address that never changed would keep showing a
+// scan from weeks ago, with its date and its counts, long after the account
+// had been scanned again.
+//
+// With the id in the address, the same scan is the same address and stays
+// cached, which is what a cache is for, and a new scan is a new address that
+// no cache has ever seen.
+//
+// What this cannot fix, and nothing on a server can: a link already posted
+// in a chat is usually rendered into that message once and frozen there.
+// Those cards stay as they were, and a reader following the link still
+// arrives at the page as it is now.
+func cardURL(origin, login string, version int64) string {
+	u := origin + "/api/og?login=" + url.QueryEscape(login)
+	if version > 0 {
+		u += "&v=" + strconv.FormatInt(version, 10)
+	}
+	return u
 }
 
 // avatarOf fetches and decodes the account's picture, and returns nil for
@@ -128,7 +158,7 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "login must be a valid GitHub username")
 		return
 	}
-	card, ok := cardFor(r.Context(), login)
+	card, _, ok := cardFor(r.Context(), login)
 	if !ok {
 		// No picture for an account nothing is stored for. A 404 is what the
 		// crawlers expect and what stops them caching an empty frame.
@@ -141,11 +171,15 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	// A card changes only when the account is scanned again. The crawlers
-	// fetch it once and cache it hard, so a short life at the edge is enough
-	// to make a burst of shares cheap without serving a stale picture for
-	// long.
-	cacheAs(w, "public, max-age=300, stale-while-revalidate=3600")
+	// Held for a day, and a week stale while a new copy is fetched behind
+	// it. That is safe to be generous with because the address carries the
+	// scan's id: a card that changed has a different address, so nothing
+	// here is ever asked to expire a picture that is out of date.
+	//
+	// The v parameter is not read. A crawler holding an older address is
+	// handed the current card rather than a refusal, which is the better of
+	// the two answers: the alternative is a broken image.
+	cacheAs(w, "public, max-age=86400, stale-while-revalidate=604800")
 	w.Header().Set("Content-Length", fmt.Sprint(len(blob)))
 	if r.Method == http.MethodHead {
 		return
@@ -158,7 +192,7 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 //
 // Everything in it is escaped. A display name is text the scanned account
 // chose, and it is going into an attribute.
-func OGTags(card ogcard.Card, ok bool, origin string) string {
+func OGTags(card ogcard.Card, version int64, ok bool, origin string) string {
 	if !ok {
 		return ""
 	}
@@ -172,7 +206,7 @@ func OGTags(card ogcard.Card, ok bool, origin string) string {
 			card.ScannedAt.UTC().Format("02 Jan 2006, 15:04"), card.Repos, card.Commits)
 	}
 	page := origin + "/" + url.PathEscape(card.Login)
-	img := origin + "/api/og?login=" + url.QueryEscape(card.Login)
+	img := cardURL(origin, card.Login, version)
 	e := html.EscapeString
 	var b strings.Builder
 	for _, tag := range [][2]string{
@@ -185,6 +219,8 @@ func OGTags(card ogcard.Card, ok bool, origin string) string {
 		{"og:image:width", fmt.Sprint(ogcard.Width)},
 		{"og:image:height", fmt.Sprint(ogcard.Height)},
 		{"og:image:alt", "A card for " + who},
+		// Read by the platforms that decide whether to scrape a page again.
+		{"og:updated_time", card.ScannedAt.UTC().Format(time.RFC3339)},
 	} {
 		fmt.Fprintf(&b, `<meta property=%q content=%q />`+"\n    ", e(tag[0]), e(tag[1]))
 	}
@@ -246,8 +282,8 @@ func Page(w http.ResponseWriter, r *http.Request, index []byte) {
 		_, _ = w.Write(index)
 		return
 	}
-	card, ok := cardFor(r.Context(), login)
-	_, _ = w.Write(withOG(index, OGTags(card, ok, originOf(r))))
+	card, version, ok := cardFor(r.Context(), login)
+	_, _ = w.Write(withOG(index, OGTags(card, version, ok, originOf(r))))
 }
 
 // withOG puts a block of tags into the page's head.
