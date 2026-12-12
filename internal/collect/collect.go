@@ -916,6 +916,12 @@ func Pipeline() []Collector {
 		Contribs{},
 		Releases{},
 		Commits{},
+		// Straight after Commits, and before Emails: a fork of the account's
+		// own holding work its parent does not is the one place a scan
+		// reaches commits nothing else can, and an address first seen on
+		// one of those is only an address of the account's if the address
+		// collector gets to see it.
+		Forks{},
 		PullRequests{},
 		Advisories{},
 		Emails{},
@@ -956,9 +962,6 @@ func Pipeline() []Collector {
 		// After Emails and Repos: it searches for the account's own
 		// addresses, and drops a hit in a repository of the account's own.
 		Code{},
-		// After Repos, whose inventory holds the account's own forks, and
-		// after Commits, so a fork it walked is already in hand.
-		Forks{},
 		Relations{},
 	}
 }
