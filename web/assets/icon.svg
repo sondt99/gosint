@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="gosint">
+  <!--
+    The same mark on a solid tile, for the places that put an icon on a
+    coloured background of their own: a home screen, a share card, a app
+    list. It is kept as its own file and not generated from favicon.svg,
+    because the two differ in more than colour: this one is opaque, has no
+    dark variant (the tile IS the background), and is inset so the mark
+    survives the rounded mask a phone applies without asking.
+
+    apple-touch-icon.png is this file at 180 square. Regenerate it by
+    rasterising this, not by editing the PNG.
+  -->
+  <rect width="32" height="32" rx="7" fill="#1b4fd8"/>
+  <g fill="none" stroke="#e9ebee" stroke-linecap="round">
+    <path d="M22.31 25.01 A11 11 0 1 1 26.83 17.91" stroke-width="3"/>
+    <circle cx="14.8" cy="14.8" r="4.3" stroke-width="3"/>
+  </g>
+</svg>

@@ -33,8 +33,12 @@ output/
 # purpose, so `go build` works with no Node installed.
 web/ui/node_modules/
 web/ui/.vite/
-public/
 .vercel/
+# The deployment's build copies web/assets into a public/ at the root. Anchored
+# to the root on purpose: written as "public/" it matched at any depth and
+# swallowed web/ui/public/, which holds the icon sources, so the built copies
+# were committed and the files they are built from were not.
+/public/
 
 # Scratch working copies of this repository, made while several changes are
 # written side by side. Each is a checkout of the repository itself.
