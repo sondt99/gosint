@@ -248,6 +248,20 @@ export interface StepScan {
    */
   finish?: Finish;
   /**
+   * Called whenever the scan's place on the server moves, and once with null
+   * when there is no longer a place to go back to.
+   *
+   * It is what lets a reload pick a scan up. The page writes the place down;
+   * the report it would otherwise have lost is on the server already.
+   */
+  onPlace?(place: { run: string; at: number } | null): void;
+  /**
+   * Where to carry on from, when a reload is continuing a scan this
+   * deployment still holds. The report is not handed back with it: the
+   * server has its own and the first step returns it.
+   */
+  resume?: { run: string; at: number };
+  /**
    * Called once for every step that returned, became a gap, or met the
    * visitor limit. A step that ends the scan with an error, or is cancelled,
    * reports nothing: the page is about to leave the scan screen.
@@ -277,8 +291,8 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
    * answers with nothing, and then the report is posted back with every step
    * exactly as it was before run state existed.
    */
-  let run = "";
-  for (let step = 0; step < names.length; step++) {
+  let run = scan.resume?.run ?? "";
+  for (let step = scan.resume?.at ?? 0; step < names.length; step++) {
     const name = names[step] as string;
     const began = Date.now();
     try {
@@ -291,7 +305,10 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
         // in the caller's hands, which is the whole thing a run avoids.
         report: run ? null : report,
         limits,
-        run: step === 0 && scan.finish ? NEW_RUN : run,
+        // A new run is asked for only at the true start. A reload carrying
+        // on from the middle already has one, and asking again would throw
+        // away everything the server had collected.
+        run: step === 0 && scan.finish && !scan.resume ? NEW_RUN : run,
         signal,
       });
       // Checked before it is taken. Taken first, an answer with no report
@@ -305,6 +322,9 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       // resting on state nobody ever closes out, which is worse than not
       // keeping it at all.
       run = scan.finish ? (result.run ?? "") : "";
+      // Written down after the step returned, so the place recorded is one
+      // the server has actually reached.
+      scan.onPlace?.(run ? { run, at: step + 1 } : null);
       onProgress({
         collector: name,
         message: `${found(name, report, anonymous)}, ${((Date.now() - began) / 1000).toFixed(1)} s`,
@@ -326,6 +346,7 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       // happen twice for one collector.
       if (run && (status === 409 || status === 410)) {
         run = "";
+        scan.onPlace?.(null);
         step--;
         continue;
       }
@@ -353,7 +374,10 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       onProgress({ collector: name, message: `did not return: ${reason}`, done: step + 1, total: names.length, error: true });
     }
   }
-  if (!report) throw new Error("The scan returned nothing.");
+  if (!report) {
+    scan.onPlace?.(null);
+    throw new Error("The scan returned nothing.");
+  }
 
   // A scan the server kept the state of ends with the server, however the
   // loop above ended: run to the last collector, stopped by a failure, or cut
@@ -363,8 +387,12 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
   if (run && scan.finish) {
     try {
       const ended = await scan.finish(target, run, signal);
+      // The run is over whichever way finishing went, so there is nothing
+      // left for a reload to pick up.
+      scan.onPlace?.(null);
       if (ended.report) return ended.report;
     } catch (error) {
+      scan.onPlace?.(null);
       if (error instanceof ScanCancelled) throw error;
       if (signal.aborted) throw new ScanCancelled();
       // Nothing is lost that the reader can see: the report is in front of

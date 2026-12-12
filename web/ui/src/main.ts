@@ -15,8 +15,10 @@ import {
   fetchRuns,
   claim,
   finishHosted,
+  recallRun,
   fetchStored,
   loadToken,
+  rememberRun,
   scanHosted,
   scanLocal,
   stepHosted,
@@ -133,18 +135,47 @@ function modeLine(): string {
  * one row at that width, and the stray third button used to wrap onto a line
  * of its own.
  */
+/**
+ * The wordmark, which is a link home and reloads the page.
+ *
+ * A real <a href="/"> and not a button, so it can be opened in a new tab and
+ * so its address shows on hover. The click is taken over all the same,
+ * because what is wanted is a RELOAD and a plain link does not always give
+ * one: from /{login} it does, but from / or from /#repos the browser treats
+ * it as the same document and only moves the hash.
+ *
+ * A scan running when this is clicked is not lost. It is driven step by step
+ * against state the server holds, so the place it reached is written down as
+ * it goes and picked up when the page comes back: see resumeScan.
+ */
+function wordmark(): string {
+  return `<a id="home" href="/" class="-my-2 py-2 font-semibold tracking-tight">gosint</a>`;
+}
+
 function topBar(onReport: boolean): string {
-  const mark = `<span class="font-semibold tracking-tight">gosint</span>`;
   if (!onReport) {
     return `<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
-      ${mark}<span class="text-ink-soft">${modeLine()}</span>
+      ${wordmark()}<span class="text-ink-soft">${modeLine()}</span>
     </div>`;
   }
   return `<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
-    <button id="home" type="button" class="-my-2 py-2">${mark}</button>
+    ${wordmark()}
     <span class="hidden text-ink-soft sm:inline">${modeLine()}</span>
     <button id="restart-top" type="button" class="btn sm:hidden">New scan</button>
   </div>`;
+}
+
+/**
+ * Goes home and reloads, whatever address the page is at.
+ *
+ * The address is rewritten first and the reload asked for second, rather
+ * than navigating: a navigation from /#repos to / changes nothing but the
+ * hash, and the page would not come back at all.
+ */
+function goHome(event: Event): void {
+  event.preventDefault();
+  window.history.replaceState(null, "", "/");
+  window.location.reload();
 }
 
 /* ---------------------------------------------------------------- cover --- */
@@ -307,6 +338,7 @@ function mountCover(): void {
 
   drawClaim();
 
+  wireHome();
   const form = byId<HTMLFormElement>("cover-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -635,6 +667,10 @@ function accountHeading(target: string): string {
   return `<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(target)}`;
 }
 
+function wireHome(): void {
+  byId("home")?.addEventListener("click", goHome);
+}
+
 function mountScanning(opts: { heading: string; note: string; sweep: boolean }): void {
   const { heading, note, sweep } = opts;
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
@@ -653,6 +689,7 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
     </main>
   </div>`;
   byId("cancel")?.addEventListener("click", () => cancelScan?.());
+  wireHome();
 }
 
 /**
@@ -877,7 +914,7 @@ function mountDossier(report: Report): void {
 
   const paneEl = byId("pane");
   if (paneEl) wireCharts(paneEl);
-  byId("home")?.addEventListener("click", newScan);
+  wireHome();
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("go-gaps")?.addEventListener("click", () => showSection("warnings", true));
@@ -1115,7 +1152,7 @@ function mountHistory(read: RepoHistory): void {
     </div>
   </div>`;
 
-  byId("home")?.addEventListener("click", newScan);
+  wireHome();
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("dl-history")?.addEventListener("click", () => downloadHistoryJson(read));
@@ -1211,7 +1248,7 @@ async function startScan(): Promise<void> {
  * so that it can be tested. What stays here is what the page adds to it: the
  * scan screen, the status line with its clock, and the cancel button.
  */
-async function runStepScan(target: string, token: string): Promise<Report> {
+async function runStepScan(target: string, token: string, resume?: { run: string; at: number }): Promise<Report> {
   const names = state.meta.collectors;
   const anonymous = !token && !state.meta.server_token;
   const started = Date.now();
@@ -1236,6 +1273,13 @@ async function runStepScan(target: string, token: string): Promise<Report> {
     token,
     collectors: names,
     anonymous,
+    resume,
+    // Written down as the scan moves, so clicking the wordmark by mistake,
+    // or a reload for any other reason, does not throw the scan away: the
+    // report is on the server and this is the note of where to pick it up.
+    onPlace(place) {
+      rememberRun(place ? { run: place.run, target, at: place.at } : null);
+    },
     step: stepHosted,
     // Passing it is what lets the loop ask the server to keep this scan's
     // state, and so what lets the finished scan be stored at /{login}. A
@@ -1287,6 +1331,48 @@ async function openStoredPage(login: string): Promise<void> {
   }
 }
 
+/**
+ * Picks up a scan this tab was driving when the page went away.
+ *
+ * Only a hosted scan with run state can be picked up, and that is not a
+ * shortcoming of this function: the server holds the report for one of
+ * those, so there is something to carry on from. A scan on the local server
+ * runs inside the request the browser opened, so closing that request ends
+ * it, and what it had collected is in the local store and listed on the
+ * cover rather than resumed here.
+ *
+ * Anything that goes wrong is answered by forgetting the run and showing the
+ * cover. A run the server has given up on answers 410, which the loop turns
+ * into carrying the report itself, and there is no report to carry here.
+ */
+async function resumeScan(): Promise<boolean> {
+  const place = recallRun();
+  if (!place || !hosted() || !state.meta.steps) return false;
+  const names = state.meta.collectors;
+  if (place.at <= 0 || place.at > names.length) {
+    rememberRun(null);
+    return false;
+  }
+  state.target = place.target;
+  try {
+    const report = await runStepScan(place.target, loadToken().token, { run: place.run, at: place.at });
+    state.report = report;
+    state.section = "summary";
+    history.replaceState(null, "", "/");
+    mountDossier(report);
+    drawRanOut();
+  } catch (error) {
+    rememberRun(null);
+    window.clearInterval(ticker);
+    state.error = error instanceof ScanCancelled ? null : error instanceof Error ? error.message : String(error);
+    mountCover();
+  } finally {
+    window.clearInterval(ticker);
+    cancelScan = null;
+  }
+  return true;
+}
+
 async function boot(): Promise<void> {
   try {
     state.meta = await fetchMeta();
@@ -1305,6 +1391,11 @@ async function boot(): Promise<void> {
   } catch {
     state.meta = { mode: "local", collectors: [] };
   }
+  // A scan this tab was driving comes first, before the address is read: the
+  // page may have been reloaded from under one, and the server is still
+  // holding everything it had collected.
+  if (await resumeScan()) return;
+
   // The address decides first. /{login} is a page of its own on a deployment
   // that keeps scans, and on one that does not it is the cover saying so.
   const login = storedAddress(window.location.pathname);

@@ -76,6 +76,55 @@ export async function fetchExistingReport(): Promise<Report | null> {
   }
 }
 
+/* ------------------------------------------- where a scan had got to ---- */
+
+/**
+ * The place a hosted scan had reached, kept so a reload can pick it up.
+ *
+ * Only the deployment's own run id and how far it got. The report is not
+ * here and never could be: it is megabytes, and it is on the server, which
+ * is the whole reason a reload can continue at all.
+ *
+ * sessionStorage and not localStorage, deliberately. A run is given up on
+ * after half an hour of silence, so a note of one is worth nothing tomorrow,
+ * and this tab is the only thing that should carry it: a second tab picking
+ * up the first tab's scan would have two drivers stepping one run.
+ */
+const RESUME_KEY = "gosint.run";
+
+export interface ResumePoint {
+  run: string;
+  target: string;
+  /** How many collectors had finished, which is the one to run next. */
+  at: number;
+}
+
+export function rememberRun(place: ResumePoint | null): void {
+  try {
+    if (place) sessionStorage.setItem(RESUME_KEY, JSON.stringify(place));
+    else sessionStorage.removeItem(RESUME_KEY);
+  } catch {
+    /* Private browsing or blocked site data: the scan still runs, it just
+       will not survive a reload. */
+  }
+}
+
+export function recallRun(): ResumePoint | null {
+  try {
+    const raw = sessionStorage.getItem(RESUME_KEY);
+    if (!raw) return null;
+    const place = JSON.parse(raw) as Partial<ResumePoint>;
+    // Checked rather than trusted: this is storage a page shares with
+    // whatever else runs on the origin, and the target goes into a request.
+    if (typeof place?.run !== "string" || !place.run) return null;
+    if (typeof place.target !== "string" || !place.target) return null;
+    if (typeof place.at !== "number" || !Number.isSafeInteger(place.at) || place.at < 0) return null;
+    return { run: place.run, target: place.target, at: place.at };
+  } catch {
+    return null;
+  }
+}
+
 /* -------------------------------------------------------------- scan ---- */
 
 /**

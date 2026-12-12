@@ -1420,3 +1420,84 @@ describe("a scan the server keeps the state of", () => {
 function withEvery(reply: Reply): Record<string, Reply> {
   return Object.fromEntries(NAMES.map((name) => [name, reply]));
 }
+
+/* ----------------------------------- a scan that survives the page going --- */
+
+/**
+ * Clicking the wordmark reloads the page, and a reload takes the loop with
+ * it. The report does not go: on a deployment that keeps run state the
+ * server has it, so all the page has to remember is where it had got to.
+ */
+describe("a scan picked up after the page reloaded", () => {
+  const finisher = () => {
+    const calls: string[] = [];
+    const finish = async (target: string, run: string) => {
+      calls.push(run);
+      return { login: target, stored: true, published: true, report: { ...EMPTY, stats: [{ label: "stored", value: 1 }] } };
+    };
+    return { calls, finish };
+  };
+  const keeping = (id: string): Reply => (sent) => returned(sent, { run: id });
+  const every = (reply: Reply): Record<string, Reply> => Object.fromEntries(NAMES.map((n) => [n, reply]));
+
+  it("writes down where it is, after each step and not before", () => {
+    const places: Array<{ run: string; at: number } | null> = [];
+    const { finish } = finisher();
+    const scan = start(every(keeping("gosintrun-AAA")), { finish, onPlace: (p) => places.push(p) });
+    return scan.done.then(() => {
+      // One per step, counting from 1 because a place is how many are done.
+      expect(places.slice(0, 3)).toEqual([
+        { run: "gosintrun-AAA", at: 1 },
+        { run: "gosintrun-AAA", at: 2 },
+        { run: "gosintrun-AAA", at: 3 },
+      ]);
+      // And cleared at the end: there is nothing left to come back to.
+      expect(places.at(-1)).toBeNull();
+    });
+  });
+
+  it("carries on from where it was, without asking for a new run", async () => {
+    const { finish } = finisher();
+    const scan = start(every(keeping("gosintrun-AAA")), {
+      finish,
+      resume: { run: "gosintrun-AAA", at: 3 },
+    });
+    await scan.done;
+    // The collectors before the third were not run again.
+    expect(scan.sent.map((s) => s.collector)).toEqual([...NAMES].slice(3));
+    // And the very first request carries the run it is continuing, never
+    // the word that asks for a new one.
+    expect(nth(scan.sent, 0).run).toBe("gosintrun-AAA");
+    for (const sent of scan.sent) expect(sent.run).not.toBe("new");
+  });
+
+  it("forgets the place when the server has given the run up", async () => {
+    const places: Array<{ run: string; at: number } | null> = [];
+    const { finish } = finisher();
+    let refused = false;
+    const replies: Record<string, Reply> = {
+      ...every(keeping("gosintrun-AAA")),
+      repos: (sent) => {
+        if (sent.run && !refused) {
+          refused = true;
+          throw new StepError("this scan is no longer being kept by the server", 410);
+        }
+        return returned(sent);
+      },
+    };
+    const scan = start(replies, { finish, onPlace: (p) => places.push(p) });
+    await scan.done;
+    expect(refused).toBe(true);
+    // The null is written the moment the run is given up, so a reload after
+    // that point starts over rather than asking about a run that is gone.
+    expect(places).toContain(null);
+  });
+
+  it("writes nothing down when the deployment keeps no run state", async () => {
+    const places: Array<{ run: string; at: number } | null> = [];
+    const { finish } = finisher();
+    const scan = start({}, { finish, onPlace: (p) => places.push(p) });
+    await scan.done;
+    expect(places.every((p) => p === null)).toBe(true);
+  });
+});
