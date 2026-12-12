@@ -217,6 +217,26 @@ describe("rhythm: what gets a chart", () => {
   });
 });
 
+// A reader twice took this chart for a calendar and went looking for dates
+// and a year to choose in it. There are none: every Monday in the account's
+// history is the same column. So the chart has to say what it is not, and
+// point at the section that does have dates.
+describe("rhythm: it says it is not a timeline", () => {
+  const drawn = rhythm(report({ commits: times(5, () => commit("2024-03-05T10:00:00Z")) }));
+
+  it("is not named in a way that reads as a timeline", () => {
+    expect(drawn).not.toContain("When this account commits");
+    expect(drawn).toContain("What hours of the week this account commits in");
+  });
+
+  it("says outright that it has no dates, and where the dated view is", () => {
+    expect(drawn).toContain("Not a timeline and not dated");
+    expect(drawn).toContain("Calendar section");
+    // And says what one square means, which is the thing that was misread.
+    expect(drawn).toContain("every Monday at that hour and not one particular Monday");
+  });
+});
+
 describe("rhythm: each commit sits at the hour on its author's own clock", () => {
   const five = (stamp: string): string => rhythm(report({ commits: times(5, () => commit(stamp)) }));
 

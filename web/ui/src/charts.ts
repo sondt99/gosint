@@ -156,8 +156,12 @@ export function rhythm(report: Report): string {
     </div>`;
 
   return figure(
-    "When this account commits",
-    `Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search.`,
+    "What hours of the week this account commits in",
+    // Named and worded so it cannot be read as a timeline. It was called
+    // "When this account commits", which a reader twice took for a calendar
+    // and looked for dates and a year in: there are none here, because every
+    // Monday in the account's history is the same column.
+    `Not a timeline and not dated: all ${num(total)} commits are stacked onto one week, so a square is every Monday at that hour and not one particular Monday. For dates, and a grid for each year, see the Calendar section. Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search.`,
     // A group and not an image: what is inside an image is hidden from a
     // screen reader, and these cells can take focus.
     `<div class="heat" role="group" aria-label="Commits by weekday and hour in the author's local time. Busiest hour ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}, busiest day ${DAY_NAMES[topDay]}. The arrow keys move between hours.">${axis}${cells}</div>${legend}${table}`,

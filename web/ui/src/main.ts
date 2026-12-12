@@ -202,11 +202,17 @@ function mountCover(): void {
   // account has left in public, but what one repository's commits say.
   const repoBlock = state.meta.repo_history
     ? `<section class="mt-12 max-w-[36rem] border-t border-rule-soft pt-8" aria-labelledby="repo-title">
-        <h2 id="repo-title" class="text-sm font-medium">Or read one repository's commit history</h2>
+        <h2 id="repo-title" class="text-sm font-medium">Or read one repository, instead of one account</h2>
         <p class="mt-1.5 text-sm leading-relaxed text-ink-soft">
-          Every commit one account made in one repository, with the names and addresses it committed
-          under over the years. Name no account and it is who commits there and how much, counted by
-          account, with nobody's address.
+          The scan above follows one account across its repositories. This asks the opposite question
+          and reads one repository's commit log far deeper than a scan ever goes.
+        </p>
+        <p class="mt-1.5 text-sm leading-relaxed text-ink-soft">
+          Type a repository as <span class="data">owner/name</span>, for example
+          <span class="data">torvalds/linux</span>, and press Read history. Leave
+          <span class="font-medium">Account</span> empty and the answer is who commits there and how
+          much, counted by account, with nobody's address. Fill it in and the answer is that account's
+          commits in that repository, with the names and addresses it committed under over the years.
         </p>
         <form id="repo-form" class="mt-4 grid gap-3" novalidate>
           <div class="grid gap-1.5">
