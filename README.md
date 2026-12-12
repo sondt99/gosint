@@ -242,7 +242,7 @@ Given a Postgres database it can keep finished scans and serve one at `/{login}`
 | `GOSINT_DATABASE_URL` | The Postgres database, as `postgres://...`. Unset means storing is off, which is the default and changes nothing about how a scan behaves |
 | `GOSINT_PUBLISH` | Comma separated logins that may be stored and published. Empty or unset stores **nothing at all** |
 | `GOSINT_PUBLISH_ALL` | `1` stores every finished scan instead of only the named ones. Those scans are readable at their address but are not published: they carry `noindex` and are not listed |
-| `GOSINT_HOSTED_WRITE` | `1` lets a scan run from the page be stored. Off unless set, because a hosted scan is handed back by the browser between steps and cannot be told apart from a report somebody wrote. Without it the only way in is `gosint publish` |
+| `GOSINT_HOSTED_WRITE` | `1` lets a scan the **browser** carried between steps be stored. Off unless set, and no longer needed for the ordinary case: see "where a running scan keeps its report" below |
 | `GOSINT_ADMIN_TOKEN` | The bearer token `DELETE /api/stored?login=<login>` asks for, which removes an account and every scan of it. With no token configured that route refuses everything |
 | `GOSINT_CLAIM` | `1` lets an account publish its own page by proving it holds the login, as below. Off unless set, so a deployment that wants only the hand written list keeps exactly today's behaviour |
 | `GOSINT_CONTACT` | Who to write to about a page on this deployment. Claiming needs it and is off without it: a page published at an account's request is largely about other people, and they are owed an address |
@@ -254,7 +254,27 @@ A scan that could not be stored is still a scan. It comes back to the visitor wi
 
 Reading what is kept: `/{login}` is the newest scan, `/{login}/{id}` a particular one, `GET /api/stored?login=<login>&scans=1` lists which scans of an account are kept, and `GET /api/stored` lists the published accounts. Several scans of an account are kept and the page links between them, so two of them side by side are how a deployment shows change over time.
 
-`gosint publish <user>` pushes the newest scan held on your machine to that database and marks its page as published; `gosint publish --remove <user>` deletes the account and every scan of it. It reads `GOSINT_DATABASE_URL` from the environment and says so plainly when none is set. This is the only way in by default. A hosted scan runs a collector at a time and the page holds the report between steps, so a deployment cannot tell a report its collectors produced from one a visitor wrote, and `/{login}` is an address that reads as what this tool found. `GOSINT_HOSTED_WRITE=1` opens that path for a deployment whose owner accepts it.
+`gosint publish <user>` pushes the newest scan held on your machine to that database and marks its page as published; `gosint publish --remove <user>` deletes the account and every scan of it. It reads `GOSINT_DATABASE_URL` from the environment and says so plainly when none is set.
+
+#### Where a running scan keeps its report
+
+A hosted scan is one request per collector, because a serverless function cannot stream and is killed at a wall clock. Where the half finished report waits between those requests decides whether the finished one can be kept at all.
+
+It used to wait in the browser: each step answered with the report so far and the page posted it back with the next one. Everything about that works except the one thing storing needs. The step handler cleans what comes back of every record a collector could turn into a request, but cleaning is not checking, and nothing on the server can tell a report its own collectors produced from one a visitor wrote. So `/{login}` could only hold scans pushed in with `gosint publish`, and `GOSINT_HOSTED_WRITE=1` existed for an owner willing to trade that away.
+
+Given a database, the report waits there instead, under a run id the server mints:
+
+```
+POST /api/step?target=T&collector=profile&run=new   starts one, answers with its id
+POST /api/step?target=T&collector=C&run=<id>        runs C, writes the report back
+POST /api/step?target=T&run=<id>&finish=1           stores what the run reached
+```
+
+The page posts no report on any of them, so the finished report never leaves the process that built it and is stored on nobody's word. `GOSINT_PUBLISH` and `GOSINT_PUBLISH_ALL` still decide **which** accounts are kept and which are published; what changed is only that a scan run from the page is now a scan this deployment produced.
+
+Ending is a request of its own and not something the last step does, because a scan does not always reach its last collector: a step can fail, and the limit for visitors can stop a scan part way. Those are kept too, with the server's own gaps where the missing parts are, and the report that comes back from `finish` is the one that was stored, so the page draws what is at that address rather than a second version of it.
+
+A run lives thirty minutes between steps, an hour in all, and at most two hundred may be unfinished at once across the deployment, which bounds what unfinished scans can cost the store. Nothing here is required: a deployment with no database, one at that bound, or one that would not keep a scan of this account answers the first step with no run id, and the page carries the report exactly as it did before.
 
 Removal, in words, for the page itself: an account that wants its page taken down asks the operator of that deployment, who runs `gosint publish --remove <user>` or sends the `DELETE` above. Both really delete the rows rather than hiding them. With claiming turned on, below, it can also take the page down itself.
 

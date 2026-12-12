@@ -247,7 +247,7 @@ func TestSavingIsOffUntilTheOwnerTurnsItOn(t *testing.T) {
 	f := newFakeDB()
 	useStore(t, f, nil)
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	if len(f.saved) != 0 {
 		t.Errorf("%d scan(s) were stored by a deployment that was told to store none", len(f.saved))
 	}
@@ -265,7 +265,7 @@ func TestSavingAnAccountTheOwnerNamed(t *testing.T) {
 	f := newFakeDB()
 	useStore(t, f, nil)
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	if len(f.saved) != 1 || f.saved[0].Target != "octocat" {
 		t.Fatalf("the scan was not stored: %+v", f.saved)
 	}
@@ -287,7 +287,7 @@ func TestSavingEveryScanDoesNotPublishIt(t *testing.T) {
 	f := newFakeDB()
 	useStore(t, f, nil)
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	if len(f.saved) != 1 {
 		t.Fatalf("%d scan(s) stored, want the one that finished", len(f.saved))
 	}
@@ -307,7 +307,7 @@ func TestAScanThatCouldNotBeKeptIsStillAScan(t *testing.T) {
 	useStore(t, f, nil)
 
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 
 	notes := notesOf(report, "hosted")
 	if len(notes) != 1 || !strings.Contains(notes[0], "not kept") {
@@ -329,7 +329,7 @@ func TestADeploymentWithNoDatabaseSaysNothingAtAll(t *testing.T) {
 	t.Setenv("GOSINT_PUBLISH", "octocat")
 	useStore(t, nil, pgstore.ErrNotConfigured)
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	if notes := notesOf(report, "hosted"); len(notes) != 0 {
 		t.Errorf("a deployment with no database told the visitor %v, and there is nothing to tell", notes)
 	}
@@ -349,7 +349,7 @@ func TestAFabricatedReportIsNotStoredUnderAnAccountsName(t *testing.T) {
 		{Schema: model.SchemaVersion, Target: "octocat", Tool: "gosint"},
 		{Schema: model.SchemaVersion, Target: "octocat", Tool: "gosint", Profile: &model.Profile{Login: "someone-else"}},
 	} {
-		keepScan(context.Background(), report)
+		keepScan(context.Background(), report, false)
 		if len(f.saved) != 0 {
 			t.Fatalf("a report with no profile record of its own account was stored: %+v", f.saved)
 		}
@@ -647,7 +647,7 @@ func TestNoDatabaseErrorReachingAVisitorCarriesAHost(t *testing.T) {
 	t.Setenv("GOSINT_PUBLISH", "octocat")
 	useStore(t, f, nil)
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	for _, note := range notesOf(report, "hosted") {
 		for _, part := range []string{secret, secretHost, "hunter2", "db_owner", "neon.tech"} {
 			if strings.Contains(note, part) {
@@ -668,7 +668,7 @@ func TestASaveThatCannotBePublishedIsStillSaved(t *testing.T) {
 	useStore(t, f, nil)
 
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 	if len(f.saved) != 1 {
 		t.Fatalf("%d scan(s) stored, want the one that finished", len(f.saved))
 	}
@@ -703,7 +703,7 @@ func TestThePageCannotWriteUnlessItIsTurnedOn(t *testing.T) {
 			fake := newFakeDB()
 			useStore(t, fake, nil)
 			report := finished("octocat")
-			keepScan(context.Background(), report)
+			keepScan(context.Background(), report, false)
 			if got := len(fake.saved); got != tc.wantStored {
 				t.Fatalf("%d scan(s) stored, want %d", got, tc.wantStored)
 			}
@@ -732,7 +732,7 @@ func TestADeploymentWithNoDatabaseIsSilentWhicheverWayTheGateIsSet(t *testing.T)
 		t.Setenv("GOSINT_HOSTED_WRITE", hostedWrite)
 		useStore(t, nil, pgstore.ErrNotConfigured)
 		report := finished("octocat")
-		keepScan(context.Background(), report)
+		keepScan(context.Background(), report, false)
 		if len(report.Warnings) != 0 {
 			t.Errorf("GOSINT_HOSTED_WRITE=%q: a deployment with no database said %v", hostedWrite, report.Warnings)
 		}
@@ -1196,7 +1196,7 @@ func TestAScanThatDoesNotFitIsSaidInWords(t *testing.T) {
 	useStore(t, f, nil)
 
 	report := finished("octocat")
-	keepScan(context.Background(), report)
+	keepScan(context.Background(), report, false)
 
 	notes := notesOf(report, "hosted")
 	if len(notes) != 1 {

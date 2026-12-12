@@ -239,6 +239,29 @@ export interface StepResult {
   report: Report;
   /** What the step learned about the rate limits, to hand to the next one. */
   limits?: QuotaBucket[];
+  /**
+   * The id this scan is being kept under on the server, empty when it is not
+   * being kept.
+   *
+   * Empty is an answer and not a failure. It means this deployment holds no
+   * state of its own for the scan, so the page carries the report between
+   * steps, as every hosted scan used to. A deployment with no database, one
+   * already running as many scans as it allows, and one that would not keep a
+   * scan of this account all answer that way.
+   */
+  run?: string;
+}
+
+/** What the server answers when a scan it kept the state of is ended. */
+export interface FinishedRun {
+  login: string;
+  /** Whether the finished scan was written to the deployment's store. */
+  stored: boolean;
+  scan_id?: number;
+  /** Whether the page at /{login} may be listed and indexed. */
+  published: boolean;
+  /** The report as it was stored, so the page draws what is at that address. */
+  report: Report;
 }
 
 /** A step that failed, with the status so the caller can tell a refusal from a hiccup. */
@@ -437,36 +460,58 @@ export async function packJson(value: unknown): Promise<PackedBody> {
   }
 }
 
+/** One request for one collector, as the loop in scan.ts makes it. */
+export interface StepRequest {
+  target: string;
+  collector: string;
+  token: string;
+  /**
+   * The report so far, when the page is the one carrying it. Null when the
+   * server is keeping the scan's state, and then nothing of the report is
+   * posted at all: that is the whole point of a run.
+   */
+  report: Report | null;
+  limits: QuotaBucket[] | undefined;
+  /**
+   * The run to continue, the word "new" to ask the server to start one, or
+   * empty to run this step without one.
+   */
+  run: string;
+  signal: AbortSignal;
+}
+
 /**
  * Runs one collector on the server and returns the report so far.
  *
  * A serverless function cannot stream and remembers nothing between calls, so
- * the page holds the report and hands it back with each step. That is what
- * lets a hosted scan show real progress, and it gives every collector the
- * platform's full time limit to itself.
+ * a hosted scan is one request per collector. That is what lets it show real
+ * progress, and it gives every collector the platform's full time limit to
+ * itself. Where the half finished report waits in between is the server's
+ * decision, answered by the run id it does or does not hand back.
  */
-export async function stepHosted(
-  target: string,
-  collector: string,
-  token: string,
-  report: Report | null,
-  limits: QuotaBucket[] | undefined,
-  signal: AbortSignal,
-): Promise<StepResult> {
+export async function stepHosted(req: StepRequest): Promise<StepResult> {
+  const { target, collector, token, report, limits, run, signal } = req;
   const packed: PackedBody = report
     ? // The limits travel with the report: each step runs in a fresh
       // process that would otherwise believe every allowance is full.
       await packJson({ report, limits })
-    : { body: "", headers: { "Content-Type": "application/json" } };
+    : // Nothing but the limits, which are advisory and only ever read
+      // towards caution, so they cost the server no trust.
+      await packJson({ limits });
   const headers = { ...packed.headers };
   if (token) headers["X-GitHub-Token"] = token;
 
+  const query = new URLSearchParams({ target, collector });
+  if (run) query.set("run", run);
+
   let res: Response;
   try {
-    res = await fetch(
-      `/api/step?target=${encodeURIComponent(target)}&collector=${encodeURIComponent(collector)}`,
-      { method: "POST", headers, body: packed.body, signal },
-    );
+    res = await fetch(`/api/step?${query.toString()}`, {
+      method: "POST",
+      headers,
+      body: packed.body,
+      signal,
+    });
   } catch (error) {
     if (signal.aborted) throw new ScanCancelled();
     throw new StepError(
@@ -487,6 +532,44 @@ export async function stepHosted(
   if (!res.ok) throw new StepError(body.error ?? `the server answered ${res.status}`, res.status, body.code ?? "");
   if (!body.report) throw new StepError("the server returned no report", res.status);
   return body as StepResult;
+}
+
+/**
+ * Ends a scan whose state the server kept, and gets back the report as it was
+ * stored.
+ *
+ * It is a request of its own and not something the last step does, because a
+ * scan does not always reach its last collector: a step can fail, and the
+ * server's limit for visitors can end a scan part way. Ending here means
+ * those scans are kept too, with the server's own gaps where the missing
+ * parts are.
+ */
+export async function finishHosted(
+  target: string,
+  run: string,
+  signal: AbortSignal,
+): Promise<FinishedRun> {
+  const query = new URLSearchParams({ target, run, finish: "1" });
+  let res: Response;
+  try {
+    res = await fetch(`/api/step?${query.toString()}`, { method: "POST", signal });
+  } catch (error) {
+    if (signal.aborted) throw new ScanCancelled();
+    throw new StepError(
+      `could not reach the server (${error instanceof Error ? error.message : String(error)})`,
+      0,
+    );
+  }
+  let body: Partial<FinishedRun> & { error?: string; code?: string };
+  try {
+    body = (await res.json()) as Partial<FinishedRun> & { error?: string; code?: string };
+  } catch {
+    if (signal.aborted) throw new ScanCancelled();
+    throw new StepError(platformReason(res.status), res.status);
+  }
+  if (!res.ok) throw new StepError(body.error ?? `the server answered ${res.status}`, res.status, body.code ?? "");
+  if (!body.report) throw new StepError("the server returned no report", res.status);
+  return body as FinishedRun;
 }
 
 /** Explains a refusal that came from the hosting platform itself. */

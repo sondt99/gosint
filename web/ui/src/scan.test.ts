@@ -77,6 +77,8 @@ interface Sent {
   /** What that object held at the time: the loop writes gaps into it later. */
   held: Report | null;
   limits: QuotaBucket[] | undefined;
+  /** The run the loop asked for or is continuing, empty when it asked for none. */
+  run: string;
   signal: AbortSignal;
 }
 
@@ -131,11 +133,11 @@ function start(replies: Record<string, Reply> = {}, over: Partial<StepScan> = {}
   /** Requests and progress events, in the order they happened. */
   const order: string[] = [];
 
-  const step: Step = async (target, collector, token, report, limits, signal) => {
+  const step: Step = async ({ target, collector, token, report, limits, run, signal }) => {
     // The real step sends nothing for a scan that is already cancelled: fetch
     // refuses an aborted signal before it makes a request.
     if (signal.aborted) throw new ScanCancelled();
-    const call: Sent = { target, collector, token, report, held: structuredClone(report), limits, signal };
+    const call: Sent = { target, collector, token, report, held: structuredClone(report), limits, run, signal };
     sent.push(call);
     order.push(`request ${collector}`);
     vi.setSystemTime(Date.now() + STEP_MS);
@@ -1277,3 +1279,144 @@ describe("what the forks step found", () => {
     expect(found("forks", EMPTY, false)).not.toBe("done");
   });
 });
+
+/* ------------------------------------- the scan whose state the server keeps --- */
+
+/**
+ * A hosted scan used to be carried by the browser: each step answered with the
+ * report so far and the page posted it back with the next one. That is why a
+ * scan run from the page could never be stored, because nothing on the server
+ * could tell a report its own collectors produced from one the caller wrote.
+ *
+ * With run state the server keeps the half finished report itself. These tests
+ * are about the loop's half of that: what it asks for, what it stops sending
+ * once the server says yes, and what it does when the server loses track.
+ */
+describe("a scan the server keeps the state of", () => {
+  /** A finish that records what it was asked and answers with a stored report. */
+  function finisher(report?: Report) {
+    const calls: { target: string; run: string }[] = [];
+    const finish = async (target: string, run: string) => {
+      calls.push({ target, run });
+      return {
+        login: target,
+        stored: true,
+        scan_id: 7,
+        published: true,
+        report: report ?? { ...EMPTY, stats: [{ label: "stored", value: 1 }] },
+      };
+    };
+    return { calls, finish };
+  }
+
+  /** Answers every step with a run id, as a deployment that keeps state does. */
+  const keeping = (id: string): Reply => (sent) => returned(sent, { run: id });
+
+  it("asks for a run on the first step, and only the first", async () => {
+    const { finish } = finisher();
+    const scan = start(withEvery(keeping("gosintrun-AAA")), { finish });
+    await scan.done;
+    expect(nth(scan.sent, 0).run).toBe("new");
+    for (const sent of scan.sent.slice(1)) expect(sent.run).toBe("gosintrun-AAA");
+  });
+
+  it("stops posting the report once the server is holding it", async () => {
+    const { finish } = finisher();
+    const scan = start(withEvery(keeping("gosintrun-AAA")), { finish });
+    await scan.done;
+    // The first step has nothing to send either way; every step after it is
+    // one where the page HAS a report and deliberately does not send it.
+    for (const sent of scan.sent) expect(sent.report).toBeNull();
+  });
+
+  it("carries the report itself when the server keeps no run", async () => {
+    const { calls, finish } = finisher();
+    const scan = start({}, { finish });
+    await scan.done;
+    expect(nth(scan.sent, 0).run).toBe("new");
+    for (const sent of scan.sent.slice(1)) expect(sent.run).toBe("");
+    expect(nth(scan.sent, 1).report).not.toBeNull();
+    // Nothing to finish: there is no run.
+    expect(calls).toEqual([]);
+  });
+
+  it("never asks for a run when it has no way to finish one", async () => {
+    const scan = start(withEvery(keeping("gosintrun-AAA")));
+    await scan.done;
+    for (const sent of scan.sent) expect(sent.run).toBe("");
+  });
+
+  it("ends with the server, and returns the report that was stored", async () => {
+    const stored: Report = { ...EMPTY, stats: [{ label: "the stored one", value: 1 }] };
+    const { calls, finish } = finisher(stored);
+    const scan = start(withEvery(keeping("gosintrun-AAA")), { finish });
+    const report = await scan.done;
+    expect(calls).toEqual([{ target: "target", run: "gosintrun-AAA" }]);
+    expect(parts(report)).toEqual(["the stored one"]);
+  });
+
+  // The reason finishing is its own request: a scan cut short by the server's
+  // limit for visitors never reaches its last step, and is worth keeping.
+  it("still ends with the server when the visitor limit stopped the scan", async () => {
+    const { calls, finish } = finisher();
+    const scan = start({ ...withEvery(keeping("gosintrun-AAA")), repos: visitorLimit }, { finish });
+    await scan.done;
+    expect(calls).toHaveLength(1);
+  });
+
+  // A run the server lost track of must not cost a collector. The page still
+  // holds the report, so the same step is made again carrying it.
+  it("retries the step carrying the report when the server has lost the run", async () => {
+    const { finish } = finisher();
+    let refusals = 0;
+    const replies: Record<string, Reply> = {
+      ...withEvery(keeping("gosintrun-AAA")),
+      repos: (sent) => {
+        if (sent.run) {
+          refusals++;
+          throw new StepError("this scan is no longer being kept by the server", 410);
+        }
+        return returned(sent);
+      },
+    };
+    const scan = start(replies, { finish });
+    const report = await scan.done;
+    expect(refusals).toBe(1);
+    // Asked for twice: once with the run, once carrying the report.
+    expect(scan.sent.filter((s) => s.collector === "repos")).toHaveLength(2);
+    // The second time it is asked without a run and WITH the report, which is
+    // the page taking the scan back into its own hands for that step.
+    const asked = scan.sent.filter((s) => s.collector === "repos");
+    expect(nth(asked, 1).run).toBe("");
+    expect(nth(asked, 1).report).not.toBeNull();
+    expect(parts(report)).toEqual(["stored"]);
+    // No gap was written for a step that did return.
+    expect((report.warnings ?? []).filter((w) => w.collector === "repos")).toEqual([]);
+  });
+
+  it("says in the report when the server could not keep the scan after all", async () => {
+    const finish = async () => {
+      throw new StepError("the store is full", 507);
+    };
+    const scan = start(withEvery(keeping("gosintrun-AAA")), { finish });
+    const report = await scan.done;
+    const said = (report.warnings ?? []).filter((w) => w.collector === "hosted");
+    expect(said).toHaveLength(1);
+    expect(nth(said, 0).message).toContain("not kept by the server");
+    expect(nth(said, 0).kind).toBe("note");
+  });
+
+  it("passes a cancel through from the finishing request", async () => {
+    const abort = new AbortController();
+    const finish = async () => {
+      throw new ScanCancelled();
+    };
+    const scan = start(withEvery(keeping("gosintrun-AAA")), { finish, signal: abort.signal });
+    await expect(scan.done).rejects.toBeInstanceOf(ScanCancelled);
+  });
+});
+
+/** The same reply for every collector, which the fake server reads by name. */
+function withEvery(reply: Reply): Record<string, Reply> {
+  return Object.fromEntries(NAMES.map((name) => [name, reply]));
+}

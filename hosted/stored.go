@@ -267,10 +267,26 @@ func hostedMayWrite() bool {
 	return false
 }
 
-func keepScan(ctx context.Context, report *model.Report) {
+// Kept is what keepScan did, for a caller that has to say so in its answer.
+// A caller that only wants the report back, which already carries the reason
+// when nothing was kept, can ignore it.
+type Kept struct {
+	Stored bool
+	ID     int64
+	// Published is true only when the scan was stored and the account's page
+	// was marked as one that may be listed and indexed.
+	Published bool
+}
+
+// ownedHere says whether the report being kept was produced by this process
+// from end to end. A scan run in one request is, and so is one run a collector
+// at a time with its state kept in the store (run.go). One handed back by a
+// browser between steps is not, and that is the whole of what hostedMayWrite
+// decides.
+func keepScan(ctx context.Context, report *model.Report, ownedHere bool) Kept {
 	rule := publishPolicy(report.Target)
 	if !rule.keep {
-		return
+		return Kept{}
 	}
 	// The store is reached for first, so that a deployment with no database
 	// at all says nothing to anybody: storing is off there, and an off
@@ -280,14 +296,14 @@ func keepScan(ctx context.Context, report *model.Report) {
 		if !storingOff(err) {
 			notKept(report, err)
 		}
-		return
+		return Kept{}
 	}
-	if !hostedMayWrite() {
+	if !ownedHere && !hostedMayWrite() {
 		// Said in the report, because an owner who named this account, and
 		// has a database, is owed the reason nothing was stored.
 		report.AddNotice(model.KindNote, "hosted",
 			"this scan was not kept on this deployment: a scan run from the page is handed back by the browser between steps, so it cannot be told apart from one somebody wrote, and this deployment keeps only the scans pushed to it with gosint publish")
-		return
+		return Kept{}
 	}
 	// With the page allowed to write, the report arriving here is partly
 	// client supplied. Step cleans it of everything a collector could turn
@@ -299,11 +315,12 @@ func keepScan(ctx context.Context, report *model.Report) {
 	if report.Profile == nil || !strings.EqualFold(report.Profile.Login, report.Target) {
 		report.AddNotice(model.KindNote, "hosted",
 			"this scan was not kept on this deployment: a report with no profile record for the account it names is not one this deployment stores")
-		return
+		return Kept{}
 	}
 	ctx, cancel := context.WithTimeout(ctx, storedTimeout)
 	defer cancel()
-	if _, err := s.Save(ctx, report); err != nil {
+	saved, err := s.Save(ctx, report)
+	if err != nil {
 		if errors.Is(err, pgstore.ErrFull) {
 			// Its own words, because the full store is the one failure here
 			// that somebody can do something about, and nothing was lost: the
@@ -313,19 +330,23 @@ func keepScan(ctx context.Context, report *model.Report) {
 					"Nothing was removed to make room and nothing is missing from the report itself. "+
 					"Whoever runs this deployment can make room with `gosint publish --prune`, which lists what would go and removes only what they say, or raise "+
 					pgstore.EnvMaxMB+" if the database has room to spare")
-			return
+			return Kept{}
 		}
 		notKept(report, err)
-		return
+		return Kept{}
 	}
+	out := Kept{Stored: true, ID: saved.ID}
 	if rule.publish {
 		// A failure here leaves the scan stored and unpublished, which is the
 		// safe way round: the page carries noindex until it is published.
 		if err := s.SetPublished(ctx, report.Target, true); err != nil {
 			report.AddNotice(model.KindNote, "hosted",
 				"this scan was kept on this deployment but its page was not marked as published, so it is not listed and carries noindex: "+pgstore.Safe(err))
+		} else {
+			out.Published = true
 		}
 	}
+	return out
 }
 
 func notKept(report *model.Report, err error) {

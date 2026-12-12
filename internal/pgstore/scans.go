@@ -149,23 +149,9 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 	if !ValidLogin(login) {
 		return Saved{}, fmt.Errorf("pgstore: %q is not a login a scan can be stored under", clip(login, 40))
 	}
-	plain, err := json.Marshal(r)
+	plain, packed, err := deflate(r)
 	if err != nil {
-		return Saved{}, fmt.Errorf("pgstore: the report could not be encoded: %w", err)
-	}
-	if len(plain) > maxReportPlain {
-		return Saved{}, ErrTooLarge
-	}
-	var buf bytes.Buffer
-	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
-	if _, err := zw.Write(plain); err != nil {
-		return Saved{}, fmt.Errorf("pgstore: the report could not be compressed: %w", err)
-	}
-	if err := zw.Close(); err != nil {
-		return Saved{}, fmt.Errorf("pgstore: the report could not be compressed: %w", err)
-	}
-	if buf.Len() > maxReportGzip {
-		return Saved{}, ErrTooLarge
+		return Saved{}, err
 	}
 	summary, err := json.Marshal(summarise(r))
 	if err != nil {
@@ -182,9 +168,9 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 		if err != nil {
 			return Saved{}, err
 		}
-		after := held + int64(buf.Len())
+		after := held + int64(len(packed))
 		if !kept && after > s.ceiling {
-			return Saved{}, &FullError{Held: held, Ceiling: s.ceiling, Asked: int64(buf.Len())}
+			return Saved{}, &FullError{Held: held, Ceiling: s.ceiling, Asked: int64(len(packed))}
 		}
 		keep = keepFor(after, s.ceiling)
 	}
@@ -229,7 +215,7 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 		         VALUES ($1,'scan',$2,$3,$4,$5,$6::text[],$7,decode($8,'hex'),$9,$10::jsonb)
 		         RETURNING id`,
 			Params: []any{login, r.Schema, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano),
-				anonymous, pgArray(collectors), r.Gaps(), hex.EncodeToString(buf.Bytes()), len(plain), string(summary)}},
+				anonymous, pgArray(collectors), r.Gaps(), hex.EncodeToString(packed), len(plain), string(summary)}},
 		// The newest are the ones kept, so the scan just written is always
 		// among them: keepFor never answers less than one.
 		{Query: `DELETE FROM scans WHERE login = $1 AND id NOT IN (
@@ -422,6 +408,35 @@ func (s *Store) one(ctx context.Context, login string, id int64) (ScanInfo, *mod
 		return in, nil, err
 	}
 	return in, report, nil
+}
+
+// deflate encodes a report and compresses it the way every row that holds one
+// stores it, and returns both forms: the plain bytes, whose length is the
+// report_bytes column, and the compressed bytes that go into report_gzip.
+//
+// Both caps are applied here rather than at each caller, so a finished scan
+// and a run's half finished report cannot come to hold different ideas of how
+// large a report may be.
+func deflate(r *model.Report) (plain, packed []byte, err error) {
+	plain, err = json.Marshal(r)
+	if err != nil {
+		return nil, nil, fmt.Errorf("pgstore: the report could not be encoded: %w", err)
+	}
+	if len(plain) > maxReportPlain {
+		return nil, nil, ErrTooLarge
+	}
+	var buf bytes.Buffer
+	zw, _ := gzip.NewWriterLevel(&buf, gzip.BestCompression)
+	if _, err := zw.Write(plain); err != nil {
+		return nil, nil, fmt.Errorf("pgstore: the report could not be compressed: %w", err)
+	}
+	if err := zw.Close(); err != nil {
+		return nil, nil, fmt.Errorf("pgstore: the report could not be compressed: %w", err)
+	}
+	if buf.Len() > maxReportGzip {
+		return nil, nil, ErrTooLarge
+	}
+	return plain, buf.Bytes(), nil
 }
 
 // inflate reads a stored report back. The reader is capped, so a row that

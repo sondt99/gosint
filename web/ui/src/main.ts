@@ -14,6 +14,7 @@ import {
   fetchRun,
   fetchRuns,
   claim,
+  finishHosted,
   fetchStored,
   fetchStoredScans,
   loadToken,
@@ -1175,6 +1176,10 @@ async function runStepScan(target: string, token: string): Promise<Report> {
     collectors: names,
     anonymous,
     step: stepHosted,
+    // Passing it is what lets the loop ask the server to keep this scan's
+    // state, and so what lets the finished scan be stored at /{login}. A
+    // deployment that keeps nothing simply answers with no run.
+    finish: finishHosted,
     onProgress(event) {
       logProgress(event);
       // The count the clock reads. It is the number of steps over with, which

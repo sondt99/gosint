@@ -150,6 +150,64 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS claims_expiry ON claims (expires_at)`,
 		},
 	},
+	{
+		// Where a scan running from the page keeps its half finished report
+		// between steps (issue #51).
+		//
+		// Until this step the browser held it and handed it back with each
+		// request, which is why a scan run from the page could never be
+		// stored: nothing on the server could tell a report its own
+		// collectors produced from one the caller wrote. With the partial
+		// report waiting here instead, the finished report never leaves this
+		// process, and storing it needs no trust in anybody.
+		//
+		// It is its own table and has no foreign key to profiles, for the
+		// same reason claims has none: a run exists before there is anything
+		// stored for the account, and most runs never become a stored scan at
+		// all.
+		//
+		// Nothing older breaks: a build from before this step never names
+		// this table, and the step that posts a report back still works, so a
+		// page served from an older build goes on driving a scan the way it
+		// always did.
+		version: 4,
+		note:    "runs, so a scan from the page is the server's own",
+		stmts: []string{
+			// The id is the only thing that lets a caller go on with a run, so
+			// it is minted the way a claim string is and the column holds the
+			// same written out shape. It is not a secret about the account:
+			// everything a run holds is public data about a public account,
+			// and all the id can do is continue a scan the holder started.
+			//
+			// step is how many collectors have finished, so it is also the
+			// index of the next one to run. The report is stored gzipped,
+			// exactly as a finished scan is, and may be empty bytes before the
+			// first collector returns.
+			`CREATE TABLE IF NOT EXISTS runs (
+			  id           text PRIMARY KEY,
+			  login        citext NOT NULL,
+			  step         integer NOT NULL DEFAULT 0,
+			  anonymous    boolean NOT NULL DEFAULT false,
+			  started_at   timestamptz NOT NULL DEFAULT now(),
+			  updated_at   timestamptz NOT NULL DEFAULT now(),
+			  expires_at   timestamptz NOT NULL,
+			  report_gzip  bytea NOT NULL DEFAULT ''::bytea,
+			  report_bytes integer NOT NULL DEFAULT 0,
+			  CONSTRAINT runs_id_shape CHECK (id ~ '^gosintrun-[A-Z2-7]{32}$'),
+			  CONSTRAINT runs_login_shape CHECK (
+			    length(login::text) BETWEEN 1 AND 39
+			    AND login::text ~ '^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$'
+			  ),
+			  CONSTRAINT runs_step CHECK (step >= 0 AND step <= 200),
+			  CONSTRAINT runs_size CHECK (report_bytes >= 0 AND octet_length(report_gzip) <= 8388608)
+			)`,
+
+			// For the clearing out, and for the count that bounds how many
+			// runs may be live at once. Neither is a reader's query: a run is
+			// only ever looked up by its own primary key.
+			`CREATE INDEX IF NOT EXISTS runs_expiry ON runs (expires_at)`,
+		},
+	},
 }
 
 // migrateLock is the advisory lock two instances contend for. Two serverless

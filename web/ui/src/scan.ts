@@ -5,7 +5,7 @@
 // import: what this module needs from the page it is handed as arguments.
 
 import { ScanCancelled, StepError } from "./api";
-import type { ScanProgress, StepResult } from "./api";
+import type { FinishedRun, ScanProgress, StepRequest, StepResult } from "./api";
 import { num } from "./format";
 import type { QuotaBucket, Report, Warning } from "./types";
 
@@ -216,14 +216,19 @@ export function stoppedAt(w: Warning): { done: number; total: number } | null {
  * passes stepHosted. It is an argument so that the loop below can be run
  * against a server that exists only in a test.
  */
-export type Step = (
-  target: string,
-  collector: string,
-  token: string,
-  report: Report | null,
-  limits: QuotaBucket[] | undefined,
-  signal: AbortSignal,
-) => Promise<StepResult>;
+export type Step = (req: StepRequest) => Promise<StepResult>;
+
+/**
+ * Ends a scan the server kept the state of, and returns the report as it was
+ * stored. The page passes finishHosted, and the same reasoning applies.
+ */
+export type Finish = (target: string, run: string, signal: AbortSignal) => Promise<FinishedRun>;
+
+/**
+ * The word a caller sends in place of a run id to ask the server to start
+ * keeping the scan's state. It is the server's word, spelled once here.
+ */
+const NEW_RUN = "new";
 
 export interface StepScan {
   target: string;
@@ -237,6 +242,11 @@ export interface StepScan {
    */
   anonymous: boolean;
   step: Step;
+  /**
+   * Ends a scan the server kept the state of. Without it the loop never asks
+   * the server to keep any, so the page carries the report as it always did.
+   */
+  finish?: Finish;
   /**
    * Called once for every step that returned, became a gap, or met the
    * visitor limit. A step that ends the scan with an error, or is cancelled,
@@ -261,17 +271,40 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
 
   let report: Report | null = null;
   let limits: QuotaBucket[] | undefined;
+  /**
+   * The run the server is keeping this scan under, empty while it is not
+   * keeping one. The first step asks for one; a server that keeps no state
+   * answers with nothing, and then the report is posted back with every step
+   * exactly as it was before run state existed.
+   */
+  let run = "";
   for (let step = 0; step < names.length; step++) {
     const name = names[step] as string;
     const began = Date.now();
     try {
-      const result = await scan.step(target, name, token, report, limits, signal);
+      const result = await scan.step({
+        target,
+        collector: name,
+        token,
+        // Posted only while the page is the one holding it. With a run the
+        // server has its own copy, and sending one would put the report back
+        // in the caller's hands, which is the whole thing a run avoids.
+        report: run ? null : report,
+        limits,
+        run: step === 0 && scan.finish ? NEW_RUN : run,
+        signal,
+      });
       // Checked before it is taken. Taken first, an answer with no report
       // in it replaced everything collected so far with nothing, and the
       // scan ended on the text of a type error.
       if (!result.report) throw new StepError("the server returned no report", 200);
       report = result.report;
       limits = result.limits ?? limits;
+      // Taken only when this loop can end one. A run adopted with no way to
+      // finish it would stop the report being posted and leave the scan
+      // resting on state nobody ever closes out, which is worse than not
+      // keeping it at all.
+      run = scan.finish ? (result.run ?? "") : "";
       onProgress({
         collector: name,
         message: `${found(name, report, anonymous)}, ${((Date.now() - began) / 1000).toFixed(1)} s`,
@@ -286,6 +319,16 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       if (signal.aborted) throw new ScanCancelled();
       const status = error instanceof StepError ? error.status : 0;
       const reason = error instanceof Error ? error.message : String(error);
+      // The server lost track of the run, or disagrees about how far it got.
+      // Neither is a reason to lose this collector: the page still holds the
+      // report, so the same step is made again carrying it, and the rest of
+      // the scan goes on that way. `run` is empty by then, so this cannot
+      // happen twice for one collector.
+      if (run && (status === 409 || status === 410)) {
+        run = "";
+        step--;
+        continue;
+      }
       // The first step is the profile: without it there is nothing to build
       // on. A 4xx is the server refusing, and the next step would be refused
       // the same way.
@@ -311,6 +354,33 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
     }
   }
   if (!report) throw new Error("The scan returned nothing.");
+
+  // A scan the server kept the state of ends with the server, however the
+  // loop above ended: run to the last collector, stopped by a failure, or cut
+  // short by the deployment's limit for visitors. The report that comes back
+  // is the one that was stored, so what is drawn here and what is at
+  // /{login} are the same document and not two versions of it.
+  if (run && scan.finish) {
+    try {
+      const ended = await scan.finish(target, run, signal);
+      if (ended.report) return ended.report;
+    } catch (error) {
+      if (error instanceof ScanCancelled) throw error;
+      if (signal.aborted) throw new ScanCancelled();
+      // Nothing is lost that the reader can see: the report is in front of
+      // them. What they are owed is that it will not be at an address of its
+      // own, which a report that silently was not kept would not say.
+      report.warnings = [
+        ...(report.warnings ?? []),
+        {
+          collector: "hosted",
+          kind: "note",
+          message: `this scan was not kept by the server (${error instanceof Error ? error.message : String(error)}), so there will be no stored copy of it to read later`,
+          at: new Date().toISOString(),
+        },
+      ];
+    }
+  }
   report.finished_at = new Date().toISOString();
   return report;
 }

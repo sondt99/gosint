@@ -297,7 +297,10 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 	// scans keeps this one. It cannot fail the scan: see keepScan. The request's
 	// context and not the scan's, which may have just spent its whole budget;
 	// Budget leaves headroom under the platform's own limit for this.
-	keepScan(r.Context(), &report)
+	//
+	// Owned here: this handler ran every collector itself, in this request,
+	// and the report was never out of this process.
+	keepScan(r.Context(), &report, true)
 	writeJSON(w, Envelope{Mode: "hosted", Report: report})
 }
 
@@ -326,6 +329,11 @@ type StepResult struct {
 	// Limits is what this step learned about the rate limits. The page
 	// sends it back with the next step, which has no other way to know.
 	Limits []limiter.Snapshot `json:"limits,omitempty"`
+	// Run is the id this scan is being kept under on the server, empty when
+	// it is not being kept. An empty value is an answer and not a failure: it
+	// tells the page to carry the report between steps itself, which is what
+	// it did before run state existed. See run.go.
+	Run string `json:"run,omitempty"`
 }
 
 // Step serves POST /api/step: one collector, continuing from the report the
@@ -353,6 +361,13 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	target := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("target"), "@"))
 	if !ValidTarget(target) {
 		fail(w, http.StatusBadRequest, "target must be a valid GitHub username")
+		return
+	}
+	// A scan whose state this server kept ends with a request of its own, and
+	// that request names no collector: see finishRun for why the end is not
+	// simply the last step.
+	if strings.TrimSpace(r.URL.Query().Get("finish")) != "" {
+		finishRun(w, r, target)
 		return
 	}
 	names := scan.Names()
@@ -396,7 +411,23 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	client.Lim.Adopt(body.Limits)
 	opts.Only = []string{name}
 	opts.Step = true
-	if body.Report != nil {
+
+	// Where the report this step builds on comes from. With run state the
+	// answer is the server's own copy, and whatever the caller posted is not
+	// read at all; without it the caller is carrying the report and the one
+	// they posted is cleaned and used. See run.go.
+	rs, ok := openRun(w, r, target, at, anonymous)
+	if !ok {
+		return
+	}
+	switch {
+	case rs != nil:
+		seed, ok := rs.seed(w, r, target, at)
+		if !ok {
+			return
+		}
+		opts.Seed = seed
+	case body.Report != nil:
 		if !strings.EqualFold(body.Report.Target, target) {
 			fail(w, http.StatusBadRequest, "the report sent with this step belongs to a different account")
 			return
@@ -407,7 +438,7 @@ func Step(w http.ResponseWriter, r *http.Request) {
 				"%d record(s) in the report sent back with this step were not shaped like records a scan writes and were dropped", dropped))
 		}
 		opts.Seed = body.Report
-	} else if at > 0 {
+	case at > 0:
 		// Every collector after the first reads what earlier ones found.
 		fail(w, http.StatusBadRequest, "this step needs the report from the steps before it")
 		return
@@ -433,17 +464,29 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	next := ""
 	if at+1 < len(names) {
 		next = names[at+1]
-	} else {
-		// The last collector has run, so the report the page holds is the
-		// finished one. There is no later request to keep it in: the page
-		// posts a report back only to continue a scan, and this scan is over.
+	}
+	switch {
+	case rs != nil:
+		// The report goes back to the run, and the scan is stored when the
+		// page says it is over. Nothing is kept here even on the last
+		// collector: a scan that stopped short is worth keeping too, and
+		// finishRun is where both kinds end.
+		keepRun(r.Context(), rs, &report, at)
+	case next == "":
+		// The last collector has run and the page is carrying the report, so
+		// there is no later request to keep it in: a report is posted back
+		// only to continue a scan, and this scan is over.
 		addBoundedNotice(&report)
-		keepScan(r.Context(), &report)
+		keepScan(r.Context(), &report, false)
+	}
+	run := ""
+	if rs != nil {
+		run = rs.id
 	}
 	writeJSON(w, StepResult{
 		Mode: "hosted", Collector: name, Next: next,
 		TookMS: time.Since(started).Milliseconds(), Report: report,
-		Limits: client.RateSnapshot(),
+		Limits: client.RateSnapshot(), Run: run,
 	})
 }
 
