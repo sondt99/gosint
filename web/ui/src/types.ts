@@ -677,7 +677,14 @@ export interface PublishedProfile {
   display_name?: string;
   avatar_url?: string;
   first_seen: string;
+  /**
+   * When the account's own row was last written, which moves when a page is
+   * published as well as when a scan is saved. It is not the scan's date and
+   * must not be shown as one: that is last_scanned.
+   */
   updated_at: string;
+  /** When the scan behind the page finished. */
+  last_scanned: string;
   scan_count: number;
   published: boolean;
 }

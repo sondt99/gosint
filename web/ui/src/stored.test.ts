@@ -32,6 +32,7 @@ function profile(over: Partial<PublishedProfile> = {}): PublishedProfile {
     login: "octocat",
     first_seen: "2026-03-04T10:02:05Z",
     updated_at: "2026-03-04T10:02:05Z",
+    last_scanned: "2026-03-04T10:02:00Z",
     scan_count: 1,
     published: true,
     ...over,
@@ -192,6 +193,25 @@ describe("the accounts this deployment publishes", () => {
     expect(html).not.toContain("<img");
     expect(html).not.toContain("onerror");
     expect(html).toContain('href="/octocat"');
+  });
+
+  // The line above this list says each entry is a scan as it stood on its
+  // date. updated_at is when the account's ROW was last written, which moves
+  // when a page is published as well, so publishing a scan from the morning
+  // in the evening listed it as the evening. Measured on the deployment: an
+  // account scanned 10:05 and republished 19:06 was shown as 19:06.
+  it("shows when the scan finished, not when the row was last written", () => {
+    const html = publishedList([
+      profile({ last_scanned: "2026-03-04T10:02:00Z", updated_at: "2026-03-09T19:06:00Z" }),
+    ]);
+    expect(html).toContain("04 Mar 2026, 10:02 UTC");
+    expect(html).not.toContain("09 Mar 2026");
+  });
+
+  // A deployment answering from a build that predates the field.
+  it("falls back to the row's date when the scan's is missing", () => {
+    const html = publishedList([profile({ last_scanned: "", updated_at: "2026-03-09T19:06:00Z" })]);
+    expect(html).toContain("09 Mar 2026, 19:06 UTC");
   });
 
   it("escapes a display name the account chose", () => {

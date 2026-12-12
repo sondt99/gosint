@@ -43,8 +43,9 @@ const (
 	//
 	// publishVar holds the logins that may be stored and published.
 	publishVar = "GOSINT_PUBLISH"
-	// publishAllVar switches that list off and stores every finished scan.
-	// It exists so the owner can open the deployment up without a release.
+	// publishAllVar switches that list off and stores every finished scan,
+	// published or quiet. It exists so the owner can open the deployment up
+	// without a release. See publishPolicy for what each value means.
 	publishAllVar = "GOSINT_PUBLISH_ALL"
 	// adminTokenVar holds the bearer token the removal route asks for. With
 	// no token configured the route refuses everything.
@@ -206,10 +207,22 @@ type policy struct {
 // or unset list stores nothing, so a deployment nobody configured publishes
 // nobody's dossier at a stable address.
 //
-// GOSINT_PUBLISH_ALL stores every finished scan without publishing any of
-// them: they are readable by anyone who knows the login, carry noindex, and
-// are not on the list the cover shows. Publishing stays a decision somebody
-// made by name.
+// GOSINT_PUBLISH_ALL opens that up, in one of two ways, and the difference
+// between them is the whole of what an operator is deciding:
+//
+//	1, true, yes   every finished scan is stored AND published. The cover
+//	               lists it, the page asks to be indexed, and a visitor who
+//	               scans somebody has made a page about them that anybody
+//	               can find. This is a deployment that works like a public
+//	               directory.
+//	quiet          every finished scan is stored and none is published. The
+//	               page exists at its own address, carries noindex and is on
+//	               no list, so it is reachable by somebody who knows the
+//	               login and by nobody else.
+//
+// Nothing here is the safe choice made for the operator. The safe choice is
+// the default, which is neither of these: an empty list stores nothing at
+// all.
 func publishPolicy(login string) policy {
 	login = strings.TrimSpace(login)
 	if !ValidTarget(login) {
@@ -222,6 +235,8 @@ func publishPolicy(login string) policy {
 	}
 	switch strings.ToLower(strings.TrimSpace(os.Getenv(publishAllVar))) {
 	case "1", "true", "yes":
+		return policy{keep: true, publish: true}
+	case "quiet":
 		return policy{keep: true}
 	}
 	return policy{}

@@ -235,13 +235,24 @@ A deployment keeps nothing by default. A hosted scan lives in the visitor's brow
 
 Given a Postgres database it can keep finished scans and serve one at `/{login}`, with no scan running and no GitHub quota spent. The page says the scan's own date in its header: a stored report is a photograph, and a reader who takes it for the present is being misled by it. Every warning the scan recorded is carried through, and an account nothing is stored for gets a page that says so, with the scan form offered, rather than an empty report that would read as an account with nothing to find.
 
-**Storing is a decision about publishing.** Every fact in a report is already public on GitHub. What is new is the aggregation: one URL that a search engine will index, holding an account's addresses, the time zone its commits imply, who it works with, what it removed from its branches and the names it used in earlier years. So an account is stored only when the operator names it, and a page carries `noindex` until somebody deliberately published it.
+**Storing is a decision about publishing.** Every fact in a report is already public on GitHub. What is new is the aggregation: one URL that a search engine will index, holding an account's addresses, the time zone its commits imply, who it works with, what it removed from its branches and the names it used in earlier years.
+
+So the default stores nothing at all, and an operator opens it up deliberately, knowing which of three things they are choosing:
+
+| | stored | listed and indexed |
+|---|---|---|
+| nothing set | no | no |
+| `GOSINT_PUBLISH=<logins>` | the named accounts | the named accounts |
+| `GOSINT_PUBLISH_ALL=quiet` | every scan | none |
+| `GOSINT_PUBLISH_ALL=1` | every scan | every scan |
+
+The last row is a public directory: anybody who can reach the page can scan anybody and the result becomes a page about that person, on the cover's list and open to search engines. That is a real decision about other people and not a storage setting, which is why it is written out here rather than left to be discovered.
 
 | Variable | Effect |
 |---|---|
 | `GOSINT_DATABASE_URL` | The Postgres database, as `postgres://...`. Unset means storing is off, which is the default and changes nothing about how a scan behaves |
 | `GOSINT_PUBLISH` | Comma separated logins that may be stored and published. Empty or unset stores **nothing at all** |
-| `GOSINT_PUBLISH_ALL` | `1` stores every finished scan instead of only the named ones. Those scans are readable at their address but are not published: they carry `noindex` and are not listed |
+| `GOSINT_PUBLISH_ALL` | `1` stores **and publishes** every finished scan instead of only the named ones: the cover lists each one and its page asks to be indexed, so a visitor who scans somebody has made a page about them that anybody can find. `quiet` stores every scan and publishes none, which is a page at its own address carrying `noindex` and on no list |
 | `GOSINT_HOSTED_WRITE` | `1` lets a scan the **browser** carried between steps be stored. Off unless set, and no longer needed for the ordinary case: see "where a running scan keeps its report" below |
 | `GOSINT_ADMIN_TOKEN` | The bearer token the operator's own routes ask for: `DELETE /api/stored?login=<login>`, which removes an account and every scan of it, and `GET /api/stored?recent=1`, which lists what this deployment has scanned lately. With no token configured both refuse everything |
 | `GOSINT_CLAIM` | `1` lets an account publish its own page by proving it holds the login, as below. Off unless set, so a deployment that wants only the hand written list keeps exactly today's behaviour |

@@ -211,10 +211,13 @@ func TestWhoMayBeStored(t *testing.T) {
 		{"the case of the name does not matter", "OctoCat", "", "octocat", true, true},
 		{"spaces around the names are not part of them", " octocat , acme-corp ", "", "acme-corp", true, true},
 		{"an account nobody named", "acme-corp", "", "octocat", false, false},
-		{"every scan, when the owner asked for that", "", "1", "octocat", true, false},
-		{"every scan, written as a word", "", "true", "octocat", true, false},
-		{"a named account is published even then", "octocat", "1", "octocat", true, true},
+		{"every scan, stored and published", "", "1", "octocat", true, true},
+		{"every scan, written as a word", "", "true", "octocat", true, true},
+		{"every scan, stored and published by nobody", "", "quiet", "octocat", true, false},
+		{"quiet, whatever case it is written in", "", "QUIET", "octocat", true, false},
+		{"a named account is published either way", "octocat", "quiet", "octocat", true, true},
 		{"anything else is not a yes", "", "maybe", "octocat", false, false},
+		{"and an empty value is not one either", "", "", "octocat", false, false},
 		{"a name that cannot be a login is nobody", "octocat", "1", "not--valid", false, false},
 	}
 	for _, c := range cases {
@@ -266,22 +269,42 @@ func TestSavingAnAccountTheOwnerNamed(t *testing.T) {
 	}
 }
 
-// TestSavingEveryScanDoesNotPublishIt. Issue #41 asks for noindex on a page
-// nobody deliberately published, so the variable that stores everything does
-// not also publish everything.
-func TestSavingEveryScanDoesNotPublishIt(t *testing.T) {
+// TestStoringEveryScanPublishesItToo, which is what GOSINT_PUBLISH_ALL=1
+// means: the deployment is a public directory and a scan anybody runs is a
+// page anybody can find.
+func TestStoringEveryScanPublishesItToo(t *testing.T) {
 	quiet(t)
 	t.Setenv("GOSINT_HOSTED_WRITE", "1")
 	t.Setenv("GOSINT_PUBLISH_ALL", "1")
 	f := newFakeDB()
 	useStore(t, f, nil)
 	report := finished("octocat")
-	keepScan(context.Background(), report, false)
+	kept := keepScan(context.Background(), report, false)
 	if len(f.saved) != 1 {
 		t.Fatalf("%d scan(s) stored, want the one that finished", len(f.saved))
 	}
-	if f.published["octocat"] {
-		t.Error("a scan stored because everything is stored is not a page anybody published")
+	if !f.published["octocat"] || !kept.Published {
+		t.Error("a scan stored because everything is stored was not published")
+	}
+}
+
+// TestTheQuietValueStoresWithoutPublishing is the other half of that choice,
+// and the one issue #41 asked for: a page at its own address, carrying
+// noindex, on no list. It stays reachable because an operator who wants a
+// store without a directory has nowhere else to go.
+func TestTheQuietValueStoresWithoutPublishing(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_HOSTED_WRITE", "1")
+	t.Setenv("GOSINT_PUBLISH_ALL", "quiet")
+	f := newFakeDB()
+	useStore(t, f, nil)
+	report := finished("octocat")
+	kept := keepScan(context.Background(), report, false)
+	if len(f.saved) != 1 {
+		t.Fatalf("%d scan(s) stored, want the one that finished", len(f.saved))
+	}
+	if f.published["octocat"] || kept.Published {
+		t.Error("the quiet value published a page")
 	}
 }
 

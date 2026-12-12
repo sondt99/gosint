@@ -452,13 +452,30 @@ type Profile struct {
 	DisplayName string    `json:"display_name,omitempty"`
 	AvatarURL   string    `json:"avatar_url,omitempty"`
 	FirstSeen   time.Time `json:"first_seen"`
+	// UpdatedAt is when the account's own row was last written, which moves
+	// when a page is published as well as when a scan is saved. LastScanned
+	// is when the scan behind the page finished, which is what a reader of
+	// the listing is being shown. The two are different moments and the
+	// listing must show the second: see ListProfiles.
 	UpdatedAt   time.Time `json:"updated_at"`
+	LastScanned time.Time `json:"last_scanned"`
 	ScanCount   int       `json:"scan_count"`
 	Published   bool      `json:"published"`
 }
 
-// ListProfiles returns the accounts the store holds, most recently updated
+// ListProfiles returns the accounts the store holds, most recently scanned
 // first. publishedOnly leaves out the ones nobody published.
+//
+// The order and the date both come from the scans themselves and not from
+// profiles.updated_at. That column moves when a page is published or taken
+// back as well as when a scan is saved, so a listing built on it shows the
+// moment the row was last written and calls it the scan's date. Measured on
+// the live deployment: an account scanned at 10:05 and republished at 19:06
+// was listed as 19:06, under a line that says each entry is a scan as it
+// stood on its date.
+//
+// The join is on the scans, so an account whose scan is gone is not listed:
+// a row nothing can be read behind is not a page.
 func (s *Store) ListProfiles(ctx context.Context, limit int, publishedOnly bool) ([]Profile, error) {
 	if !s.ready() {
 		return nil, ErrNotConfigured
@@ -468,14 +485,15 @@ func (s *Store) ListProfiles(ctx context.Context, limit int, publishedOnly bool)
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	q := `SELECT login::text AS login, COALESCE(display_name,'') AS display_name,
-	             COALESCE(avatar_url,'') AS avatar_url,
-	             first_seen, updated_at, scan_count, published
-	      FROM profiles`
+	q := `SELECT p.login::text AS login, COALESCE(p.display_name,'') AS display_name,
+	             COALESCE(p.avatar_url,'') AS avatar_url,
+	             p.first_seen, p.updated_at, p.scan_count, p.published,
+	             max(s.finished_at) AS last_scanned
+	      FROM profiles p JOIN scans s ON s.login = p.login`
 	if publishedOnly {
-		q += ` WHERE published`
+		q += ` WHERE p.published`
 	}
-	q += ` ORDER BY updated_at DESC LIMIT $1`
+	q += ` GROUP BY p.login ORDER BY max(s.finished_at) DESC, p.login LIMIT $1`
 	rows, err := s.c.Query(ctx, q, limit)
 	if err != nil {
 		return nil, err
@@ -485,8 +503,8 @@ func (s *Store) ListProfiles(ctx context.Context, limit int, publishedOnly bool)
 		out = append(out, Profile{
 			Login: r.text("login"), DisplayName: r.text("display_name"),
 			AvatarURL: r.text("avatar_url"), FirstSeen: r.stamp("first_seen"),
-			UpdatedAt: r.stamp("updated_at"), ScanCount: r.num("scan_count"),
-			Published: r.boolean("published"),
+			UpdatedAt: r.stamp("updated_at"), LastScanned: r.stamp("last_scanned"),
+			ScanCount: r.num("scan_count"), Published: r.boolean("published"),
 		})
 	}
 	return out, nil

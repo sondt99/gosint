@@ -106,6 +106,12 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
     .map((p) => {
       const href = profileHref(p?.login ?? "");
       if (!href) return "";
+      // The scan's own date, and not when the row was last written: the line
+      // above this list says each entry is a scan as it stood on its date,
+      // and publishing an older scan moved updated_at without moving that.
+      // The older field is the fallback for a deployment answering from a
+      // build that predates the newer one.
+      //
       // The name truncates and the date does not: a long display name must
       // not push the date off the row.
       const name = p.display_name
@@ -117,7 +123,7 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
       return `<li class="border-b border-rule-soft">
         <a class="stored-run stored-run-stack" href="${escapeHtml(href)}">
           <span class="data min-w-0 max-w-full truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
-          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-sm text-ink-soft">${name}<span class="shrink-0">${escapeHtml(when(p.updated_at))}</span></span>
+          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-sm text-ink-soft">${name}<span class="shrink-0">${escapeHtml(when(p.last_scanned) || when(p.updated_at))}</span></span>
         </a>
       </li>`;
     })
