@@ -491,6 +491,21 @@ function summary(r: Report, layout: Layout): string {
       "Elsewhere",
       (r.social ?? []).map((s) => link(s.url, s.provider)).join(", "),
     );
+    // The last three fields the scan reads off the profile record and used to
+    // collect without ever showing. A report should hold nothing a reader of
+    // the page cannot see.
+    //
+    // Each is shown only when GitHub actually answered it. "Hireable" is null
+    // for most accounts and null is not "no", so a blank row would be a
+    // claim the record does not make; site_admin is false for everyone but
+    // GitHub's own staff, so a "no" on every page says nothing and a "yes"
+    // says a great deal.
+    add("Account type", escapeHtml(p.type ?? ""));
+    if (p.hireable === true || p.hireable === false) {
+      add("Open to being hired", p.hireable ? "yes, by its own flag" : "no, by its own flag");
+    }
+    if (p.site_admin) add("GitHub staff", "yes, by GitHub's own flag");
+    add("Node id", p.node_id ? code(p.node_id).html : "");
   }
   extrasFacts(r.extras, add);
 

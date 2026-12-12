@@ -28,7 +28,7 @@ import {
 import type { ScanProgress } from "./api";
 import { allowanceView, ranOut, ranOutNote, watchAllowance } from "./allowance";
 import type { AllowanceState, AllowanceWatch } from "./allowance";
-import { clock, duration, escapeHtml, num, when } from "./format";
+import { avatarSrc, clock, duration, escapeHtml, num, when } from "./format";
 import { renderMarkdown } from "./markdown";
 import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
@@ -683,6 +683,31 @@ async function openStored(id: number, button: HTMLButtonElement): Promise<void> 
  * bar instead of filling it.
  */
 /** An account, written the way this page writes one. */
+/**
+ * The account's avatar, beside its name.
+ *
+ * It is fetched by the reader's browser from GitHub, which is the one thing
+ * on this page that is: everything else is served from here. That costs
+ * something real and the operator chose it knowingly, so it is written down
+ * rather than left to be rediscovered. GitHub learns the address of whoever
+ * opens a page and which account's page it was, and the image is the one on
+ * the account now and not the one at the time of the scan, so it is the only
+ * part of a stored page that is not a photograph.
+ *
+ * Nothing rests on it loading. A referrer policy of no-referrer is already
+ * set for the whole document, lazy loading keeps it off the critical path,
+ * and an image that fails leaves the heading exactly as it was.
+ */
+function avatarImage(report: Report): string {
+  // avatarSrc holds the address to one host, which is the check that matters
+  // here: see it for why the content security policy is not relied on alone.
+  const src = avatarSrc(report.profile?.avatar_url);
+  if (!src) return "";
+  return `<img src="${escapeHtml(src)}" alt="" width="56" height="56" loading="lazy" decoding="async"
+    class="size-12 shrink-0 rounded-full border border-rule-soft bg-paper-soft object-cover sm:size-14"
+    onerror="this.remove()">`;
+}
+
 function accountHeading(target: string): string {
   return `<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(target)}`;
 }
@@ -880,7 +905,9 @@ function mountDossier(report: Report): void {
     <header class="gutter border-b border-rule pb-5 pt-4">
       ${topBar(true)}
       <div class="mt-6 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
-        <div class="min-w-0">
+        <div class="flex min-w-0 items-start gap-4">
+          ${avatarImage(report)}
+          <div class="min-w-0">
           <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
             <span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(report.target)}
           </h1>
@@ -893,6 +920,7 @@ function mountDossier(report: Report): void {
           </p>
           ${state.stored ? storedNote(state.stored) : ""}
           <div id="ran-out" hidden></div>
+          </div>
         </div>
         <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
           <button id="dl-report" type="button" class="btn">Download report</button>

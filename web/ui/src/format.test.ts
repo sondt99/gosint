@@ -1,17 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import {
-  clock,
-  confidenceOf,
-  day,
-  duration,
-  escapeHtml,
-  num,
-  repoPath,
-  safeUrl,
-  subject,
-  uniq,
-  when,
-} from "./format";
+import { avatarSrc, clock, confidenceOf, day, duration, escapeHtml, num, repoPath, safeUrl, subject, uniq, when } from "./format";
 import type { Provenance } from "./types";
 
 // The page's tsconfig asks for no Node types, so the one Node global this
@@ -672,5 +660,63 @@ describe("spans and moments that are not real", () => {
       expect(when(junk), junk).toBe("");
     }
     expect(when("2024-03-05T10:00:00Z")).not.toBe("");
+  });
+});
+
+/* --------------------------------------------------------- avatarSrc --- */
+
+/**
+ * The avatar is the only thing on a dossier page that the reader's own
+ * browser fetches from somewhere other than this server. The address comes
+ * out of a report, and a report reaches the page from the store or from the
+ * browser that carried it, so it is input.
+ */
+describe("avatarSrc", () => {
+  const real = "https://avatars.githubusercontent.com/u/144256909?v=4";
+
+  it("takes an address on the one host GitHub serves avatars from", () => {
+    expect(avatarSrc(real)).toBe(real);
+    expect(avatarSrc("https://avatars.githubusercontent.com/u/1")).toBe(
+      "https://avatars.githubusercontent.com/u/1",
+    );
+  });
+
+  // safeUrl resolves an address with no scheme against https, so these end
+  // up on the right host and are the right host. Pinned because it is the
+  // one place the answer is not obvious from reading the input.
+  it("accepts an address that reaches that host without naming a scheme", () => {
+    expect(avatarSrc("//avatars.githubusercontent.com/u/1")).toBe(
+      "https://avatars.githubusercontent.com/u/1",
+    );
+    expect(avatarSrc("avatars.githubusercontent.com/u/1")).toBe(
+      "https://avatars.githubusercontent.com/u/1",
+    );
+  });
+
+  it("refuses every other host, however much it looks like the right one", () => {
+    for (const bad of [
+      "https://avatars.githubusercontent.com.evil.example/u/1",
+      "https://evil.example/avatars.githubusercontent.com/u/1",
+      "https://githubusercontent.com/u/1",
+      "https://avatars.githubusercontent.evil/u/1",
+      "https://github.com/u/1",
+      "https://user@avatars.githubusercontent.com/u/1",
+    ]) {
+      expect(avatarSrc(bad), bad).toBeNull();
+    }
+  });
+
+  it("refuses what is not an address a browser should fetch at all", () => {
+    for (const bad of [
+      undefined,
+      "",
+      "   ",
+      "javascript:alert(1)",
+      "data:image/svg+xml,<svg onload=alert(1)>",
+      "file:///etc/passwd",
+      "<img src=x onerror=alert(1)>",
+    ]) {
+      expect(avatarSrc(bad), String(bad)).toBeNull();
+    }
   });
 });

@@ -229,6 +229,8 @@ Token handling on a hosted deployment: the visitor may paste their own token, wh
 
 The page renders text that scanned accounts control, so it treats a profile as adversarial input: links are rendered only for plain `http` and `https` addresses, a content security policy stops any injected script from running, and the Markdown and CSV exports neutralise formula and markup injection.
 
+The one exception is the avatar, which is the only thing on a page the reader's own browser fetches from somewhere other than this server. It costs something real and is worth knowing: GitHub learns the address of whoever opens a page and which account's page it was, and the image is the one on the account now rather than the one at the time of the scan, so it is the only part of a stored page that is not a photograph. The address is held to `avatars.githubusercontent.com` in the code as well as in the policy, because a page that writes an address from a report into an `<img>` and relies on a header to save it is one header away from telling an attacker who is reading what.
+
 ### Keeping scans, and serving one at `/{login}`
 
 A deployment keeps nothing by default. A hosted scan lives in the visitor's browser and is gone when the tab closes, which is the right default and also means there is nothing to serve at a stable address.

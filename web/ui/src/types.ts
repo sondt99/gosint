@@ -21,6 +21,17 @@ export interface Profile {
   bio?: string;
   twitter_username?: string;
   avatar_url?: string;
+  /** GitHub's own word for what the account is: "User" or "Organization". */
+  type?: string;
+  /**
+   * Whether the account says it is open to being hired. GitHub answers null
+   * for most accounts, and null is not "no": it is the account not saying.
+   */
+  hireable?: boolean | null;
+  /** True only for GitHub's own staff. */
+  site_admin?: boolean;
+  /** GitHub's internal id for the account, as GraphQL names it. */
+  node_id?: string;
   public_repos: number;
   public_gists: number;
   followers: number;

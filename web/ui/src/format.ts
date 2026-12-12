@@ -64,6 +64,33 @@ export function safeUrl(raw: string | undefined): string | null {
   }
 }
 
+/** The one host GitHub serves account avatars from. */
+const AVATAR_HOST = "avatars.githubusercontent.com";
+
+/**
+ * An account's avatar address, or null for anything that is not one.
+ *
+ * It is the only thing on a page that the reader's own browser fetches from
+ * somewhere other than this server, so it is held to a single host rather
+ * than to "a safe address". A report reaches the page from the store or,
+ * on a deployment that keeps no run state, from the browser that carried it,
+ * so the address in it is input like any other.
+ *
+ * The content security policy names the same host and would refuse to load
+ * anything else. This is not that check written twice: a page that writes an
+ * attacker's address into an <img> and relies on a header to save it is one
+ * header away from telling that attacker who is reading which dossier.
+ */
+export function avatarSrc(raw: string | undefined): string | null {
+  const url = safeUrl(raw);
+  if (!url) return null;
+  try {
+    return new URL(url).host === AVATAR_HOST ? url : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Suffixes set aside for names that only mean something on a local network. */
 const LOCAL_SUFFIXES = ["localhost", "local", "internal", "lan", "home", "corp", "arpa"];
 
