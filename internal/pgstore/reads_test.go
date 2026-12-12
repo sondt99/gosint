@@ -217,8 +217,11 @@ func TestTheNewStepIsAppliedAndTheOldOneIsNot(t *testing.T) {
 		t.Fatalf("Migrate: %v", err)
 	}
 	batches := f.sent("pg_advisory_xact_lock")
-	if len(batches) != 1 {
-		t.Fatalf("%d steps were applied, want only the one that was missing", len(batches))
+	// Every step after the one the database has, and no more. Counted against
+	// the list rather than written out, so adding a step does not make this
+	// fail for a reason that has nothing to do with what it is checking.
+	if want := len(migrations) - 1; len(batches) != want {
+		t.Fatalf("%d steps were applied, want the %d that were missing", len(batches), want)
 	}
 	whole := strings.Join(statements(batches[0]), "\n")
 	if !strings.Contains(whole, "ADD COLUMN IF NOT EXISTS last_read_at timestamptz") {

@@ -31,6 +31,7 @@ import (
 	"strings"
 	"testing"
 
+	claimapi "github.com/sondt99/gosint/api/claim"
 	metaapi "github.com/sondt99/gosint/api/meta"
 	renderapi "github.com/sondt99/gosint/api/render"
 	scanapi "github.com/sondt99/gosint/api/scan"
@@ -44,7 +45,7 @@ import (
 
 // Vercel's Go runtime wants one exported function of exactly this shape per
 // entrypoint. A signature that drifts fails here instead of in a deployment.
-var _ = []http.HandlerFunc{scanapi.Handler, stepapi.Handler, metaapi.Handler, renderapi.Handler, storedapi.Handler}
+var _ = []http.HandlerFunc{scanapi.Handler, stepapi.Handler, metaapi.Handler, renderapi.Handler, storedapi.Handler, claimapi.Handler}
 
 // routes is every entrypoint, by the path it is served at.
 var routes = map[string]http.HandlerFunc{
@@ -53,6 +54,7 @@ var routes = map[string]http.HandlerFunc{
 	"/api/meta":   metaapi.Handler,
 	"/api/render": renderapi.Handler,
 	"/api/stored": storedapi.Handler,
+	"/api/claim":  claimapi.Handler,
 }
 
 // offline makes sure nothing in this file can reach GitHub by accident. Every
@@ -69,7 +71,8 @@ func offline(t *testing.T) {
 	// The storing variables too, for the same reason: a database configured
 	// in the environment of whoever runs the tests must not turn a refusal
 	// these tests are about into a request to somebody's database.
-	for _, k := range []string{"GOSINT_DATABASE_URL", "GOSINT_PUBLISH", "GOSINT_PUBLISH_ALL", "GOSINT_ADMIN_TOKEN"} {
+	for _, k := range []string{"GOSINT_DATABASE_URL", "GOSINT_PUBLISH", "GOSINT_PUBLISH_ALL", "GOSINT_ADMIN_TOKEN",
+		"GOSINT_CLAIM", "GOSINT_CONTACT"} {
 		t.Setenv(k, "")
 	}
 }
@@ -185,6 +188,12 @@ func TestEntrypointsRefuseWhatTheyMust(t *testing.T) {
 		// account with nothing to find.
 		{"stored says so when it holds nothing", "/api/stored", http.MethodGet, "/api/stored?login=octocat", nil, http.StatusNotFound, "has not been scanned here"},
 		{"removal refuses when no token is configured", "/api/stored", http.MethodDelete, "/api/stored?login=octocat", nil, http.StatusForbidden, "not configured"},
+		// Claiming is off unless the owner turned it on, so a deployment like
+		// this one answers every call to it the same way, before it looks at
+		// anything else.
+		{"claiming refuses a method it does not serve", "/api/claim", http.MethodGet, "/api/claim?login=octocat", nil, http.StatusMethodNotAllowed, "use POST"},
+		{"claiming is off unless the owner turned it on", "/api/claim", http.MethodPost, "/api/claim?login=octocat", nil, http.StatusForbidden, "its owner named"},
+		{"removal by proof is off with it", "/api/claim", http.MethodDelete, "/api/claim?login=octocat", nil, http.StatusForbidden, "its owner named"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -376,6 +385,7 @@ var entrypointFiles = []entrypointFile{
 	{"render", "Render"},
 	{"repo", "RepoHistory"},
 	{"stored", "Stored"},
+	{"claim", "Claim"},
 }
 
 func TestEntrypointSourceKeepsWhatTheRuntimeNeeds(t *testing.T) {
