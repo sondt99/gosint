@@ -167,20 +167,7 @@ feed:
 		t.Warn(c.Name(), "cancelled after %d of %d repositories, the commit corpus is partial", queued, len(targets))
 	}
 
-	set := dedupe.NewCommitSet(t.Target)
-	// Seed with whatever another collector already recorded. SetCommits
-	// replaces the slice wholesale, so anything not fed back in here would be
-	// silently destroyed.
-	for _, prev := range t.SnapshotCommits() {
-		set.Add(prev, forks[strings.ToLower(prev.Repo)])
-	}
-	for _, cm := range all {
-		// An unknown repository defaults to not a fork: treating it as a fork
-		// would let a real canonical sighting lose to a later one.
-		set.Add(cm, forks[strings.ToLower(cm.Repo)])
-	}
-
-	t.SetCommits(set.Commits())
+	set := mergeCommits(t, forks, all)
 	t.AddStats(
 		model.Stat{
 			Label: "unique authored commits",
@@ -259,6 +246,36 @@ func (c Commits) repoCommits(ctx context.Context, t *Task, full string) ([]model
 		out = append(out, cm)
 	}
 	return out, nil
+}
+
+// mergeCommits folds commits a collector has just found into the corpus the
+// report already holds, and writes the merged list back.
+//
+// SetCommits replaces the list wholesale, so a collector that only appended
+// would destroy what another one found, and one that kept a dedupe.CommitSet
+// of its own would decide where a commit belongs from half of its sightings.
+// Every writer therefore builds the set again from the snapshot it is handed
+// and adds its own commits on top. That is sound, and not merely convenient,
+// because dedupe.CommitSet picks the home of a commit from the repository it
+// was seen in and from nothing else: the answer never depends on the order
+// sightings arrive in, so seeding again from an already merged list reaches
+// the same answer as one set that saw everything once.
+//
+// forks says which repositories are forks, keyed in lower case. A repository
+// it does not name is treated as not a fork: treating an unknown one as a
+// fork would let a real canonical sighting lose to a later one.
+func mergeCommits(t *Task, forks map[string]bool, found []model.Commit) *dedupe.CommitSet {
+	set := dedupe.NewCommitSet(t.Target)
+	for _, prev := range t.SnapshotCommits() {
+		// The flags are keyed in lower case. Looked up as spelled, a fork with
+		// a capital in its name was fed back in as not a fork.
+		set.Add(prev, forks[strings.ToLower(prev.Repo)])
+	}
+	for _, cm := range found {
+		set.Add(cm, forks[strings.ToLower(cm.Repo)])
+	}
+	t.SetCommits(set.Commits())
+	return set
 }
 
 // commitForkFlags indexes the fork status of every repository we inventoried,

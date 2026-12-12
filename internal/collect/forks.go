@@ -5,8 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"slices"
 	"strings"
+	"time"
 
+	"github.com/sondt99/gosint/internal/dedupe"
 	"github.com/sondt99/gosint/internal/ghclient"
 	"github.com/sondt99/gosint/internal/limiter"
 	"github.com/sondt99/gosint/internal/model"
@@ -66,10 +69,20 @@ import (
 // changed either. It is used for nothing, not even for ordering, because an
 // ordering under a cap decides what goes unchecked.
 //
-// No address is recorded here at all. The commits that put a fork ahead are
-// counted and attributed by login only: a fork keeps whatever its owner
-// pulled in, and on the live fork above every ahead commit was written by
-// somebody else.
+// The commits that put a fork ahead are kept and not only counted. They are
+// the one set of commits a scan reaches that nothing else in this tool does,
+// for the reason above, and the name and the address on each of them are in
+// the comparison already. They are merged into the commit corpus through the
+// same deduplicator every other commit goes through: see the merge at the end
+// of Collect for why that is done here and not in commits.go.
+//
+// One commit in that set is kept and another is not, and the line is GitHub's
+// attribution. Only a commit GitHub links to this account is recorded, with
+// its address; everything else that puts a fork ahead is counted and named by
+// nobody. That rule matters more here than anywhere else in the tool: a fork
+// keeps whatever its owner pulled in, and on the live fork above every single
+// commit that put it ahead was written by somebody else. Harvesting those
+// would fill a report about one account with other people's addresses.
 type Forks struct{}
 
 // Name implements Collector.
@@ -167,18 +180,38 @@ type forkCompareReply struct {
 type forkCompare struct {
 	AheadBy int `json:"aheadBy"`
 	Commits struct {
-		TotalCount int `json:"totalCount"`
-		Nodes      []struct {
-			// Author.User is null for a commit whose address GitHub never
-			// matched to an account. Such a commit counts towards the branch
-			// and not towards the account.
-			Author *struct {
-				User *struct {
-					Login string `json:"login"`
-				} `json:"user"`
-			} `json:"author"`
-		} `json:"nodes"`
+		TotalCount int              `json:"totalCount"`
+		Nodes      []forkCommitNode `json:"nodes"`
 	} `json:"commits"`
+}
+
+// forkCommitNode is one commit of a comparison, as much of it as the
+// comparison can be made to carry for nothing: the hash, the first line of
+// the message, the two dates and the author. No extra request is spent on any
+// of it, and the message body, which is where a co-author trailer lives, is
+// not asked for at all. See the note forkCoAuthorNote writes.
+type forkCommitNode struct {
+	OID             string    `json:"oid"`
+	MessageHeadline string    `json:"messageHeadline"`
+	AuthoredAt      time.Time `json:"authoredDate"`
+	CommittedAt     time.Time `json:"committedDate"`
+	// Author.User is null for a commit whose address GitHub never matched to
+	// an account. Such a commit counts towards the branch and not towards the
+	// account, and nothing of it is recorded: Name and Email are then an
+	// address GitHub does not say belongs to anybody here.
+	Author *struct {
+		Name  string `json:"name"`
+		Email string `json:"email"`
+		User  *struct {
+			Login string `json:"login"`
+		} `json:"user"`
+	} `json:"author"`
+}
+
+// mine reports whether GitHub attributes this commit to the account the scan
+// is about, which is the only commit whose address is recorded.
+func (n forkCommitNode) mine(target string) bool {
+	return n.Author != nil && n.Author.User != nil && strings.EqualFold(n.Author.User.Login, target)
 }
 
 // forkRun carries one run's records and counters, so the walk below does not
@@ -210,6 +243,20 @@ type forkRun struct {
 	reasonSpent, unexplained int
 	// stopped is how many forks were left when the walk was cut short.
 	stopped int
+	// found holds the commits GitHub attributes to the account itself, read
+	// off the comparisons that were already made, for the merge into the
+	// commit corpus at the end of the run.
+	found []model.Commit
+}
+
+// keep holds on to one commit a fork reaches and nothing else does. A commit
+// with no hash is not one: dedupe keys on the hash, and a record without one
+// would be carried through the report describing nothing.
+func (r *forkRun) keep(c model.Commit) {
+	if c.SHA == "" {
+		return
+	}
+	r.found = append(r.found, c)
 }
 
 // Collect implements Collector.
@@ -270,6 +317,7 @@ func (f Forks) Collect(ctx context.Context, t *Task) error {
 	if len(run.out) > 0 {
 		t.SetForks(run.out)
 	}
+	added := f.merge(t, run)
 
 	if skipped > 0 {
 		t.Warn(f.Name(), "%d fork(s) of this account were not compared with their parents: this scan compares the first %d of the %d it owns, in inventory order. Commits that exist only in those forks are missing from this report", skipped, limit, owned)
@@ -308,8 +356,74 @@ func (f Forks) Collect(ctx context.Context, t *Task) error {
 			Note: "a fork the account changed and never merged upstream. GitHub does not count such a commit in the contribution calendar, so none of this is in the calendar or in the commit walk that is ranked by it"},
 		model.Stat{Label: "Commits held only in a fork", Value: run.commits,
 			Note: fmt.Sprintf("GitHub's own count over the branches compared, of which %d are attributed to this account and the rest to other people: a fork keeps whatever its owner pulled in, and branches the parent later deleted stay on the fork with their original authors", run.byTarget)},
+		model.Stat{Label: "Commits reaching this report only through a fork", Value: added,
+			Note: "commits of this account's own that are in a fork it owns, are not in the repository that fork was taken from, and were in no other part of this report: the contribution calendar does not count a commit made in a fork until it is merged upstream, so the commit walk, which is ranked by that calendar, never visits those repositories. The count above holds a commit once for every branch it sits on, which is how GitHub answers a comparison; this one holds it once"},
 	)
 	return ctx.Err()
+}
+
+// merge folds the commits read off the comparisons into the report's commit
+// corpus and returns how many of them were not in it already.
+//
+// The ordering is the whole difficulty. Commits runs long before this
+// collector and SetCommits replaces the list wholesale, so appending here
+// would destroy the walk, and a deduplicator of this collector's own would
+// decide where a commit belongs from half of its sightings. The corpus is
+// therefore merged the way commits.go and the search sample already merge it:
+// the set is seeded again from the snapshot and these commits are added on
+// top. mergeCommits says why that reaches the same answer as one set that saw
+// everything once.
+//
+// The fork is told to be a fork outright rather than looked up, because every
+// repository this collector reads a commit from is one: it compares nothing
+// else. That decides the rank the commit takes, which is dedupe's own
+// rankOwnFork, under both a repository of the account's own that is not a
+// fork and the upstream the fork was taken from. A fork is where a copy of a
+// commit lives, never where it started, so a commit the parent holds too
+// keeps the parent as its home and is not re-homed to the fork that copied
+// it. Only a commit nothing else carries ends up attributed here.
+func (f Forks) merge(t *Task, run *forkRun) int {
+	if len(run.found) == 0 {
+		return 0
+	}
+	flags := commitForkFlags(t)
+	for _, rec := range run.out {
+		flags[strings.ToLower(rec.Repo)] = true
+	}
+	// The hashes the corpus already held, and the unique count after the
+	// merge, differ by exactly the new ones. Counted and not taken from the
+	// list's length, so a duplicate row that somehow reached it cannot make
+	// the counter say that fewer commits arrived than did.
+	before := make(map[string]struct{})
+	for _, c := range t.SnapshotCommits() {
+		if c.SHA != "" {
+			before[c.SHA] = struct{}{}
+		}
+	}
+	added := mergeCommits(t, flags, run.found).Unique() - len(before)
+
+	t.Note(f.Name(), "%d commit(s) GitHub attributes to this account were read off these comparisons and merged into the commit list, %d of them not already in it. Such a commit is reachable nowhere else in this report: it is in a repository this account owns, the repository that one was forked from does not hold it, and no other collector reads it, because the contribution calendar never counted it. The rest of what puts these forks ahead is other people's work and was counted and left unnamed: an address is recorded only for a commit GitHub attributes to this account itself", len(run.found), added)
+	t.Note(f.Name(), forkCoAuthorNote)
+	if ranAlready(t, Emails{}.Name()) {
+		// Said only when it is true. The scan merges the account's addresses
+		// before it compares the forks, so an address first seen on one of
+		// these commits never reaches that list, and a reader who takes the
+		// address list for every address in the report would miss exactly the
+		// find this section exists for.
+		t.Note(f.Name(), "the addresses on these commits are on the commits and not in this report's list of the account's addresses: that list was merged earlier in the scan, before any fork was compared. An address that appears here for the first time is therefore in the commit list only")
+	}
+	return added
+}
+
+// forkCoAuthorNote says what is not read off a fork's commits and why.
+const forkCoAuthorNote = "the commits taken from a fork carry no co-author trailers. A trailer lives in the body of a commit message, and the batched comparison is not asked for bodies: up to a hundred of them for each of twenty five branches would multiply the size of the one request that makes comparing every branch of every fork affordable at all, and the alternative is a request per branch. The few branches GitHub would not compare in a batch were compared one at a time, with an answer that carries the body, and the trailers on those are kept"
+
+// ranAlready reports whether a collector has already run in this scan. The
+// plan records them in the order they ran, which is how this one knows
+// whether the address merge has already happened.
+func ranAlready(t *Task, collector string) bool {
+	plan := t.Report().Plan
+	return plan != nil && slices.Contains(plan.Collectors, collector)
 }
 
 // own returns the forks the account itself owns, in inventory order, and how
@@ -533,9 +647,22 @@ func (f Forks) compare(ctx context.Context, t *Task, owner, name, parent, parent
 		listed, byTarget := 0, 0
 		for _, node := range cmp.Commits.Nodes {
 			listed++
-			if node.Author != nil && node.Author.User != nil && strings.EqualFold(node.Author.User.Login, run.target) {
-				byTarget++
+			if !node.mine(run.target) {
+				continue
 			}
+			byTarget++
+			run.keep(model.Commit{
+				SHA:         node.OID,
+				Repo:        rec.Repo,
+				Message:     node.MessageHeadline,
+				AuthorName:  node.Author.Name,
+				AuthorEmail: node.Author.Email,
+				AuthorLogin: node.Author.User.Login,
+				AuthoredAt:  node.AuthoredAt,
+				CommittedAt: node.CommittedAt,
+				URL:         forkCommitURL(rec.Repo, node.OID),
+				Prov:        Prov(forkSource, model.Verified, forkCommitNote(rec.Repo, parent, branch)),
+			})
 		}
 		f.ahead(rec, run, parent, parentDefault, owner, branch, cmp.AheadBy, listed, byTarget)
 	}
@@ -572,10 +699,27 @@ func (f Forks) unresolved(ctx context.Context, t *Task, owner, parent, parentDef
 	}
 	run.reasonSpent++
 
+	// This answer carries the whole commit, message body and all, for the one
+	// request it already costs. What is read off it matches the batched
+	// comparison, plus the trailers the body makes available here and only
+	// here.
 	var cmp struct {
 		AheadBy      int `json:"ahead_by"`
 		TotalCommits int `json:"total_commits"`
 		Commits      []struct {
+			SHA     string `json:"sha"`
+			HTMLURL string `json:"html_url"`
+			Commit  struct {
+				Message string `json:"message"`
+				Author  struct {
+					Name  string    `json:"name"`
+					Email string    `json:"email"`
+					Date  time.Time `json:"date"`
+				} `json:"author"`
+				Committer struct {
+					Date time.Time `json:"date"`
+				} `json:"committer"`
+			} `json:"commit"`
 			Author *struct {
 				Login string `json:"login"`
 			} `json:"author"`
@@ -617,9 +761,23 @@ func (f Forks) unresolved(ctx context.Context, t *Task, owner, parent, parentDef
 	listed, byTarget := 0, 0
 	for _, c := range cmp.Commits {
 		listed++
-		if c.Author != nil && strings.EqualFold(c.Author.Login, run.target) {
-			byTarget++
+		if c.Author == nil || !strings.EqualFold(c.Author.Login, run.target) {
+			continue
 		}
+		byTarget++
+		run.keep(model.Commit{
+			SHA:         c.SHA,
+			Repo:        rec.Repo,
+			Message:     c.Commit.Message,
+			AuthorName:  c.Commit.Author.Name,
+			AuthorEmail: c.Commit.Author.Email,
+			AuthorLogin: c.Author.Login,
+			AuthoredAt:  c.Commit.Author.Date,
+			CommittedAt: c.Commit.Committer.Date,
+			CoAuthors:   dedupe.CoAuthors(c.Commit.Message),
+			URL:         c.HTMLURL,
+			Prov:        Prov(forkRESTSource, model.Verified, forkCommitNote(rec.Repo, parent, branch)),
+		})
 	}
 	f.ahead(rec, run, parent, parentDefault, owner, branch, count, listed, byTarget)
 	// Said once however many branches took this road, so the note does not
@@ -642,7 +800,12 @@ func forkCompareQuery(owner, name string, branches []string) (string, map[string
 	}
 	b.WriteString("){repository(owner:$o,name:$n){parent{defaultBranchRef{")
 	for i, branch := range branches {
-		fmt.Fprintf(&b, "%s: compare(headRef:$h%d){aheadBy commits(first:%d){totalCount nodes{author{user{login}}}}} ",
+		// Every field here is on a node the comparison already returns, so
+		// this asks for no node GitHub was not already counting: measured at
+		// cost 1 for twenty five branches of a hundred commits before these
+		// fields were added, and the cost is a node count. The body of the
+		// message is the one thing deliberately left out, see forkCoAuthorNote.
+		fmt.Fprintf(&b, "%s: compare(headRef:$h%d){aheadBy commits(first:%d){totalCount nodes{oid messageHeadline authoredDate committedDate author{name email user{login}}}}} ",
 			forkAlias(i), i, forkCommitPage)
 		vars[fmt.Sprintf("h%d", i)] = owner + ":" + branch
 	}
@@ -666,4 +829,20 @@ func forkRefPath(ref string) string {
 // same address, and this one cannot point anywhere else.
 func forkCompareURL(parent, parentDefault, owner, branch string) string {
 	return "https://github.com/" + parent + "/compare/" + parentDefault + "..." + owner + ":" + branch
+}
+
+// forkCommitURL is the commit's own page on the fork that holds it, built for
+// the same reason forkCompareURL is built: GitHub writes the same address,
+// and one built here cannot point anywhere else.
+func forkCommitURL(repo, sha string) string {
+	return "https://github.com/" + repo + "/commit/" + sha
+}
+
+// forkCommitNote is the provenance of a commit that only a fork reaches. It
+// says the three things that make such a commit worth anything: whose
+// repository it is in, that the repository it was forked from does not hold
+// it, and that nothing else in this tool would have found it.
+func forkCommitNote(repo, parent, branch string) string {
+	return fmt.Sprintf("found on the branch %s of %s, a fork this account owns. GitHub's comparison says %s does not hold this commit, and no other surface this tool reads would have reached it: the contribution calendar does not count a commit made in a fork until it is merged upstream, so the commit walk that is ranked by that calendar never visits such a repository. GitHub attributes the commit to this account, which is why its author_name and author_email are recorded; both are git trailers the committer chose",
+		branch, repo, parent)
 }
