@@ -40,8 +40,14 @@ type forkFixture struct {
 	// ahead maps a branch to how many commits it holds that the parent does
 	// not, and authors maps it to the logins the listed commits carry. An
 	// empty string in authors is a commit GitHub links to no account.
+	//
+	// A login in authors is expanded into a whole commit, hash and address
+	// included, because that is what GitHub answers: the comparison carries
+	// every one of those fields whether or not a caller reads them. commits
+	// replaces that expansion for a branch whose exact commits matter.
 	ahead   map[string]int
 	authors map[string][]string
+	commits map[string][]forkCommitFixture
 	// unresolved lists branches whose comparison alias answers null, and
 	// restStatus with restBody what the one branch at a time fallback then
 	// answers for them.
@@ -50,6 +56,50 @@ type forkFixture struct {
 	restBody   string
 	// restPerBranch answers the fallback differently per branch.
 	restPerBranch map[string]fakeReply
+}
+
+// forkCommitFixture is one commit of a comparison, as GitHub returns it.
+type forkCommitFixture struct {
+	// login is the account GitHub links the commit to. Empty is a commit
+	// whose address GitHub never matched to an account, which is the case
+	// that must never contribute an address.
+	login string
+	sha   string
+	// name and email are the git trailers on the commit, which belong to
+	// whoever wrote it and need not be the account GitHub linked.
+	name, email string
+	headline    string
+	at          string
+}
+
+// forkCommitsOf returns the commits the fixture serves for one branch: the
+// ones it spells out, or a whole commit per login in authors.
+func forkCommitsOf(fx forkFixture, branch string) []forkCommitFixture {
+	if given, ok := fx.commits[branch]; ok {
+		return given
+	}
+	out := make([]forkCommitFixture, 0, len(fx.authors[branch]))
+	for i, login := range fx.authors[branch] {
+		c := forkCommitFixture{
+			login:    login,
+			sha:      forkSHA(branch, i),
+			name:     "Nobody GitHub Knows",
+			email:    "unlinked@example.com",
+			headline: "a change on " + branch,
+			at:       "2026-05-04T09:00:00Z",
+		}
+		if login != "" {
+			c.name, c.email = login, strings.ToLower(login)+"@example.com"
+		}
+		out = append(out, c)
+	}
+	return out
+}
+
+// forkSHA is a stable stand in for a commit hash, readable in a failure.
+func forkSHA(branch string, i int) string {
+	raw := fmt.Sprintf("%s-%d", branch, i)
+	return raw + strings.Repeat("0", max(0, 40-len(raw)))
 }
 
 func forkRepos(full ...string) []model.Repo {
@@ -177,13 +227,18 @@ func forkComparison(t *testing.T, fx forkFixture, r fakeRequest) string {
 			errs = append(errs, map[string]any{"type": "NOT_FOUND", "message": "Could not resolve head ref '" + head + "'."})
 			continue
 		}
-		nodes := make([]any, 0, len(fx.authors[branch]))
-		for _, login := range fx.authors[branch] {
-			if login == "" {
-				nodes = append(nodes, map[string]any{"author": map[string]any{"user": nil}})
-				continue
+		list := forkCommitsOf(fx, branch)
+		nodes := make([]any, 0, len(list))
+		for _, c := range list {
+			author := map[string]any{"name": c.name, "email": c.email, "user": nil}
+			if c.login != "" {
+				author["user"] = map[string]any{"login": c.login}
 			}
-			nodes = append(nodes, map[string]any{"author": map[string]any{"user": map[string]any{"login": login}}})
+			nodes = append(nodes, map[string]any{
+				"oid": c.sha, "messageHeadline": c.headline,
+				"authoredDate": c.at, "committedDate": c.at,
+				"author": author,
+			})
 		}
 		ref[alias] = map[string]any{
 			"aheadBy": fx.ahead[branch],
@@ -342,9 +397,19 @@ func TestForkCommitsAreToldApartByAuthor(t *testing.T) {
 	if s, ok := statOf(report, "Commits held only in a fork"); !ok || !strings.Contains(s.Note, "2 are attributed to this account") {
 		t.Errorf("the counter must say how much of it is the account's: %+v (found %v)", s, ok)
 	}
-	// No address is collected here at all, the account's own included.
-	if strings.Contains(reportText(t, report), "@") && strings.Contains(reportText(t, report), "example.com") {
-		t.Error("an address reached the report: this collector counts logins and never addresses")
+	// The account's own two commits are kept, with the address on them: that
+	// is the find this section exists for. Nobody else's is.
+	if n := len(report.Commits); n != 2 {
+		t.Fatalf("%d commit(s) kept, want the 2 GitHub attributes to this account: %+v", n, report.Commits)
+	}
+	whole := reportText(t, report)
+	if !strings.Contains(whole, "target@example.com") {
+		t.Error("the address on the account's own fork commit is missing, which is the one thing a fork reaches that nothing else does")
+	}
+	for _, addr := range []string{"a-friend@example.com", "unlinked@example.com"} {
+		if strings.Contains(whole, addr) {
+			t.Errorf("%s reached the report: an address is recorded only for a commit GitHub attributes to the account itself", addr)
+		}
 	}
 }
 
@@ -943,5 +1008,468 @@ func TestForkDescriptionFailureIsAForkNobodyKnowsAbout(t *testing.T) {
 	}
 	if s, ok := statOf(report, "Forks compared with their parent"); !ok || !strings.Contains(s.Note, "1 could not be compared") {
 		t.Errorf("counter = %+v (found %v), want the one that failed counted", s, ok)
+	}
+}
+
+// commitOf finds one commit of the corpus by hash.
+func commitOf(t *testing.T, report model.Report, sha string) model.Commit {
+	t.Helper()
+	for _, c := range report.Commits {
+		if c.SHA == sha {
+			return c
+		}
+	}
+	t.Fatalf("no commit %s in the corpus, which holds %v", sha, commitSHAs(report))
+	return model.Commit{}
+}
+
+// TestForkOnlyCommitReachesTheCommitList is issue 50 itself. The comparison
+// that says a fork is ahead already carries the name and the address on every
+// commit that puts it there, and until now they were counted and thrown away.
+// Nothing else in the tool can reach such a commit.
+func TestForkOnlyCommitReachesTheCommitList(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"main", "fix-the-parser"},
+			ahead:    map[string]int{"fix-the-parser": 2},
+			commits: map[string][]forkCommitFixture{"fix-the-parser": {
+				{login: "target", sha: "aa11", name: "Target Person", email: "old-laptop@example.com",
+					headline: "teach the parser about tabs", at: "2021-02-03T08:30:00Z"},
+				{login: "target", sha: "bb22", name: "Target Person", email: "old-laptop@example.com",
+					headline: "and about carriage returns", at: "2021-02-04T08:30:00Z"},
+			}},
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if got := commitSHAs(report); len(got) != 2 {
+		t.Fatalf("commits = %v, want the two the comparison carried", got)
+	}
+	c := commitOf(t, report, "aa11")
+	if c.Repo != "target/widget" || c.AuthorLogin != "target" {
+		t.Errorf("commit = %+v, want it recorded against the fork that holds it", c)
+	}
+	// The address is the find: work done on a machine whose git was set up
+	// with an address the account has since stopped using.
+	if c.AuthorEmail != "old-laptop@example.com" || c.AuthorName != "Target Person" {
+		t.Errorf("commit = %+v, want the name and the address the comparison carried", c)
+	}
+	if c.Message != "teach the parser about tabs" {
+		t.Errorf("message = %q, want the headline the comparison carried", c.Message)
+	}
+	if c.AuthoredAt.IsZero() || c.CommittedAt.IsZero() {
+		t.Errorf("commit = %+v, want both dates: an undated commit sorts to the end of the corpus", c)
+	}
+	if c.URL != "https://github.com/target/widget/commit/aa11" {
+		t.Errorf("url = %q, want the commit's page on the fork that holds it", c.URL)
+	}
+	// The provenance is the reason the section exists, so it says all three
+	// parts of it and not just where the request went.
+	if c.Prov.Confidence != model.Verified || c.Prov.Source != forkSource {
+		t.Errorf("provenance = %+v, want the comparison, stated outright", c.Prov)
+	}
+	for _, want := range []string{
+		"a fork this account owns",
+		"acme-corp/widget does not hold this commit",
+		"no other surface this tool reads would have reached it",
+	} {
+		if !strings.Contains(c.Prov.Note, want) {
+			t.Errorf("provenance note = %q, want it to say %q", c.Prov.Note, want)
+		}
+	}
+	if s, ok := statOf(report, "Commits reaching this report only through a fork"); !ok || s.Value != 2 {
+		t.Errorf("counter = %+v (found %v), want 2", s, ok)
+	}
+	if !hasNote(report, "forks", "merged into the commit list") {
+		t.Errorf("nothing says the commits were merged: %v", report.Warnings)
+	}
+	// No request was added for any of this: the comparison was already made.
+	if n := len(gh.requestsTo("/graphql")); n != 2 {
+		t.Errorf("%d request(s), want the same 2 the comparison alone cost", n)
+	}
+}
+
+// TestForkDoesNotRehomeACommitTheParentHolds: dedupe ranks where a commit was
+// seen, and a fork is where a copy of one lives, never where it started. A
+// fork sighting takes rankOwnFork, under the upstream, so a commit another
+// collector found in the parent keeps the parent as its home.
+func TestForkDoesNotRehomeACommitTheParentHolds(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"shared"},
+			ahead:    map[string]int{"shared": 1},
+			commits: map[string][]forkCommitFixture{"shared": {
+				{login: "target", sha: "cc33", name: "Target Person", email: "old-laptop@example.com",
+					headline: "a change the parent has too", at: "2021-02-03T08:30:00Z"},
+			}},
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	// What the commit walk found: the same hash, in the repository the fork
+	// was taken from.
+	task.AddCommits(model.Commit{
+		SHA: "cc33", Repo: "acme-corp/widget", Message: "a change the parent has too",
+		AuthorName: "Target Person", AuthorEmail: "old-laptop@example.com", AuthorLogin: "target",
+		Prov: Prov(commitSource, model.Verified, "listed by acme-corp/widget"),
+	})
+
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if len(report.Commits) != 1 {
+		t.Fatalf("commits = %v, want one row for one hash", commitSHAs(report))
+	}
+	c := report.Commits[0]
+	if c.Repo != "acme-corp/widget" {
+		t.Errorf("commit is attributed to %s, want the repository the fork was taken from: a fork holds a copy and never the original", c.Repo)
+	}
+	if c.Prov.Source != commitSource {
+		t.Errorf("provenance = %q, want the walk's, which saw it in a better home", c.Prov.Source)
+	}
+	// Nothing new reached the report, and the counter says so rather than
+	// counting the sighting again.
+	if s, ok := statOf(report, "Commits reaching this report only through a fork"); !ok || s.Value != 0 {
+		t.Errorf("counter = %+v (found %v), want 0: the parent holds it too", s, ok)
+	}
+	// The fork section still reports it as a commit the comparison returned.
+	if f := forkOf(t, report, "target/widget"); f.Ahead != 1 || f.ByTarget != 1 {
+		t.Errorf("fork = %+v, want GitHub's comparison kept as it was answered", f)
+	}
+}
+
+// TestForkCommitsOfOtherPeopleNeverContributeAnAddress: the measurement behind
+// issue 49 was that the commits putting a fork ahead are frequently somebody
+// else's, so this is where the rule bites hardest. The whole report is
+// marshalled and searched, because an address reaching any corner of it is
+// published just the same.
+func TestForkCommitsOfOtherPeopleNeverContributeAnAddress(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"inherited"},
+			ahead:    map[string]int{"inherited": 3},
+			commits: map[string][]forkCommitFixture{"inherited": {
+				{login: "a-friend", sha: "dd44", name: "A Friend", email: "a-friend@example.com",
+					headline: "a patch the owner pulled in", at: "2021-03-03T08:30:00Z"},
+				{login: "octocat", sha: "ee55", name: "Octo Cat", email: "octocat@example.com",
+					headline: "a branch the parent later deleted", at: "2021-03-04T08:30:00Z"},
+				// GitHub matched this one to no account at all.
+				{sha: "ff66", name: "Nobody GitHub Knows", email: "unlinked@example.com",
+					headline: "a commit linked to nobody", at: "2021-03-05T08:30:00Z"},
+			}},
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	whole := reportText(t, report)
+	for _, addr := range []string{"a-friend@example.com", "octocat@example.com", "unlinked@example.com"} {
+		if strings.Contains(whole, addr) {
+			t.Errorf("%s is in the report: a report about one account must not harvest other people's addresses", addr)
+		}
+	}
+	// Not the commits either: a commit GitHub does not attribute to this
+	// account says nothing about it and carries somebody else's name.
+	if len(report.Commits) != 0 {
+		t.Errorf("commits = %v, want none: not one of them is this account's", commitSHAs(report))
+	}
+	for _, sha := range []string{"dd44", "ee55", "ff66"} {
+		if strings.Contains(whole, sha) {
+			t.Errorf("the commit %s is named in the report although it is not this account's", sha)
+		}
+	}
+	// The count is still GitHub's, and still says how much of it is the
+	// account's, which is none of it here.
+	f := forkOf(t, report, "target/widget")
+	if f.Ahead != 3 || f.ByTarget != 0 {
+		t.Errorf("fork = %+v, want 3 ahead and none by the account", f)
+	}
+	if s, ok := statOf(report, "Commits reaching this report only through a fork"); !ok || s.Value != 0 {
+		t.Errorf("counter = %+v (found %v), want 0", s, ok)
+	}
+}
+
+// TestForkCommitsMergeWithWhatTheCommitWalkFound: Commits runs long before
+// Forks and SetCommits replaces the list wholesale, so the one thing that must
+// not happen is either collector destroying the other's work.
+func TestForkCommitsMergeWithWhatTheCommitWalkFound(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(commitSearchPath).reply(http.StatusOK, commitSearchPage(t, 1,
+		commitHit{SHA: "a1", Repo: "target/app", Date: "2026-11-02T10:00:00Z"}))
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"fix-the-parser"},
+			ahead:    map[string]int{"fix-the-parser": 1},
+			commits: map[string][]forkCommitFixture{"fix-the-parser": {
+				{login: "target", sha: "aa11", name: "Target Person", email: "old-laptop@example.com",
+					headline: "teach the parser about tabs", at: "2021-02-03T08:30:00Z"},
+			}},
+		},
+	})
+
+	task := NewTask(tokenClient(t, gh), "target", sampleOptions())
+	task.AddRepos(forkRepos("target/widget")...)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Commits: %v", err)
+	}
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Forks: %v", err)
+	}
+	report := task.Report()
+
+	if got := commitSHAs(report); len(got) != 2 || got[0] != "a1" || got[1] != "aa11" {
+		t.Fatalf("commits = %v, want both what the sample found and what only the fork holds", got)
+	}
+	if src := commitOf(t, report, "a1").Prov.Source; !strings.Contains(src, "search/commits") {
+		t.Errorf("the sample's commit now claims %q: a merge must keep each commit's own provenance", src)
+	}
+	if src := commitOf(t, report, "aa11").Prov.Source; src != forkSource {
+		t.Errorf("the fork's commit claims %q, want the comparison it was read from", src)
+	}
+}
+
+// TestForkCommitsWithTheCommitsCollectorSkipped: the fork walk does not depend
+// on the commit walk having run. With commits off this is the only commit
+// detail in the report, and the commits collector's own gap still stands.
+func TestForkCommitsWithTheCommitsCollectorSkipped(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"fix-the-parser"},
+			ahead:    map[string]int{"fix-the-parser": 1},
+			commits: map[string][]forkCommitFixture{"fix-the-parser": {
+				{login: "target", sha: "aa11", name: "Target Person", email: "old-laptop@example.com",
+					headline: "teach the parser about tabs", at: "2021-02-03T08:30:00Z"},
+			}},
+		},
+	})
+
+	opts := DefaultOptions()
+	opts.Deep = false
+	opts.CommitSearchPages = 0
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	task.AddRepos(forkRepos("target/widget")...)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Commits: %v", err)
+	}
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Forks: %v", err)
+	}
+	report := task.Report()
+
+	if got := commitSHAs(report); len(got) != 1 || got[0] != "aa11" {
+		t.Fatalf("commits = %v, want the fork's own, which needs no commit walk", got)
+	}
+	if !hasGap(report, "commits", "commit detail was not collected") {
+		t.Errorf("the skipped commit walk no longer says what it left out: %v", report.Warnings)
+	}
+	if n := len(gh.requestsTo(commitSearchPath)); n != 0 {
+		t.Errorf("%d commit search(es) with the collector off, want none", n)
+	}
+}
+
+// TestForkCommitsWithTheForkCollectorSkipped is the other way round: the
+// commit corpus is untouched and the gap names what is missing from it.
+func TestForkCommitsWithTheForkCollectorSkipped(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(commitSearchPath).reply(http.StatusOK, commitSearchPage(t, 1,
+		commitHit{SHA: "a1", Repo: "target/app", Date: "2026-11-02T10:00:00Z"}))
+
+	opts := sampleOptions()
+	opts.ForkRepos = 0
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	task.AddRepos(forkRepos("target/widget")...)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Commits: %v", err)
+	}
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Forks: %v", err)
+	}
+	report := task.Report()
+
+	if got := commitSHAs(report); len(got) != 1 || got[0] != "a1" {
+		t.Fatalf("commits = %v, want the sample's, kept exactly as it was", got)
+	}
+	if !hasGap(report, "forks", "which the contribution calendar never counts") {
+		t.Errorf("the skipped fork walk must say what it leaves missing: %v", report.Warnings)
+	}
+	if _, ok := statOf(report, "Commits reaching this report only through a fork"); ok {
+		t.Error("a counter was published for a collector that did not run")
+	}
+}
+
+// TestForkCommitsSurviveACancellationBetweenTheTwo: the scan is stopped while
+// the fork walk is in flight, after the commit walk has written its corpus.
+// Both what the walk found and what the comparison answered before the stop
+// are kept: the answer was paid for either way.
+func TestForkCommitsSurviveACancellationBetweenTheTwo(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	world := map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"fix-the-parser"},
+			ahead:    map[string]int{"fix-the-parser": 1},
+			commits: map[string][]forkCommitFixture{"fix-the-parser": {
+				{login: "target", sha: "aa11", name: "Target Person", email: "old-laptop@example.com",
+					headline: "teach the parser about tabs", at: "2021-02-03T08:30:00Z"},
+			}},
+		},
+		"target/gadget": {parent: "acme-corp/gadget", parentDefault: "main", branches: []string{"main"}},
+	}
+	gh := newFakeGitHub(t)
+	gh.rest(commitSearchPath).reply(http.StatusOK, commitSearchPage(t, 1,
+		commitHit{SHA: "a1", Repo: "target/app", Date: "2026-11-02T10:00:00Z"}))
+	routeForkDescriptions(t, gh, world)
+	gh.graphql("compare(headRef:$h0)").replyFunc(func(r fakeRequest) fakeReply {
+		fx, _ := forkPick(t, world, r)
+		cancel()
+		return fakeReply{Status: http.StatusOK, Body: forkComparison(t, fx, r)}
+	})
+
+	task := NewTask(tokenClient(t, gh), "target", sampleOptions())
+	task.AddRepos(forkRepos("target/widget", "target/gadget")...)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Commits: %v", err)
+	}
+	task.Begin(Forks{}.Name())
+	if err := (Forks{}).Collect(ctx, task); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Collect returned %v, want the cancellation", err)
+	}
+	report := task.Report()
+
+	if got := commitSHAs(report); len(got) != 2 || got[0] != "a1" || got[1] != "aa11" {
+		t.Fatalf("commits = %v, want the walk's and the one read before the stop", got)
+	}
+	if !hasGap(report, "forks", "still to compare") {
+		t.Errorf("a walk cut short must say how far it got: %v", report.Warnings)
+	}
+}
+
+// TestForkSectionCountsAgreeWithTheCommitList: the two numbers answer two
+// different questions and a reader must be able to tell them apart. The fork
+// section counts a commit once for every branch it sits on, because that is
+// what GitHub's comparison answers per branch; the corpus holds one row per
+// hash, because that is the number a human wrote.
+func TestForkSectionCountsAgreeWithTheCommitList(t *testing.T) {
+	shared := forkCommitFixture{login: "target", sha: "aa11", name: "Target Person",
+		email: "old-laptop@example.com", headline: "the commit both branches hold", at: "2021-02-03T08:30:00Z"}
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"first", "second"},
+			ahead:    map[string]int{"first": 2, "second": 2},
+			commits: map[string][]forkCommitFixture{
+				"first": {shared, {login: "target", sha: "bb22", name: "Target Person",
+					email: "old-laptop@example.com", headline: "only on the first", at: "2021-02-04T08:30:00Z"}},
+				"second": {shared, {login: "target", sha: "cc33", name: "Target Person",
+					email: "old-laptop@example.com", headline: "only on the second", at: "2021-02-05T08:30:00Z"}},
+			},
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	f := forkOf(t, report, "target/widget")
+	if f.Ahead != 4 || f.ByTarget != 4 {
+		t.Fatalf("fork = %+v, want GitHub's per branch counts kept as answered", f)
+	}
+	got := commitSHAs(report)
+	if len(got) != 3 || got[0] != "aa11" || got[1] != "bb22" || got[2] != "cc33" {
+		t.Fatalf("commits = %v, want one row per hash with the shared one counted once", got)
+	}
+	if s, ok := statOf(report, "Commits reaching this report only through a fork"); !ok || s.Value != len(got) {
+		t.Errorf("counter = %+v (found %v), want %d, the size of what reached the corpus", s, ok, len(got))
+	}
+	// Every commit in the list was attributed to the account by GitHub, which
+	// is what ByTarget counts, so the corpus can never be the larger number.
+	if len(got) > f.ByTarget {
+		t.Errorf("%d commit(s) kept from a fork credited with %d, which would be more work than was measured", len(got), f.ByTarget)
+	}
+	if !hasNote(report, "forks", "4 commit(s) GitHub attributes to this account were read") {
+		t.Errorf("the note must say how many commits were read and how many were new: %v", report.Warnings)
+	}
+}
+
+// TestForkCoAuthorTrailersOnlyWhereTheAnswerCarriesTheBody: the batched
+// comparison is not asked for message bodies, so the trailers in them are not
+// in hand and the report says so. The one branch at a time fallback answers
+// with the whole commit, and the trailers on those are kept rather than
+// thrown away.
+func TestForkCoAuthorTrailersOnlyWhereTheAnswerCarriesTheBody(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: []string{"batched", "one-at-a-time"},
+			ahead:    map[string]int{"batched": 1},
+			commits: map[string][]forkCommitFixture{"batched": {
+				{login: "target", sha: "aa11", name: "Target Person", email: "old-laptop@example.com",
+					headline: "a change", at: "2021-02-03T08:30:00Z"},
+			}},
+			unresolved: []string{"one-at-a-time"},
+			restStatus: http.StatusOK,
+			restBody: toJSON(t, map[string]any{
+				"ahead_by": 1, "total_commits": 1,
+				"commits": []any{map[string]any{
+					"sha":      "bb22",
+					"html_url": "https://github.com/target/widget/commit/bb22",
+					"commit": map[string]any{
+						"message":   "a change with help\n\nCo-authored-by: A Friend <a-friend@example.com>",
+						"author":    map[string]any{"name": "Target Person", "email": "old-laptop@example.com", "date": "2021-02-06T08:30:00Z"},
+						"committer": map[string]any{"date": "2021-02-06T08:30:00Z"},
+					},
+					"author": map[string]any{"login": "target"},
+				}},
+			}),
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	batched := commitOf(t, report, "aa11")
+	if len(batched.CoAuthors) != 0 {
+		t.Errorf("co-authors = %v, want none: the batched comparison was never asked for the body they live in", batched.CoAuthors)
+	}
+	single := commitOf(t, report, "bb22")
+	if len(single.CoAuthors) != 1 || single.CoAuthors[0] != "A Friend <a-friend@example.com>" {
+		t.Errorf("co-authors = %v, want the trailer the fallback's answer already carried", single.CoAuthors)
+	}
+	if single.Prov.Source != forkRESTSource {
+		t.Errorf("provenance = %q, want the one at a time comparison it was read from", single.Prov.Source)
+	}
+	// Said rather than left for a reader to notice: an absent trailer is not
+	// a commit written alone.
+	if !hasNote(report, "forks", "carry no co-author trailers") {
+		t.Errorf("nothing says the trailers were not read: %v", report.Warnings)
 	}
 }
