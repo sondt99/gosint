@@ -212,6 +212,8 @@
       </section>`:"";ye.innerHTML=`<div class="flex min-h-dvh flex-col">
     <header class="gutter pt-4">${ve(!1)}</header>
     <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-20 pt-12 sm:justify-center sm:pt-10">
+      <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
+      <div class="min-w-0 flex-1">
       <p class="max-w-[44ch] text-[0.9375rem] leading-relaxed text-ink-soft sm:text-base">
         Name a GitHub account and read what it has left in public: its repositories, the
         organizations it quietly works inside, the advisories that credit it, the addresses in its
@@ -243,8 +245,14 @@
       ${h.missing?Xs(h.missing):""}
       <section id="claim" class="max-w-[64rem]"></section>
       ${o}
-      <section id="stored" class="mt-12 max-w-[36rem]" aria-labelledby="stored-title" hidden></section>
-      <section id="published" class="mt-12 max-w-[36rem] border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+      </div>
+
+      <aside class="w-full min-w-0 space-y-10 lg:w-[21rem] lg:shrink-0">
+        <section id="stored" aria-labelledby="stored-title" hidden></section>
+        <section id="published" class="border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+      </aside>
+      </div>
+
       <section id="owner" class="mt-12 max-w-[42rem] border-t border-rule-soft pt-8" aria-labelledby="owner-title"></section>
     </main>
   </div>`,Ye(),fe(),p("cover-form")?.addEventListener("submit",d=>{d.preventDefault(),go()});const r=p("target");r?.addEventListener("input",()=>{const d=p("target-help");d&&(d.textContent="")}),p("repo-form")?.addEventListener("submit",d=>{d.preventDefault(),fo()});for(const d of["repo","repo-author"])p(d)?.addEventListener("input",()=>{const u=p("repo-help");u&&(u.textContent="")});const i=p("pat");i?.addEventListener("input",()=>Ne()),p("allowance")?.addEventListener("click",d=>{d.target?.closest("[data-token-field]")&&i?.focus()}),de?.start();const c=Ne();window.matchMedia("(pointer: coarse)").matches||(c==="out"&&r?.value?i:r)?.focus(),io(),no()}const ht=new WeakMap;function ke(e,n){if(ht.get(e)===n)return;ht.set(e,n);const s=e.contains(document.activeElement);e.innerHTML=n,e.hidden=n==="",s&&e.querySelector("button")?.focus()}function Ne(){const e=p("allowance");if(!e)return"unknown";const n=p("pat"),s=Os(de?.current()??null,{token:!!n?.value.trim(),now:Date.now()});ke(e,s.html);const t=s.state==="out";return n?.classList.toggle("field-wanted",t),p("start")?.classList.toggle("btn-primary",!t),s.state}function ce(){const e=p("ran-out");!e||!h.report||(e.hidden=Rt(h.report)===null,ke(e,Us(h.report,{allowance:de?.current()??null,here:h.ranHere,now:Date.now()})))}function to(){de?.readNow()}async function no(){const e=await Vt(),n=p("published");!n||e.length===0||(n.innerHTML=Qs(e),n.hidden=n.innerHTML==="")}let W=null,F="";function fe(){const e=p("owner");if(!e)return;const n=Xt(),s=W?Vs(W):"",t=F?`<p class="mt-3 text-sm text-alert" role="alert">${l(F)}</p>`:"";e.innerHTML=`<details id="owner-details" class="group" ${W||F?"open":""}>

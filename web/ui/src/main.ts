@@ -231,9 +231,32 @@ function mountCover(): void {
       </section>`
     : "";
 
+  // The cover is two columns from lg up: what you do on the left, what this
+  // deployment already holds on the right. Below lg they stack in source
+  // order, which is the order they were in when the cover was one column, so
+  // a phone loses nothing and gains no sideways scroll.
+  //
+  // Three decisions are in the classes and would not survive being guessed at
+  // later:
+  //
+  //   - The sidebar is a fixed 21rem and the left column takes whatever is
+  //     left, rather than the two sharing the width. The thing on the left is
+  //     a 72px username field, and a column that grew and shrank with the
+  //     viewport would reflow the one element on this page that should not
+  //     move.
+  //   - The sidebar spaces its sections with space-y and not a margin on each
+  //     one. Tailwind's rule is "> :not([hidden]) ~ :not([hidden])", and the
+  //     scans kept in this browser are hidden on a hosted deployment, where a
+  //     plain margin would leave its gap behind at the top of the column.
+  //   - The operator's listing stays full width under both columns. Its rows
+  //     carry a login, a display name, whether the page is listed and a UTC
+  //     date, which in 21rem is four things truncated to nothing, and it is
+  //     not part of the public furniture beside it either.
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
     <header class="gutter pt-4">${topBar(false)}</header>
     <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-20 pt-12 sm:justify-center sm:pt-10">
+      <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
+      <div class="min-w-0 flex-1">
       <p class="max-w-[44ch] text-[0.9375rem] leading-relaxed text-ink-soft sm:text-base">
         Name a GitHub account and read what it has left in public: its repositories, the
         organizations it quietly works inside, the advisories that credit it, the addresses in its
@@ -269,8 +292,14 @@ function mountCover(): void {
       ${state.missing ? missingNote(state.missing) : ""}
       <section id="claim" class="max-w-[64rem]"></section>
       ${repoBlock}
-      <section id="stored" class="mt-12 max-w-[36rem]" aria-labelledby="stored-title" hidden></section>
-      <section id="published" class="mt-12 max-w-[36rem] border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+      </div>
+
+      <aside class="w-full min-w-0 space-y-10 lg:w-[21rem] lg:shrink-0">
+        <section id="stored" aria-labelledby="stored-title" hidden></section>
+        <section id="published" class="border-t border-rule-soft pt-8" aria-labelledby="published-title" hidden></section>
+      </aside>
+      </div>
+
       <section id="owner" class="mt-12 max-w-[42rem] border-t border-rule-soft pt-8" aria-labelledby="owner-title"></section>
     </main>
   </div>`;
