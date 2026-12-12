@@ -28,9 +28,10 @@ import (
 //   - A scan of an account it does not already keep is refused when it would
 //     not fit, with ErrFull, and nothing is removed to make it fit. What goes
 //     is a person's decision, never a side effect of somebody else's scan.
-//   - A scan of an account it already keeps is always written. The older
-//     scans of that same account make the room, by the rule in keepFor, in
-//     the same transaction as the write.
+//   - A scan of an account it already keeps is always written, and replaces
+//     the one that was there: the store keeps the newest scan of an account
+//     and nothing older, so a write removes what it supersedes in the same
+//     transaction. See keepPerAccount.
 //   - What would go first, if the operator chose to make room, is a listing
 //     (Candidates) and nothing more. Nothing in this package removes an
 //     account on its own.
@@ -82,22 +83,27 @@ const DefaultMaxMB = 384
 
 const (
 	// maxMB is the largest ceiling taken at its word, a petabyte. Past it the
-	// number is a typing mistake, and the arithmetic in keepFor is never
-	// asked to hold more than it can.
+	// number is a typing mistake.
 	maxMB = 1 << 30
-	// keepMost is how many scans of one account are kept while there is room
-	// to spare. It is what the store kept of every account before it had a
-	// ceiling, and more history than the page shows at once.
-	keepMost = 10
-	// keepLeast is how many are kept once the store is at its ceiling: the
-	// least that still shows change, which is the whole reason for keeping
-	// more than the newest. One scan beside the one before it.
-	keepLeast = 2
-	// roomyPart is the part of the ceiling under which nothing is given up:
-	// a quarter. The first accounts of a deployment are the ones its operator
-	// named and reads, and at ten scans each they are a small part of any
-	// ceiling: a quarter of the default is about thirty of them.
-	roomyPart = 4
+
+	// keepPerAccount is how many scans of one account the store keeps: the
+	// newest, and nothing else. A write replaces what was there.
+	//
+	// It used to keep ten and let that fall towards two as the store filled,
+	// so that two scans side by side could show how an account had changed.
+	// That was the right shape for a store holding the handful of accounts an
+	// operator had named by hand. It is the wrong shape now: a deployment
+	// keeps a scan of every account anybody runs from the page, so the store
+	// fills with many accounts rather than with deep history of a few, and
+	// ten of each would have meant about a hundred accounts in the default
+	// ceiling where one of each means about a thousand.
+	//
+	// It is a constant and not a setting on purpose. A number that could be
+	// turned up would mean the page had to go on being able to show a list of
+	// an account's other scans, and that list and the address it links to are
+	// gone: see the removal in web/ui. A store whose rows nothing can reach
+	// is worse than one that keeps less.
+	keepPerAccount = 1
 )
 
 // heldBytes is what the store holds, as the ceiling counts it: the bytes of
@@ -150,50 +156,6 @@ func ceilingFrom(raw string) int64 {
 		return DefaultMaxMB << 20
 	}
 	return mb << 20
-}
-
-// keepFor is the whole rule for how many scans of one account are kept: the
-// number a write trims that account to, for a store that would hold `after`
-// bytes once the write is done, against its ceiling.
-//
-//	no ceiling                      10
-//	up to a quarter of the ceiling  10
-//	half                             7
-//	three quarters                   4
-//	nine tenths                      3
-//	the ceiling                      2
-//	past the ceiling                 1, the newest
-//
-// Ten each is right for ten accounts and wrong for a thousand, so the number
-// falls as the store fills. It falls in a straight line with the room that is
-// left, from keepMost at a quarter full to keepLeast at the ceiling, rounded
-// down. A line and not a few steps, so that crossing a threshold by one
-// report never costs an account several scans at once: history that was
-// dropped cannot be brought back when the store empties again.
-//
-// Past the ceiling only the newest is kept. That is what lets an account the
-// store already holds go on being refreshed when there is no room: the write
-// removes every older scan of that account, so it takes away at least as
-// many as it adds, and the store shrinks or stays where it was. It also
-// bounds what such writes can do. Without it a store that reached its ceiling
-// holding one scan of each account could double as each was refreshed once.
-//
-// The newest scan is always kept: the number never goes below one. And the
-// rule only ever touches the account being written. An account nobody
-// refreshes keeps what it has until a person removes it.
-func keepFor(after, ceiling int64) int {
-	switch {
-	case ceiling <= 0:
-		return keepMost
-	case after > ceiling:
-		return 1
-	case after <= ceiling/roomyPart:
-		return keepMost
-	}
-	// The line runs over the part of the ceiling above the roomy quarter.
-	span := ceiling - ceiling/roomyPart
-	left := ceiling - after
-	return keepLeast + int(int64(keepMost-keepLeast)*left/span)
 }
 
 // room asks what the store holds and whether it already keeps a scan of this

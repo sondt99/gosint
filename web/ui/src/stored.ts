@@ -11,18 +11,14 @@
 
 import { escapeHtml, num, when } from "./format";
 import { isUsername } from "./scan";
-import type { PublishedProfile, RecentAccount, StoredScan, StoredScanInfo } from "./types";
-
-/** The address of a stored scan, as the path spells it. */
-export interface StoredAddress {
-  login: string;
-  /** The scan asked for by its own id, 0 when it is the newest one. */
-  id: number;
-}
+import type { PublishedProfile, RecentAccount, StoredScan } from "./types";
 
 /**
- * Reads /{login} and /{login}/{id} out of a path, and returns null for every
- * other path.
+ * Reads /{login} out of a path, and returns null for every other path.
+ *
+ * It used to read /{login}/{id} as well, for one particular scan of an
+ * account. The store keeps the newest scan of an account and nothing older
+ * now, so there is no other scan to address.
  *
  * It is the browser's half of a rule three places apply: the rewrite in
  * vercel.json, loginPath in web/web.go, and this. A path it accepts loads a
@@ -31,19 +27,11 @@ export interface StoredAddress {
  * "/static/main.js" all reach this page's script when a deployment is
  * misconfigured, and none of them is an account.
  */
-export function storedAddress(pathname: string): StoredAddress | null {
+export function storedAddress(pathname: string): string | null {
   const parts = pathname.split("/").filter((part) => part !== "");
-  if (parts.length === 0 || parts.length > 2) return null;
+  if (parts.length !== 1) return null;
   const login = parts[0] as string;
-  if (!isUsername(login)) return null;
-  if (parts.length === 1) return { login, id: 0 };
-  const raw = parts[1] as string;
-  // Only digits: Number(" 12 ") is 12 and Number("0x10") is 16, and an id is
-  // written into a request.
-  if (!/^[0-9]+$/.test(raw)) return null;
-  const id = Number(raw);
-  if (!Number.isSafeInteger(id) || id <= 0) return null;
-  return { login, id };
+  return isUsername(login) ? login : null;
 }
 
 /** The address this page serves one account at, or null for a name that cannot be one. */
@@ -198,52 +186,6 @@ export function recentList(accounts: readonly RecentAccount[]): string {
       when the scan itself finished and not by when it reached this deployment. Every time on this page is UTC.
       An account marked <span class="font-medium">not listed</span> has a page at its own address that asks not
       to be indexed and is on no public list: this listing is the only place it appears, and it is yours alone.
-    </p>
-    <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
-}
-
-/**
- * The other scans of this account that are kept here.
- *
- * Without it a reader sees one photograph and has no sign that others exist:
- * the store keeps several and they are addressable, but only by a number
- * nothing on the page would tell them. The one being read is in the list and
- * marked, rather than left out, so the list is the whole of what is kept and
- * not a list of the others.
- */
-export function earlierScans(login: string, current: number, scans: readonly StoredScanInfo[]): string {
-  const rows = (scans ?? [])
-    .filter((s) => s && Number.isFinite(s.id) && s.id > 0)
-    .map((s) => {
-      const date = when(s.finished_at || s.created_at) || "at an unrecorded time";
-      const here = s.id === current;
-      const gaps = typeof s.gaps === "number" && s.gaps > 0 ? `${num(s.gaps)} gap${s.gaps === 1 ? "" : "s"}` : "";
-      const marks = [gaps, s.anonymous ? "no token" : ""].filter(Boolean).join(", ");
-      const detail = marks ? `<span class="shrink-0 text-ink-soft">${escapeHtml(marks)}</span>` : "";
-      if (here) {
-        return `<li class="border-b border-rule-soft">
-          <span class="stored-run" aria-current="page">
-            <span class="min-w-0 truncate font-medium">${escapeHtml(date)}<span class="text-ink-soft">, the one shown</span></span>
-            ${detail}
-          </span>
-        </li>`;
-      }
-      const href = profileHref(login);
-      if (!href) return "";
-      return `<li class="border-b border-rule-soft">
-        <a class="stored-run" href="${escapeHtml(href)}/${s.id}">
-          <span class="min-w-0 truncate">${escapeHtml(date)}</span>
-          ${detail}
-        </a>
-      </li>`;
-    })
-    .join("");
-  // One scan is not a history, and a row saying so adds nothing.
-  if (!rows || scans.length < 2) return "";
-  return `<h2 id="earlier-title" class="text-sm font-medium">Scans kept of this account</h2>
-    <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      ${num(scans.length)} scans are kept here, newest first. Each is the account as it stood on its own
-      date, so reading two of them is how this deployment shows change over time.
     </p>
     <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
 }

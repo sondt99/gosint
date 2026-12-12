@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoredMissing, fetchPublished, fetchStored } from "./api";
-import { earlierScans, missingNote, profileHref, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
-import type { PublishedProfile, RecentAccount, Report, StoredScan, StoredScanInfo } from "./types";
+import { missingNote, profileHref, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
+import type { PublishedProfile, RecentAccount, Report, StoredScan } from "./types";
 
 const HOSTILE = '"><img src=x onerror=alert(1)><script>alert(1)</script>';
 
@@ -62,13 +62,22 @@ afterEach(() => {
 /* ------------------------------------------------------- the address --- */
 
 describe("the address a stored scan is served at", () => {
-  it("reads a login, with or without one scan's id", () => {
-    expect(storedAddress("/octocat")).toEqual({ login: "octocat", id: 0 });
-    expect(storedAddress("/octocat/")).toEqual({ login: "octocat", id: 0 });
-    expect(storedAddress("/a-b-c")).toEqual({ login: "a-b-c", id: 0 });
-    expect(storedAddress("/octocat/42")).toEqual({ login: "octocat", id: 42 });
-    expect(storedAddress("/a")).toEqual({ login: "a", id: 0 });
-    expect(storedAddress(`/${"a".repeat(39)}`)).toEqual({ login: "a".repeat(39), id: 0 });
+  it("reads a login and nothing else", () => {
+    expect(storedAddress("/octocat")).toBe("octocat");
+    expect(storedAddress("/octocat/")).toBe("octocat");
+    expect(storedAddress("/a-b-c")).toBe("a-b-c");
+    expect(storedAddress("/a")).toBe("a");
+    expect(storedAddress(`/${"a".repeat(39)}`)).toBe("a".repeat(39));
+  });
+
+  // There used to be a second address, /{login}/{id}, for one particular
+  // scan of an account. The store keeps the newest scan of an account and
+  // nothing older now, so there is no other scan to address and the path is
+  // gone rather than left answering with the only one there is.
+  it("is not an account at a path with a scan number after the login", () => {
+    for (const path of ["/octocat/42", "/octocat/1", "/octocat/42/more"]) {
+      expect(storedAddress(path), path).toBeNull();
+    }
   });
 
   // The page's own script runs at every address a deployment hands it, so the
@@ -86,13 +95,7 @@ describe("the address a stored scan is served at", () => {
     "/-leading",
     "/trailing-",
     `/${"a".repeat(40)}`,
-    "/octocat/42/more",
     "/octocat/not-a-number",
-    "/octocat/0",
-    "/octocat/-1",
-    "/octocat/0x10",
-    "/octocat/ 12",
-    "/octocat/1e3",
     `/${HOSTILE}`,
   ])("is not an account at %s", (path) => {
     expect(storedAddress(path)).toBeNull();
@@ -224,10 +227,16 @@ describe("asking the server for a stored scan", () => {
     expect(got.report.target).toBe("octocat");
   });
 
-  it("asks for one particular scan by its id", async () => {
+  it("asks for the account and nothing else: there is only one scan of it", async () => {
     const asked = stubFetch({ body: storedScan() });
-    await fetchStored("octocat", 42);
-    expect(asked[0]).toBe("/api/stored?login=octocat&id=42");
+    await fetchStored("octocat");
+    expect(asked[0]).toBe("/api/stored?login=octocat");
+  });
+
+  it("escapes a login on its way into the request", async () => {
+    const asked = stubFetch({ body: storedScan() });
+    await fetchStored("a b&c=d");
+    expect(asked[0]).toBe("/api/stored?login=a%20b%26c%3Dd");
   });
 
   // The one that matters: an account nothing is stored for is its own answer,
@@ -264,86 +273,6 @@ describe("asking the server for a stored scan", () => {
 
     vi.stubGlobal("fetch", () => Promise.reject(new Error("network down")));
     expect(await fetchPublished()).toEqual([]);
-  });
-});
-
-describe("the scans kept of one account", () => {
-  const info = (over: Partial<StoredScanInfo> = {}): StoredScanInfo => ({
-    id: 1,
-    login: "octocat",
-    finished_at: "2026-12-11T07:21:49Z",
-    created_at: "2026-12-11T09:12:25Z",
-    ...over,
-  });
-
-  it("says nothing when only one scan is kept, because one is not a history", () => {
-    expect(earlierScans("octocat", 1, [info()])).toBe("");
-    expect(earlierScans("octocat", 0, [])).toBe("");
-  });
-
-  it("lists every scan kept, with the one being read marked rather than left out", () => {
-    const html = earlierScans("octocat", 9, [
-      info({ id: 9, finished_at: "2026-12-11T07:21:49Z" }),
-      info({ id: 4, finished_at: "2026-12-09T07:21:49Z" }),
-    ]);
-    // The one shown is in the list and is not a link to itself.
-    expect(html).toContain('aria-current="page"');
-    expect(html).toContain("the one shown");
-    expect(html).not.toContain('href="/octocat/9"');
-    // The other is reachable, which is the whole point.
-    expect(html).toContain('href="/octocat/4"');
-    expect(html).toContain("2 scans are kept here");
-  });
-
-  it("says what each scan is worth, so two of them can be told apart", () => {
-    const html = earlierScans("octocat", 9, [
-      info({ id: 9, gaps: 6, anonymous: false }),
-      info({ id: 4, gaps: 0, anonymous: true }),
-    ]);
-    expect(html).toContain("6 gaps");
-    expect(html).toContain("no token");
-    // A scan with no gaps says nothing rather than "0 gaps".
-    expect(html).not.toContain("0 gaps");
-  });
-
-  it("renders no row it cannot address, and escapes what it does", () => {
-    const html = earlierScans("octocat", 9, [
-      info({ id: 9 }),
-      info({ id: 0 }),
-      info({ id: -3 }),
-      info({ id: Number.NaN }),
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      ...([null, undefined] as any[]),
-      info({ id: 4 }),
-    ]);
-    expect(html).toContain('href="/octocat/4"');
-    expect(html).not.toContain("/octocat/0");
-    expect(html).not.toContain("/octocat/-3");
-    expect(html).not.toContain("NaN");
-  });
-
-  it("refuses a login that cannot be one, as every other address here does", () => {
-    const html = earlierScans("not a login", 9, [info({ id: 9 }), info({ id: 4 })]);
-    expect(html).not.toContain("href=");
-    expect(html).not.toContain("not a login");
-  });
-
-  it("never renders a date or a name as markup", () => {
-    const html = earlierScans("octocat", 9, [
-      info({ id: 9, finished_at: `<img src=x onerror="alert(1)">` }),
-      info({ id: 4 }),
-    ]);
-    expect(html).not.toContain("<img");
-    expect(html).not.toContain("onerror");
-  });
-
-  it("falls back to when the scan was stored if it does not say when it finished", () => {
-    const html = earlierScans("octocat", 9, [
-      info({ id: 9, finished_at: "", created_at: "2026-12-11T09:12:25Z" }),
-      info({ id: 4, finished_at: "", created_at: "" }),
-    ]);
-    expect(html).toContain("at an unrecorded time");
-    expect(html).toMatch(/11 Dec 2026/);
   });
 });
 

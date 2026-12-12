@@ -17,7 +17,6 @@ import {
   finishHosted,
   fetchRecent,
   fetchStored,
-  fetchStoredScans,
   loadOwnerToken,
   loadToken,
   scanHosted,
@@ -35,7 +34,7 @@ import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { earlierScans, missingNote, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
+import { missingNote, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
 import { SECTIONS, gapCount, kindOf, renderRepoHistory, renderSection, sectionByKey } from "./views";
 import type { Layout } from "./views";
 import type { Changes, Meta, QuotaBucket, RecentAccount, RepoHistory, Report, StoredScan } from "./types";
@@ -599,7 +598,7 @@ async function proveIt(): Promise<void> {
     // The page exists now, so it is loaded rather than left as a 404 with
     // a note sitting under it.
     if (proved.published) {
-      window.setTimeout(() => void openStoredPage(login, 0), 1500);
+      window.setTimeout(() => void openStoredPage(login), 1500);
     }
   } catch (error) {
     claimFailed(error);
@@ -894,7 +893,6 @@ function mountDossier(report: Report): void {
           </p>
           ${state.stored ? storedNote(state.stored) : ""}
           <div id="ran-out" hidden></div>
-          ${state.stored ? `<section id="earlier" class="mt-6 max-w-[36rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
         </div>
         <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
           <button id="dl-report" type="button" class="btn">Download report</button>
@@ -1316,18 +1314,15 @@ async function runStepScan(target: string, token: string): Promise<Report> {
  * nothing is stored for gets the cover with an explanation, never an empty
  * report, which a reader would take for an account with nothing to find.
  */
-async function openStoredPage(login: string, id: number): Promise<void> {
+async function openStoredPage(login: string): Promise<void> {
   try {
-    const scan = await fetchStored(login, id);
+    const scan = await fetchStored(login);
     state.stored = scan;
     state.report = scan.report;
     state.target = scan.report.target || login;
     state.section = "summary";
     mountDossier(scan.report);
-  drawRanOut();
-    // After the page is up: the list decorates a page that already works,
-    // so it must never hold it back or break it.
-    void showEarlierScans(login, scan.id);
+    drawRanOut();
   } catch (error) {
     state.stored = null;
     if (error instanceof StoredMissing) {
@@ -1339,21 +1334,6 @@ async function openStoredPage(login: string, id: number): Promise<void> {
     }
     mountCover();
   }
-}
-
-/**
- * Lists the other scans of this account kept here, under the report.
- *
- * Without it a reader sees one photograph with no sign that others exist:
- * they are addressable, but only by a number nothing would tell them.
- */
-async function showEarlierScans(login: string, current: number): Promise<void> {
-  const scans = await fetchStoredScans(login);
-  const box = byId("earlier");
-  // The reader may have left for the cover while this was on its way.
-  if (!box || !state.stored) return;
-  box.innerHTML = earlierScans(login, current, scans);
-  box.hidden = box.innerHTML === "";
 }
 
 async function boot(): Promise<void> {
@@ -1376,9 +1356,9 @@ async function boot(): Promise<void> {
   }
   // The address decides first. /{login} is a page of its own on a deployment
   // that keeps scans, and on one that does not it is the cover saying so.
-  const address = storedAddress(window.location.pathname);
-  if (address) {
-    await openStoredPage(address.login, address.id);
+  const login = storedAddress(window.location.pathname);
+  if (login) {
+    await openStoredPage(login);
     return;
   }
   if (!hosted()) {

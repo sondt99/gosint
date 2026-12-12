@@ -323,30 +323,31 @@ func TestTheAddressOfAStoredScanIsReadTheSameWayEverywhere(t *testing.T) {
 	cases := []struct {
 		path  string
 		login string
-		id    int64
 		ok    bool
 	}{
-		{"/octocat", "octocat", 0, true},
-		{"/octocat/", "octocat", 0, true},
-		{"/a-b-c", "a-b-c", 0, true},
-		{"/octocat/42", "octocat", 42, true},
+		{"/octocat", "octocat", true},
+		{"/octocat/", "octocat", true},
+		{"/a-b-c", "a-b-c", true},
 		// Not a login, or not an address this page serves.
-		{"/", "", 0, false},
-		{"/api/stored", "", 0, false},
-		{"/static/main.js", "", 0, false},
-		{"/index.html", "", 0, false},
-		{"/favicon.ico", "", 0, false},
-		{"/not--valid", "", 0, false},
-		{"/-leading", "", 0, false},
-		{"/octocat/not-a-number", "", 0, false},
-		{"/octocat/0", "", 0, false},
-		{"/octocat/-1", "", 0, false},
-		{"/octocat/42/more", "", 0, false},
+		{"/", "", false},
+		{"/api/stored", "", false},
+		{"/static/main.js", "", false},
+		{"/index.html", "", false},
+		{"/favicon.ico", "", false},
+		{"/not--valid", "", false},
+		{"/-leading", "", false},
+		// There used to be a second address, /{login}/{id}, for one scan of
+		// an account among several. The store keeps the newest and nothing
+		// older now, so there is no other scan to address.
+		{"/octocat/42", "", false},
+		{"/octocat/1", "", false},
+		{"/octocat/not-a-number", "", false},
+		{"/octocat/42/more", "", false},
 	}
 	for _, c := range cases {
-		login, id, ok := loginPath(c.path)
-		if ok != c.ok || login != c.login || id != c.id {
-			t.Errorf("loginPath(%q) = %q, %d, %v, want %q, %d, %v", c.path, login, id, ok, c.login, c.id, c.ok)
+		login, ok := loginPath(c.path)
+		if ok != c.ok || login != c.login {
+			t.Errorf("loginPath(%q) = %q, %v, want %q, %v", c.path, login, ok, c.login, c.ok)
 		}
 	}
 }
@@ -375,7 +376,7 @@ func TestTheHostedServerServesThePageAtALogin(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("the page itself answered %d", page.Code)
 	}
-	for _, path := range []string{"/octocat", "/octocat/42"} {
+	for _, path := range []string{"/octocat", "/octocat/"} {
 		rec := ask(path)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s answered %d, want the page", path, rec.Code)
@@ -386,6 +387,13 @@ func TestTheHostedServerServesThePageAtALogin(t *testing.T) {
 		if rec.Body.String() != page.Body.String() {
 			t.Errorf("%s is not the same page the root serves, and there is only one renderer", path)
 		}
+	}
+
+	// The address that used to serve one scan of an account among several is
+	// gone with the history it addressed, and falls through to the file
+	// server like any other path that is not a login.
+	if rec := ask("/octocat/42"); rec.Code == http.StatusOK {
+		t.Error("/octocat/42 still serves the page, where there is no second scan to address")
 	}
 
 	// The API keeps its own routes. /api/stored is the one the page asks.

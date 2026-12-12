@@ -64,8 +64,8 @@ func TestLiveRoundTrip(t *testing.T) {
 	if id <= 0 {
 		t.Fatalf("Save returned id %d", id)
 	}
-	if wrote.Dropped != 0 {
-		t.Errorf("the first scan of an account dropped %d older ones", wrote.Dropped)
+	if wrote.Replaced != 0 {
+		t.Errorf("the first scan of an account replaced %d older ones", wrote.Replaced)
 	}
 
 	info, back, err := s.Latest(ctx, "PROBE-Account") // the login is case insensitive
@@ -91,13 +91,6 @@ func TestLiveRoundTrip(t *testing.T) {
 		t.Errorf("warnings = %v, want the one that was stored", back.Warnings)
 	}
 
-	// A particular scan, and one that is not there.
-	if _, _, err := s.One(ctx, login, id); err != nil {
-		t.Errorf("One: %v", err)
-	}
-	if _, _, err := s.One(ctx, login, id+100000); err != ErrNoRow {
-		t.Errorf("One of a missing id = %v, want ErrNoRow", err)
-	}
 	if _, _, err := s.Latest(ctx, "nobody-scanned-this-name"); err != ErrNoRow {
 		t.Errorf("Latest of an unknown login = %v, want ErrNoRow", err)
 	}
@@ -105,15 +98,15 @@ func TestLiveRoundTrip(t *testing.T) {
 	// The head of a scan says which one a read would return and reads no
 	// report. It has to agree with the read it stands in for, or a reader
 	// would be told their copy is current when it is not.
-	head, err := s.Head(ctx, login, 0)
+	head, err := s.Head(ctx, login)
 	if err != nil {
 		t.Fatalf("Head: %v", err)
 	}
 	if head != info.Head() {
 		t.Errorf("Head = %+v, want the head of the scan a read returns, %+v", head, info.Head())
 	}
-	if _, err := s.Head(ctx, login, id+100000); err != ErrNoRow {
-		t.Errorf("Head of a missing id = %v, want ErrNoRow", err)
+	if _, err := s.Head(ctx, "nobody-scanned-this-name"); err != ErrNoRow {
+		t.Errorf("Head of an unknown login = %v, want ErrNoRow", err)
 	}
 
 	// Publishing, and taking it back.
@@ -205,15 +198,12 @@ func TestLiveRoundTrip(t *testing.T) {
 	if _, _, err := s.Latest(ctx, login); err != ErrNoRow {
 		t.Errorf("after Delete, Latest = %v, want ErrNoRow", err)
 	}
-	if list, _ := s.ListScans(ctx, login, 10); len(list) != 0 {
-		t.Errorf("%d scans survived the delete", len(list))
-	}
 	if err := s.Delete(ctx, login); err != ErrNoRow {
 		t.Errorf("deleting what is gone = %v, want ErrNoRow", err)
 	}
 }
 
-func TestLiveKeepsOnlyTheNewestFew(t *testing.T) {
+func TestLiveAWriteReplacesTheScanThatWasThere(t *testing.T) {
 	s := liveStore(t)
 	ctx := context.Background()
 	if err := s.Migrate(ctx); err != nil {
@@ -224,7 +214,7 @@ func TestLiveKeepsOnlyTheNewestFew(t *testing.T) {
 	_ = s.Delete(ctx, login)
 
 	var ids []int64
-	for i := 0; i < keepMost+3; i++ {
+	for i := 0; i < 4; i++ {
 		r := &model.Report{
 			Schema: model.SchemaVersion, Target: login, Tool: "gosint",
 			StartedAt:  time.Now().UTC().Add(time.Duration(i) * time.Second),
@@ -234,25 +224,31 @@ func TestLiveKeepsOnlyTheNewestFew(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Save %d: %v", i, err)
 		}
-		if i >= keepMost && wrote.Dropped != 1 {
-			t.Errorf("write %d dropped %d older scans, want the one past the number kept", i, wrote.Dropped)
+		// The first write has nothing to replace; every one after it replaces
+		// exactly the scan that was there.
+		want := 1
+		if i == 0 {
+			want = 0
+		}
+		if wrote.Replaced != want {
+			t.Errorf("write %d replaced %d scans, want %d", i, wrote.Replaced, want)
 		}
 		ids = append(ids, wrote.ID)
 	}
-	list, err := s.ListScans(ctx, login, 100)
+	// What is left is the newest and nothing else.
+	in, _, err := s.Latest(ctx, login)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("Latest: %v", err)
 	}
-	// This store is far from its ceiling, so it keeps the most it ever does.
-	if len(list) != keepMost {
-		t.Errorf("%d scans kept, want %d", len(list), keepMost)
+	if in.ID != ids[len(ids)-1] {
+		t.Errorf("the scan kept is %d, want the newest, %d", in.ID, ids[len(ids)-1])
 	}
-	// The newest survived and the oldest did not.
-	if _, _, err := s.One(ctx, login, ids[len(ids)-1]); err != nil {
-		t.Errorf("the newest scan is gone: %v", err)
+	head, err := s.Head(ctx, login)
+	if err != nil {
+		t.Fatalf("Head: %v", err)
 	}
-	if _, _, err := s.One(ctx, login, ids[0]); err != ErrNoRow {
-		t.Errorf("the oldest scan survived the trim: %v", err)
+	if head.ID != in.ID {
+		t.Errorf("Head says %d and the read says %d", head.ID, in.ID)
 	}
 }
 
@@ -323,18 +319,18 @@ func TestLiveTheCeilingHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save of an account the store already keeps, while full: %v", err)
 	}
-	if refreshed.Keeps != 1 || refreshed.Dropped != 2 {
-		t.Errorf("the refresh = %+v, want only the newest kept and the two older ones dropped", refreshed)
+	if refreshed.Replaced != 1 {
+		t.Errorf("the refresh = %+v, want the one scan that was there replaced", refreshed)
 	}
-	list, err := s.ListScans(ctx, login, 100)
+	in, _, err := s.Latest(ctx, login)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(list) != 1 || list[0].ID != refreshed.ID {
-		t.Errorf("%d scans kept, want only the newest", len(list))
+	if in.ID != refreshed.ID {
+		t.Errorf("the scan kept is %d, want the newest, %d", in.ID, refreshed.ID)
 	}
-	if _, _, err := s.One(ctx, login, first.ID); err != ErrNoRow {
-		t.Errorf("the first scan survived a refresh past the ceiling: %v", err)
+	if in.ID == first.ID {
+		t.Error("the first scan survived a refresh past the ceiling")
 	}
 }
 

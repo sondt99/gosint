@@ -6,7 +6,6 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
-	neturl "net/url"
 	"strings"
 	"testing"
 	"time"
@@ -62,17 +61,17 @@ func (f *fakeDB) Save(_ context.Context, r *model.Report) (pgstore.Saved, error)
 		return pgstore.Saved{}, f.saveErr
 	}
 	f.saved = append(f.saved, r)
-	return pgstore.Saved{ID: 7, Keeps: 10}, nil
+	return pgstore.Saved{ID: 7}, nil
 }
 
 // Head answers from the same row Latest and One answer from, so a test
 // cannot accidentally make the two disagree.
-func (f *fakeDB) Head(_ context.Context, _ string, id int64) (pgstore.ScanHead, error) {
+func (f *fakeDB) Head(_ context.Context, _ string) (pgstore.ScanHead, error) {
 	f.heads++
 	if f.headErr != nil {
 		return pgstore.ScanHead{}, f.headErr
 	}
-	if f.report == nil || (id > 0 && id != f.info.ID) {
+	if f.report == nil {
 		return pgstore.ScanHead{}, pgstore.ErrNoRow
 	}
 	return f.info.Head(), nil
@@ -99,17 +98,6 @@ func (f *fakeDB) Latest(_ context.Context, _ string) (pgstore.ScanInfo, *model.R
 	return f.info, f.report, nil
 }
 
-func (f *fakeDB) One(_ context.Context, _ string, id int64) (pgstore.ScanInfo, *model.Report, error) {
-	f.reads++
-	if f.readErr != nil {
-		return pgstore.ScanInfo{}, nil, f.readErr
-	}
-	if id != f.info.ID {
-		return pgstore.ScanInfo{}, nil, pgstore.ErrNoRow
-	}
-	return f.info, f.report, nil
-}
-
 func (f *fakeDB) ListProfiles(_ context.Context, _ int, publishedOnly bool) ([]pgstore.Profile, error) {
 	if f.listErr != nil {
 		return nil, f.listErr
@@ -120,22 +108,6 @@ func (f *fakeDB) ListProfiles(_ context.Context, _ int, publishedOnly bool) ([]p
 			continue
 		}
 		out = append(out, p)
-	}
-	return out, nil
-}
-
-func (f *fakeDB) ListScans(_ context.Context, login string, limit int) ([]pgstore.ScanInfo, error) {
-	if f.listErr != nil {
-		return nil, f.listErr
-	}
-	out := make([]pgstore.ScanInfo, 0, len(f.scans))
-	for _, in := range f.scans {
-		if strings.EqualFold(in.Login, login) {
-			out = append(out, in)
-		}
-	}
-	if limit > 0 && len(out) > limit {
-		out = out[:limit]
 	}
 	return out, nil
 }
@@ -434,23 +406,28 @@ func TestReadingTheNewestStoredScan(t *testing.T) {
 	}
 }
 
-func TestReadingOneParticularStoredScan(t *testing.T) {
+// TestTheRoutesOfTheHistoryFeatureAreRefusedRatherThanIgnored.
+//
+// ?id= named one scan of an account among several and ?scans=1 listed them.
+// The store keeps the newest scan of an account and nothing older now. A
+// stale link carrying either can only be right by accident, and quietly
+// handing back a different scan than the one asked for is worse than saying
+// the question no longer has an answer.
+func TestTheRoutesOfTheHistoryFeatureAreRefusedRatherThanIgnored(t *testing.T) {
 	quiet(t)
-	useStore(t, storedFixture(t, "octocat", true), nil)
-
-	rec := askStored(http.MethodGet, "/api/stored?login=octocat&id=7")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	f := storedFixture(t, "octocat", true)
+	useStore(t, f, nil)
+	for _, url := range []string{
+		"/api/stored?login=octocat&id=9",
+	} {
+		rec := askStored(http.MethodGet, url)
+		if rec.Code != http.StatusBadRequest {
+			t.Errorf("%s gave %d, want 400 (body: %s)", url, rec.Code, rec.Body.String())
+		}
 	}
-	// A stored scan asked for by its own id never changes again, so a
-	// published one may be held at the edge.
-	if cc := rec.Header().Get("Cache-Control"); !strings.Contains(cc, "max-age") {
-		t.Errorf("Cache-Control = %q, want one scan by its id to be cacheable", cc)
-	}
-
-	gone := askStored(http.MethodGet, "/api/stored?login=octocat&id=8")
-	if gone.Code != http.StatusNotFound {
-		t.Fatalf("status = %d, want 404 for an id that is not stored", gone.Code)
+	// And nothing was read for any of them.
+	if f.reads != 0 {
+		t.Errorf("%d report(s) were read for requests that are refused", f.reads)
 	}
 }
 
@@ -459,7 +436,7 @@ func TestReadingOneParticularStoredScan(t *testing.T) {
 func TestAnUnpublishedScanIsNotCachedAtTheEdge(t *testing.T) {
 	quiet(t)
 	useStore(t, storedFixture(t, "octocat", false), nil)
-	rec := askStored(http.MethodGet, "/api/stored?login=octocat&id=7")
+	rec := askStored(http.MethodGet, "/api/stored?login=octocat")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -641,7 +618,6 @@ func TestNoDatabaseErrorReachingAVisitorCarriesAHost(t *testing.T) {
 			}{
 				{http.MethodGet, "/api/stored"},
 				{http.MethodGet, "/api/stored?login=octocat"},
-				{http.MethodGet, "/api/stored?login=octocat&id=7"},
 				{http.MethodDelete, "/api/stored?login=octocat"},
 			} {
 				rec := askStored(call.method, call.url,
@@ -756,124 +732,7 @@ func TestADeploymentWithNoDatabaseIsSilentWhicheverWayTheGateIsSet(t *testing.T)
 	}
 }
 
-/* ------------------------------------------- which scans are kept here --- */
-
-// TestListingTheScansKeptForAnAccount: a reader can open the newest scan and
-// one whose number they already know. Without this they have no way to learn
-// that number, so the older scans are there and unreachable, and the page
-// shows one photograph with no sign that others exist.
-func TestListingTheScansKeptForAnAccount(t *testing.T) {
-	quiet(t)
-	f := newFakeDB()
-	now := time.Now().UTC()
-	f.scans = []pgstore.ScanInfo{
-		{ID: 9, Login: "octocat", CreatedAt: now, FinishedAt: now},
-		{ID: 4, Login: "octocat", CreatedAt: now.Add(-48 * time.Hour)},
-		{ID: 2, Login: "someone-else", CreatedAt: now},
-	}
-	useStore(t, f, nil)
-
-	rec := askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
-	if rec.Code != http.StatusOK {
-		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-	}
-	var out StoredScans
-	if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-		t.Fatalf("the answer is not the list: %s", rec.Body.String())
-	}
-	if out.Login != "octocat" || len(out.Scans) != 2 {
-		t.Fatalf("list = %+v, want the two scans of this account", out)
-	}
-	if out.Scans[0].ID != 9 || out.Scans[1].ID != 4 {
-		t.Errorf("ids = %d, %d, want the newest first", out.Scans[0].ID, out.Scans[1].ID)
-	}
-	// A listing must never carry a report: that is the whole reason the
-	// counts are kept in their own columns.
-	if strings.Contains(rec.Body.String(), `"repositories"`) || len(rec.Body.Bytes()) > 4096 {
-		t.Errorf("the listing carries a report: %d bytes", len(rec.Body.Bytes()))
-	}
-	// A crawler must not index it, as with every other answer here.
-	if rec.Header().Get("X-Robots-Tag") != "noindex" {
-		t.Errorf("the listing may be indexed")
-	}
-}
-
-// TestListingScansOfAnAccountWithNoneKept: an empty list is a true answer
-// and must not read as a failure, whether the account has no scans or the
-// deployment keeps nothing at all.
-func TestListingScansOfAnAccountWithNoneKept(t *testing.T) {
-	for _, tc := range []struct {
-		name  string
-		setup func(t *testing.T)
-	}{
-		{"an account with nothing kept", func(t *testing.T) { useStore(t, newFakeDB(), nil) }},
-		{"a deployment that keeps nothing", func(t *testing.T) { useStore(t, nil, pgstore.ErrNotConfigured) }},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			quiet(t)
-			tc.setup(t)
-			rec := askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
-			if rec.Code != http.StatusOK {
-				t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
-			}
-			var out StoredScans
-			if err := json.Unmarshal(rec.Body.Bytes(), &out); err != nil {
-				t.Fatalf("not the list: %s", rec.Body.String())
-			}
-			if out.Scans == nil {
-				t.Errorf("the list is null rather than empty, which a reader cannot loop over")
-			}
-			if len(out.Scans) != 0 {
-				t.Errorf("scans = %+v, want none", out.Scans)
-			}
-		})
-	}
-}
-
-// TestListingScansWhenTheDatabaseIsDown: down is not the same as empty, and
-// the difference must reach the reader without naming the database.
-func TestListingScansWhenTheDatabaseIsDown(t *testing.T) {
-	quiet(t)
-	f := newFakeDB()
-	f.listErr = errors.New("dial tcp: " + secretHost + ":5432: connect: connection refused")
-	useStore(t, f, nil)
-	rec := askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
-	if rec.Code != http.StatusServiceUnavailable {
-		t.Fatalf("status %d, want 503: %s", rec.Code, rec.Body.String())
-	}
-	for _, part := range []string{secret, secretHost, "hunter2", "neon.tech"} {
-		if strings.Contains(rec.Body.String(), part) {
-			t.Errorf("the answer carries %q: %s", part, rec.Body.String())
-		}
-	}
-}
-
-// TestListingScansRefusesANameThatCannotBeOne: the same check the rest of
-// the route makes, so a listing is not a way around it.
-func TestListingScansRefusesANameThatCannotBeOne(t *testing.T) {
-	quiet(t)
-	useStore(t, newFakeDB(), nil)
-	for _, bad := range []string{"not a login", "a--b", "-x", "x/y", "'; DROP TABLE scans; --"} {
-		rec := askStored(http.MethodGet, "/api/stored?login="+neturl.QueryEscape(bad)+"&scans=1")
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("login %q gave status %d, want 400", bad, rec.Code)
-		}
-	}
-}
-
 /* ------------------------------------------- what may be held, and where --- */
-
-// scansFixture gives the fixture a list of kept scans of the same account,
-// so the ?scans=1 route can be asked about the same published page.
-func scansFixture(t *testing.T, login string, published bool) *fakeDB {
-	t.Helper()
-	f := storedFixture(t, login, published)
-	f.scans = []pgstore.ScanInfo{
-		f.info,
-		{ID: 4, Login: login, Published: published, CreatedAt: f.info.CreatedAt.Add(-48 * time.Hour)},
-	}
-	return f
-}
 
 // TestEveryHeaderOnEveryRoute is issue #45 written out. The difference
 // between a public document and one nobody published has to be in the
@@ -888,15 +747,11 @@ func TestEveryHeaderOnEveryRoute(t *testing.T) {
 	}{
 		{"the newest scan of a published account", "/api/stored?login=octocat", true, "public, max-age=60, stale-while-revalidate=600", true},
 		{"the newest scan of an account nobody published", "/api/stored?login=octocat", false, "no-store", false},
-		{"one scan by its id, published", "/api/stored?login=octocat&id=7", true, "public, max-age=600", true},
-		{"one scan by its id, unpublished", "/api/stored?login=octocat&id=7", false, "no-store", false},
-		{"the scans kept of a published account", "/api/stored?login=octocat&scans=1", true, "public, max-age=60, stale-while-revalidate=600", false},
-		{"the scans kept of an account nobody published", "/api/stored?login=octocat&scans=1", false, "no-store", false},
 		{"the published listing", "/api/stored", true, "public, max-age=60, stale-while-revalidate=600", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			quiet(t)
-			useStore(t, scansFixture(t, "octocat", c.published), nil)
+			useStore(t, storedFixture(t, "octocat", c.published), nil)
 			rec := askStored(http.MethodGet, c.url)
 			if rec.Code != http.StatusOK {
 				t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
@@ -942,8 +797,6 @@ func TestNothingThatIsNotAnAnswerIsCached(t *testing.T) {
 		{"a database that is down", http.MethodGet, "/api/stored?login=octocat",
 			func(t *testing.T) { f := newFakeDB(); f.readErr = down; useStore(t, f, nil) }, http.StatusServiceUnavailable},
 		{"a listing that could not be read", http.MethodGet, "/api/stored",
-			func(t *testing.T) { f := newFakeDB(); f.listErr = down; useStore(t, f, nil) }, http.StatusServiceUnavailable},
-		{"the scans of an account, with the database down", http.MethodGet, "/api/stored?login=octocat&scans=1",
 			func(t *testing.T) { f := newFakeDB(); f.listErr = down; useStore(t, f, nil) }, http.StatusServiceUnavailable},
 		{"a method this route does not serve", http.MethodPut, "/api/stored?login=octocat",
 			func(t *testing.T) { useStore(t, newFakeDB(), nil) }, http.StatusMethodNotAllowed},
@@ -1021,26 +874,6 @@ func TestACopyThatIsStillCurrentCostsNoReport(t *testing.T) {
 	// And nothing is written down about a read that never reached a report.
 	if len(f.marked) != 1 {
 		t.Errorf("reads written down: %v, want only the one that sent a report", f.marked)
-	}
-}
-
-func TestOneScanByItsIDIsAnsweredTheSameWay(t *testing.T) {
-	quiet(t)
-	f := storedFixture(t, "octocat", true)
-	useStore(t, f, nil)
-
-	first := askStored(http.MethodGet, "/api/stored?login=octocat&id=7")
-	tag := first.Header().Get("ETag")
-	again := askStored(http.MethodGet, "/api/stored?login=octocat&id=7",
-		func(r *http.Request) { r.Header.Set("If-None-Match", tag) })
-	if again.Code != http.StatusNotModified {
-		t.Fatalf("status = %d, want 304", again.Code)
-	}
-	if got := again.Header().Get("Cache-Control"); got != "public, max-age=600" {
-		t.Errorf("Cache-Control on the 304 = %q, want the long life a scan by its id has", got)
-	}
-	if f.reads != 1 {
-		t.Errorf("the report was read %d times", f.reads)
 	}
 }
 
@@ -1165,13 +998,12 @@ func TestAHeadThatFailsFallsBackToTheWholeAnswer(t *testing.T) {
 
 func TestAReadIsWrittenDownAndA304IsNot(t *testing.T) {
 	quiet(t)
-	f := scansFixture(t, "octocat", true)
+	f := storedFixture(t, "octocat", true)
 	useStore(t, f, nil)
 
 	askStored(http.MethodGet, "/api/stored?login=octocat")
-	askStored(http.MethodGet, "/api/stored?login=octocat&id=7")
-	if len(f.marked) != 2 {
-		t.Errorf("reads written down: %v, want both reads that sent a report", f.marked)
+	if len(f.marked) != 1 {
+		t.Errorf("reads written down: %v, want the one read that sent a report", f.marked)
 	}
 	tag := askStored(http.MethodGet, "/api/stored?login=octocat").Header().Get("ETag")
 	before := len(f.marked)
@@ -1180,8 +1012,7 @@ func TestAReadIsWrittenDownAndA304IsNot(t *testing.T) {
 	if len(f.marked) != before {
 		t.Errorf("a 304 was written down as a read: %v", f.marked)
 	}
-	// Listing the kept scans is not reading one either.
-	askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
+	// The published listing is not a read of any one account either.
 	askStored(http.MethodGet, "/api/stored")
 	if len(f.marked) != before {
 		t.Errorf("a listing was written down as a read of the account: %v", f.marked)

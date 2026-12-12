@@ -53,49 +53,15 @@ func TestTheDefaultCeilingFitsAThousandAccounts(t *testing.T) {
 	}
 }
 
-// TestHowManyScansAreKeptFalls is the rule written out as a table, beside the
-// one in keepFor's comment. Ten each is right for ten accounts and wrong for
-// a thousand.
-func TestHowManyScansAreKeptFalls(t *testing.T) {
-	const ceiling = 100
-	for _, c := range []struct {
-		after int64
-		want  int
-		why   string
-	}{
-		{0, keepMost, "an empty store keeps the most it ever does"},
-		{25, keepMost, "a quarter full is still roomy"},
-		{26, 9, "just past the quarter it gives up one, and not several at once"},
-		{50, 7, "half full"},
-		{75, 4, "three quarters"},
-		{90, 3, "nine tenths"},
-		{100, keepLeast, "at the ceiling, the least that still shows change"},
-		{101, 1, "past it, only the newest, so a refresh takes away at least as much as it adds"},
-		{1 << 40, 1, "however far past it"},
-	} {
-		if got := keepFor(c.after, ceiling); got != c.want {
-			t.Errorf("keepFor(%d of %d) = %d, want %d: %s", c.after, ceiling, got, c.want, c.why)
-		}
-	}
-	// No ceiling is no giving up.
-	if got := keepFor(1<<40, 0); got != keepMost {
-		t.Errorf("with no ceiling keepFor = %d, want %d", got, keepMost)
-	}
-	// The newest is always kept, whatever the numbers are.
-	for after := int64(0); after <= 200; after++ {
-		if n := keepFor(after, ceiling); n < 1 || n > keepMost {
-			t.Fatalf("keepFor(%d of %d) = %d, want between 1 and %d", after, ceiling, n, keepMost)
-		}
-	}
-	// And it never rises as the store fills: history that was dropped cannot
-	// be brought back.
-	last := keepMost
-	for after := int64(0); after <= 200; after++ {
-		n := keepFor(after, ceiling)
-		if n > last {
-			t.Fatalf("keepFor rose from %d to %d at %d bytes of %d", last, n, after, ceiling)
-		}
-		last = n
+// TestOneAccountIsOneScan. The store used to keep ten of each and let that
+// fall towards two as it filled, so two scans side by side could show how an
+// account had changed. That was right for a store holding the handful of
+// accounts an operator had named by hand, and wrong once a deployment keeps a
+// scan of every account anybody runs from the page: the store fills with many
+// accounts rather than with deep history of a few.
+func TestOneAccountIsOneScan(t *testing.T) {
+	if keepPerAccount != 1 {
+		t.Fatalf("keepPerAccount = %d, want 1: the page has no way to reach a second scan of an account", keepPerAccount)
 	}
 }
 
@@ -126,7 +92,7 @@ func trimLimit(t *testing.T, body map[string]any) int64 {
 	return int64(n)
 }
 
-func TestAStoreWithRoomKeepsTheMostItEverDoes(t *testing.T) {
+func TestAStoreWithRoomStillKeepsOnlyTheNewest(t *testing.T) {
 	f := newFakeDB(t)
 	f.route(roomRule(0, false), rule{has: "INSERT INTO profiles", body: saved("42", 0)})
 	s := f.store(madeUp)
@@ -136,15 +102,15 @@ func TestAStoreWithRoomKeepsTheMostItEverDoes(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if wrote.ID != 42 || wrote.Keeps != keepMost || wrote.Dropped != 0 {
-		t.Errorf("wrote = %+v, want the id, %d kept and nothing dropped", wrote, keepMost)
+	if wrote.ID != 42 || wrote.Replaced != 0 {
+		t.Errorf("wrote = %+v, want the id and nothing replaced", wrote)
 	}
 	writes := f.sent("INSERT INTO profiles")
 	if len(writes) != 1 {
 		t.Fatalf("%d writes, want one", len(writes))
 	}
-	if got := trimLimit(t, writes[0]); got != int64(keepMost) {
-		t.Errorf("the trim kept %d, want %d", got, keepMost)
+	if got := trimLimit(t, writes[0]); got != 1 {
+		t.Errorf("the trim kept %d, want 1: room to spare is not a reason to keep history nothing can reach", got)
 	}
 	// The question that decided it reads no report: it is the sum of the
 	// lengths, not of the values.
@@ -157,23 +123,27 @@ func TestAStoreWithRoomKeepsTheMostItEverDoes(t *testing.T) {
 	}
 }
 
-func TestAHalfFullStoreKeepsFewerOfEach(t *testing.T) {
-	f := newFakeDB(t)
-	// Half of a megabyte ceiling, so the handful of bytes this small report
-	// adds cannot move the answer.
-	f.route(roomRule(500_000, true), rule{has: "INSERT INTO profiles", body: saved("43", 2)})
-	s := f.store(madeUp)
-	s.ceiling = 1_000_000
+// TestHowFullTheStoreIsDoesNotChangeWhatIsKept. It used to: the number fell
+// from ten towards two as the store filled. One does not fall any further,
+// so a half full store trims exactly as an empty one does, and the only
+// thing fullness still decides is whether a new account fits at all.
+func TestHowFullTheStoreIsDoesNotChangeWhatIsKept(t *testing.T) {
+	for _, held := range []int64{0, 500_000, 900_000, 1_000_000} {
+		f := newFakeDB(t)
+		f.route(roomRule(held, true), rule{has: "INSERT INTO profiles", body: saved("43", 1)})
+		s := f.store(madeUp)
+		s.ceiling = 1_000_000
 
-	wrote, err := s.Save(context.Background(), aScan("octocat"))
-	if err != nil {
-		t.Fatalf("Save: %v", err)
-	}
-	if wrote.Keeps != 7 || wrote.Dropped != 2 {
-		t.Errorf("wrote = %+v, want 7 kept and the 2 the database said it dropped", wrote)
-	}
-	if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != 7 {
-		t.Errorf("the trim kept %d, want 7: a store half full keeps fewer of each account", got)
+		wrote, err := s.Save(context.Background(), aScan("octocat"))
+		if err != nil {
+			t.Fatalf("Save at %d held: %v", held, err)
+		}
+		if wrote.Replaced != 1 {
+			t.Errorf("at %d held, wrote = %+v, want the one scan the database said it replaced", held, wrote)
+		}
+		if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != 1 {
+			t.Errorf("at %d held, the trim kept %d, want 1", held, got)
+		}
 	}
 }
 
@@ -213,9 +183,9 @@ func TestAFullStoreTakesNoNewAccount(t *testing.T) {
 }
 
 // TestAFullStoreStillRefreshesWhatItHas: an account already kept is written
-// whatever the fill, because its new scan replaces its oldest and the total
-// barely moves. Past the ceiling only the newest is kept, so the write takes
-// away at least as much as it adds.
+// whatever the fill, because its new scan replaces the one that was there
+// and the total barely moves. The nine this one reports are what a database
+// restored from an older build could still be holding.
 func TestAFullStoreStillRefreshesWhatItHas(t *testing.T) {
 	f := newFakeDB(t)
 	f.route(roomRule(2_000, true), rule{has: "INSERT INTO profiles", body: saved("44", 9)})
@@ -226,8 +196,8 @@ func TestAFullStoreStillRefreshesWhatItHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save of an account the store already keeps = %v, want it written", err)
 	}
-	if wrote.Keeps != 1 {
-		t.Errorf("a store past its ceiling kept %d scans of the account, want only the newest", wrote.Keeps)
+	if wrote.Replaced != 9 {
+		t.Errorf("the write replaced %d scans, want the 9 the database said it removed", wrote.Replaced)
 	}
 	if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != 1 {
 		t.Errorf("the trim kept %d, want 1", got)
@@ -373,7 +343,7 @@ func TestNothingAboutTheCeilingCarriesTheCredential(t *testing.T) {
 	_, saveErr := s.Save(ctx, aScan("octocat"))
 	_, usageErr := s.Usage(ctx)
 	_, listErr := s.Candidates(ctx)
-	_, headErr := s.Head(ctx, "octocat", 0)
+	_, headErr := s.Head(ctx, "octocat")
 	markErr := s.MarkRead(ctx, ScanInfo{Login: "octocat"})
 
 	for _, err := range []error{saveErr, usageErr, listErr, headErr, markErr} {

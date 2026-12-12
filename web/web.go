@@ -110,7 +110,7 @@ func (s *server) routes() (http.Handler, error) {
 // login falls through to the file server, which answers 404 as before.
 func pageAtLogin(assets fs.FS, files http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, _, serves := loginPath(r.URL.Path); !serves {
+		if _, serves := loginPath(r.URL.Path); !serves {
 			files.ServeHTTP(w, r)
 			return
 		}
@@ -132,29 +132,23 @@ func pageAtLogin(assets fs.FS, files http.Handler) http.Handler {
 	})
 }
 
-// loginPath reads /{login} and /{login}/{id}, the two addresses a stored scan
-// is served at. It returns the login, the scan id when one was given, and
-// whether the path is one of those two at all.
+// loginPath reads /{login}, the one address a stored scan is served at. It
+// returns the login and whether the path is that at all.
+//
+// It used to read /{login}/{id} as well, for a particular scan of an account.
+// The store keeps one scan of each account now (keepPerAccount in
+// internal/pgstore), so there is no other scan to address and that path is
+// gone rather than left answering with the only one there is.
 //
 // It is the Go half of the same rule the page applies in the browser and the
 // deployment applies in its rewrite. GitHub's own rule for a login: one to
 // thirty nine characters, letters and digits, single hyphens between them.
-func loginPath(path string) (login string, id int64, ok bool) {
-	parts := strings.Split(strings.Trim(path, "/"), "/")
-	if len(parts) == 0 || len(parts) > 2 {
-		return "", 0, false
+func loginPath(path string) (login string, ok bool) {
+	trimmed := strings.Trim(path, "/")
+	if trimmed == "" || strings.Contains(trimmed, "/") || !hosted.ValidTarget(trimmed) {
+		return "", false
 	}
-	if !hosted.ValidTarget(parts[0]) {
-		return "", 0, false
-	}
-	if len(parts) == 2 {
-		n, err := strconv.ParseInt(parts[1], 10, 64)
-		if err != nil || n <= 0 {
-			return "", 0, false
-		}
-		id = n
-	}
-	return parts[0], id, true
+	return trimmed, true
 }
 
 // Serve starts the HTTP server and blocks until ctx is cancelled.

@@ -31,7 +31,7 @@ func TestTheHeadOfAScanReadsNoReport(t *testing.T) {
 	f.route(headRule("7", "1765440000000000", true))
 	s := f.store(madeUp)
 
-	head, err := s.Head(context.Background(), "octocat", 0)
+	head, err := s.Head(context.Background(), "octocat")
 	if err != nil {
 		t.Fatalf("Head: %v", err)
 	}
@@ -45,27 +45,15 @@ func TestTheHeadOfAScanReadsNoReport(t *testing.T) {
 			t.Errorf("the head of a scan reads %q: %s", must, q)
 		}
 	}
-	// The newest is the one a read with no id would return, by the same
-	// order the read itself uses.
+	// The one scan of the account, chosen by the same order the read itself
+	// uses. The store keeps one, so the ORDER BY is not for choosing between
+	// several: it is so that a row left behind by a database restored from
+	// elsewhere is not picked at the planner's whim.
 	if !strings.Contains(q, "ORDER BY s.created_at DESC, s.id DESC LIMIT 1") {
-		t.Errorf("the newest is not chosen the way a read chooses it: %s", q)
+		t.Errorf("the scan is not chosen the way a read chooses it: %s", q)
 	}
-}
-
-func TestTheHeadOfOneScanByItsIDIsThatScan(t *testing.T) {
-	f := newFakeDB(t)
-	f.route(headRule("4", "1765440000000000", true))
-	s := f.store(madeUp)
-
-	if _, err := s.Head(context.Background(), "octocat", 4); err != nil {
-		t.Fatalf("Head: %v", err)
-	}
-	q := statements(f.sent(headRow)[0])[0]
-	if !strings.Contains(q, "s.id = $2") {
-		t.Errorf("an id was asked for and the newest was looked up: %s", q)
-	}
-	// The login is part of the lookup, so an id on its own cannot be used to
-	// walk the table.
+	// The login is the whole of the lookup, so nothing can be used to walk
+	// the table.
 	if !strings.Contains(q, "s.login = $1") {
 		t.Errorf("the lookup is not bound to the login: %s", q)
 	}
@@ -75,62 +63,15 @@ func TestANameThatCannotBeALoginIsNotAsked(t *testing.T) {
 	f := newFakeDB(t)
 	s := f.store(madeUp)
 	for _, bad := range []string{"", "not a login", "a--b", "-x", "'; DROP TABLE scans; --"} {
-		if _, err := s.Head(context.Background(), bad, 0); err != ErrNoRow {
+		if _, err := s.Head(context.Background(), bad); err != ErrNoRow {
 			t.Errorf("Head(%q) = %v, want ErrNoRow", bad, err)
 		}
-	}
-	if _, err := s.Head(context.Background(), "octocat", -1); err != ErrNoRow {
-		t.Errorf("Head of a negative id = %v, want ErrNoRow", err)
-	}
-	if len(f.seen) != 0 {
-		t.Errorf("%d requests were made for names and ids that cannot be ones", len(f.seen))
-	}
-}
-
-// TestOneWithNoIDIsNotTheNewest: One answers about a particular scan, and a
-// caller holding no id must not be handed the newest as though it were the
-// one they asked for.
-func TestOneWithNoIDIsNotTheNewest(t *testing.T) {
-	f := newFakeDB(t)
-	s := f.store(madeUp)
-	for _, id := range []int64{0, -1} {
-		if _, _, err := s.One(context.Background(), "octocat", id); err != ErrNoRow {
-			t.Errorf("One(id %d) = %v, want ErrNoRow", id, err)
+		if _, _, err := s.Latest(context.Background(), bad); err != ErrNoRow {
+			t.Errorf("Latest(%q) = %v, want ErrNoRow", bad, err)
 		}
 	}
 	if len(f.seen) != 0 {
-		t.Errorf("%d requests were made for an id that is not one", len(f.seen))
-	}
-}
-
-/* ------------------------------------------- a read, written down once --- */
-
-func TestAReadIsWrittenDownAtMostOnceADay(t *testing.T) {
-	now := time.Now().UTC()
-	for _, c := range []struct {
-		name     string
-		lastRead time.Time
-		want     bool
-	}{
-		{"an account no read was ever recorded for", time.Time{}, true},
-		{"read a moment ago", now.Add(-time.Minute), false},
-		{"read this morning", now.Add(-6 * time.Hour), false},
-		{"read just under a day ago", now.Add(-23 * time.Hour), false},
-		{"read over a day ago", now.Add(-25 * time.Hour), true},
-		{"read months ago", now.Add(-90 * 24 * time.Hour), true},
-	} {
-		t.Run(c.name, func(t *testing.T) {
-			f := newFakeDB(t)
-			f.route(rule{has: "last_read_at = now()", body: touched(1)})
-			s := f.store(madeUp)
-
-			if err := s.MarkRead(context.Background(), ScanInfo{Login: "octocat", LastReadAt: c.lastRead}); err != nil {
-				t.Fatalf("MarkRead: %v", err)
-			}
-			if got := len(f.seen) > 0; got != c.want {
-				t.Errorf("%d requests made, want written down: %v", len(f.seen), c.want)
-			}
-		})
+		t.Errorf("%d requests were made for names that cannot be logins", len(f.seen))
 	}
 }
 

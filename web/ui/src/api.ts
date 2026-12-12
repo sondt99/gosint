@@ -1,4 +1,4 @@
-import type { Changes, Meta, PublishedProfile, QuotaBucket, RecentAccount, RepoHistory, Report, RunInfo, StoredScan, StoredScanInfo, StoredScanList } from "./types";
+import type { Changes, Meta, PublishedProfile, QuotaBucket, RecentAccount, RepoHistory, Report, RunInfo, StoredScan } from "./types";
 import type { ClaimIssued, ClaimProved } from "./claim";
 
 export interface ScanProgress {
@@ -328,14 +328,6 @@ export class StoredMissing extends Error {
 }
 
 /**
- * Lists the scans this deployment kept of one account, newest first and
- * without their reports.
- *
- * A failure here is an empty list and not an error: the page it decorates
- * has already loaded, and a reader who gets the scan they asked for should
- * not be shown a failure about the list of the others.
- */
-/**
  * Asks the server for a string to publish, or hands one back to be checked.
  *
  * Nothing is decided here. The server re-reads the proof from GitHub on
@@ -367,28 +359,11 @@ export async function claim(login: string, proof = ""): Promise<ClaimIssued & Cl
   return body as ClaimIssued & ClaimProved;
 }
 
-export async function fetchStoredScans(login: string): Promise<StoredScanInfo[]> {
-  try {
-    const res = await fetch(`/api/stored?login=${encodeURIComponent(login)}&scans=1`);
-    if (!res.ok) return [];
-    const body = (await res.json()) as Partial<StoredScanList>;
-    return Array.isArray(body?.scans) ? body.scans : [];
-  } catch {
-    return [];
-  }
-}
-
-/**
- * Reads the scan this deployment kept for one account: the newest one, or a
- * particular one by its id.
- */
-export async function fetchStored(login: string, id = 0): Promise<StoredScan> {
-  const query = new URLSearchParams({ login });
-  if (id > 0) query.set("id", String(id));
-
+/** Reads the scan this deployment kept for one account. */
+export async function fetchStored(login: string): Promise<StoredScan> {
   let res: Response;
   try {
-    res = await fetch(`/api/stored?${query.toString()}`);
+    res = await fetch(`/api/stored?login=${encodeURIComponent(login)}`);
   } catch (error) {
     throw new Error(
       `Could not reach the server (${error instanceof Error ? error.message : String(error)}). Check your connection and try again.`,

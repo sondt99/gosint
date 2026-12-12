@@ -183,7 +183,7 @@ func TestEntrypointsRefuseWhatTheyMust(t *testing.T) {
 		{"render refuses a body that is not a report", "/api/render", http.MethodPost, "/api/render", bytes.NewBufferString("<html>"), http.StatusBadRequest, "could not be read"},
 		{"stored refuses a method it does not serve", "/api/stored", http.MethodPut, "/api/stored?login=octocat", nil, http.StatusMethodNotAllowed, "GET to read"},
 		{"stored refuses a login GitHub could not have", "/api/stored", http.MethodGet, "/api/stored?login=not--valid", nil, http.StatusBadRequest, "valid GitHub username"},
-		{"stored refuses an id that is not one", "/api/stored", http.MethodGet, "/api/stored?login=octocat&id=seven", nil, http.StatusBadRequest, "number of a stored scan"},
+		{"stored refuses an id that is not one", "/api/stored", http.MethodGet, "/api/stored?login=octocat&id=seven", nil, http.StatusBadRequest, "no scan to ask for by its own number"},
 		// Never an empty report: a reader handed one would take it for an
 		// account with nothing to find.
 		{"stored says so when it holds nothing", "/api/stored", http.MethodGet, "/api/stored?login=octocat", nil, http.StatusNotFound, "has not been scanned here"},
