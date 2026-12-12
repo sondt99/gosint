@@ -39,6 +39,11 @@ type fakeDB struct {
 	report   *model.Report
 	profiles []pgstore.Profile
 	scans    []pgstore.ScanInfo
+	recent   []pgstore.Recent
+
+	// recentAsked is the limit every operator listing was asked for, so a
+	// test can see that a visitor cannot ask for the whole store.
+	recentAsked []int
 
 	// reads counts the full reads, heads the questions answered without one,
 	// and marked the reads written down. A 304 that read a report, or a read
@@ -129,6 +134,18 @@ func (f *fakeDB) ListScans(_ context.Context, login string, limit int) ([]pgstor
 			out = append(out, in)
 		}
 	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+func (f *fakeDB) RecentlyScanned(_ context.Context, limit int) ([]pgstore.Recent, error) {
+	f.recentAsked = append(f.recentAsked, limit)
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := append([]pgstore.Recent(nil), f.recent...)
 	if limit > 0 && len(out) > limit {
 		out = out[:limit]
 	}
@@ -1248,5 +1265,175 @@ func TestNoConditionalPathLeaksTheCredential(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+/* ------------------------------ what the deployment has scanned, for its owner --- */
+
+// The listing of recent scans is the one answer here that is not a public
+// document. Every other route serves a page somebody decided to publish, or
+// says there is none. This one says who has been looked into on this
+// deployment, which is in no report and which nobody being scanned agreed to.
+//
+// GOSINT_PUBLISH_ALL stores a scan without listing it on purpose, so that an
+// account nobody chose to publish stays unlisted. A public version of this
+// would undo exactly that, and these tests are what hold it shut.
+
+func someRecent() []pgstore.Recent {
+	now := time.Now().UTC()
+	return []pgstore.Recent{
+		{Login: "octocat", DisplayName: "A Name", Published: false, Scans: 1,
+			LastScanned: now, LastStored: now},
+		{Login: "acme-corp", Published: true, Scans: 3,
+			LastScanned: now.Add(-time.Hour), LastStored: now.Add(-time.Hour)},
+	}
+}
+
+func TestTheRecentListingIsRefusedWithoutTheDeploymentsOwnToken(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	f.recent = someRecent()
+	useStore(t, f, nil)
+
+	// With no token configured there is no token that would work, and the
+	// answer says so rather than inviting a search for one.
+	rec := askStored(http.MethodGet, "/api/stored?recent=1")
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("with no token configured: status = %d, want 403 (body: %s)", rec.Code, rec.Body.String())
+	}
+
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	for _, c := range []struct {
+		name string
+		head string
+		want int
+	}{
+		{"no header at all", "", http.StatusUnauthorized},
+		{"the wrong token", "Bearer nope", http.StatusUnauthorized},
+		{"a prefix of the right token", "Bearer let-me", http.StatusUnauthorized},
+		{"the token with more after it", "Bearer let-me-in-too", http.StatusUnauthorized},
+		{"the right token", "Bearer let-me-in", http.StatusOK},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			rec := askStored(http.MethodGet, "/api/stored?recent=1", func(r *http.Request) {
+				if c.head != "" {
+					r.Header.Set("Authorization", c.head)
+				}
+			})
+			if rec.Code != c.want {
+				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, c.want, rec.Body.String())
+			}
+			if c.want != http.StatusOK && strings.Contains(rec.Body.String(), "octocat") {
+				t.Error("a refused request was still told who has been scanned here")
+			}
+		})
+	}
+}
+
+// TestTheRecentListingNeverReachesAVisitorThroughThePublicOne: the public
+// listing is a different question with a different answer, and it still shows
+// published accounts only.
+func TestTheRecentListingNeverReachesAVisitorThroughThePublicOne(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	f := newFakeDB()
+	f.recent = someRecent()
+	f.profiles = []pgstore.Profile{
+		{Login: "acme-corp", Published: true},
+		{Login: "octocat", Published: false},
+	}
+	useStore(t, f, nil)
+
+	rec := askStored(http.MethodGet, "/api/stored")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200", rec.Code)
+	}
+	if strings.Contains(rec.Body.String(), "octocat") {
+		t.Fatalf("an account nobody published is in the public listing: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "acme-corp") {
+		t.Errorf("the published account is missing from the public listing: %s", rec.Body.String())
+	}
+}
+
+func TestTheRecentListingIsNeverCached(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	f := newFakeDB()
+	f.recent = someRecent()
+	useStore(t, f, nil)
+
+	rec := askStored(http.MethodGet, "/api/stored?recent=1", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer let-me-in")
+	})
+	if got := rec.Header().Get("Cache-Control"); got != freshNever {
+		t.Errorf("Cache-Control = %q, want %q", got, freshNever)
+	}
+	if got := rec.Header().Get("X-Robots-Tag"); got != "noindex" {
+		t.Errorf("X-Robots-Tag = %q, want noindex", got)
+	}
+	if rec.Header().Get("ETag") != "" {
+		t.Error("the listing carries an ETag, which is a thing for a reader to hold")
+	}
+}
+
+func TestTheRecentListingAnswersWhatItWasAsked(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	f := newFakeDB()
+	f.recent = someRecent()
+	useStore(t, f, nil)
+
+	owner := func(r *http.Request) { r.Header.Set("Authorization", "Bearer let-me-in") }
+
+	rec := askStored(http.MethodGet, "/api/stored?recent=1", owner)
+	body := storedBody(t, rec)
+	accounts, _ := body["accounts"].([]any)
+	if len(accounts) != 2 {
+		t.Fatalf("%d account(s) listed, want 2 (body: %s)", len(accounts), rec.Body.String())
+	}
+	// The default is ten, not the whole store.
+	if len(f.recentAsked) != 1 || f.recentAsked[0] != 10 {
+		t.Errorf("the store was asked for %v, want [10]", f.recentAsked)
+	}
+
+	askStored(http.MethodGet, "/api/stored?recent=1&limit=3", owner)
+	if n := len(f.recentAsked); n != 2 || f.recentAsked[1] != 3 {
+		t.Errorf("a limit was not passed through: %v", f.recentAsked)
+	}
+
+	if rec := askStored(http.MethodGet, "/api/stored?recent=1&limit=nope", owner); rec.Code != http.StatusBadRequest {
+		t.Errorf("a limit that is not a number gave %d, want 400", rec.Code)
+	}
+}
+
+// TestADeploymentThatKeepsNothingHasScannedNobodyItHolds: an empty list and
+// not a failure, because that is the true answer.
+func TestADeploymentThatKeepsNothingHasScannedNobodyItHolds(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	useStore(t, nil, pgstore.ErrNotConfigured)
+	rec := askStored(http.MethodGet, "/api/stored?recent=1", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer let-me-in")
+	})
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"accounts":[]`) {
+		t.Errorf("want an empty list, got: %s", rec.Body.String())
+	}
+}
+
+func TestTheRecentListingNeverLetsTheConnectionStringOut(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_ADMIN_TOKEN", "let-me-in")
+	f := newFakeDB()
+	f.listErr = errors.New("post " + secret + ": connection refused")
+	useStore(t, f, nil)
+	rec := askStored(http.MethodGet, "/api/stored?recent=1", func(r *http.Request) {
+		r.Header.Set("Authorization", "Bearer let-me-in")
+	})
+	if strings.Contains(rec.Body.String(), secretHost) || strings.Contains(rec.Body.String(), "hunter2") {
+		t.Fatalf("a connection string reached the caller: %s", rec.Body.String())
 	}
 }

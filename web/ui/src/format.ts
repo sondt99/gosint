@@ -150,27 +150,66 @@ export function instant(value: unknown): number | null {
 }
 
 /**
- * A moment as a date and time on the reader's own clock, for listing scans.
- * Empty when the value is missing or is not a date.
+ * Every moment this page shows is in UTC, and says so.
+ *
+ * It used to be shown on the reader's own clock, which is friendlier for a
+ * calendar and wrong for this. A report is a record of an account on GitHub,
+ * and every timestamp inside one is UTC: GitHub stamps them that way, the
+ * collectors keep them that way, the contribution calendar counts days by the
+ * UTC date, and the commit times the report reads a working rhythm out of are
+ * UTC too. A page that renders the scan's own date on the reader's clock puts
+ * two different zones side by side in one document and marks neither, so a
+ * reader in Hanoi comparing "scanned 23:35" against a commit at 16:35 is
+ * reading a seven hour gap that is not there.
+ *
+ * The zone is named in the text rather than asked of the formatter. Engines
+ * differ on what timeZoneName gives for UTC, some saying "UTC" and some
+ * "GMT", and this is text a reader compares against a report, so it has to be
+ * one spelling everywhere.
+ *
+ * The hour cycle is named outright as well, so that midnight reading 00:05
+ * and not 24:05 or 12:05 does not rest on what an engine picks for a locale.
+ */
+const UTC_DATE: Intl.DateTimeFormatOptions = {
+  day: "2-digit",
+  month: "short",
+  year: "numeric",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+  timeZone: "UTC",
+};
+
+/** The suffix that makes the zone readable. Spelled once. */
+export const UTC_MARK = " UTC";
+
+/**
+ * A moment as a date and time in UTC, for listing scans. Empty when the value
+ * is missing or is not a date.
  */
 export function when(value: string | undefined): string {
   const ms = instant(value);
   if (ms === null) return "";
-  return new Date(ms).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" });
+  return new Date(ms).toLocaleString("en-GB", UTC_DATE) + UTC_MARK;
 }
 
 /**
- * The hour and minute of a moment on the reader's own clock, written the way
- * `when` writes them. For a moment near enough that its date goes without
- * saying. Empty for a number that is not a moment.
+ * The hour and minute of a moment in UTC, written the way `when` writes them.
+ * For a moment near enough that its date goes without saying. Empty for a
+ * number that is not a moment.
  */
 export function timeOfDay(ms: number): string {
   if (!Number.isFinite(ms)) return "";
   const at = new Date(ms);
   if (Number.isNaN(at.getTime())) return "";
-  // The hour cycle is named outright, so that midnight reading 00:05 and not
-  // 24:05 or 12:05 does not rest on what an engine picks for the locale.
-  return at.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", hourCycle: "h23" });
+  return (
+    at.toLocaleTimeString("en-GB", {
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+      timeZone: "UTC",
+    }) + UTC_MARK
+  );
 }
 
 /** Elapsed time as minutes and seconds. */

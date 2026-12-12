@@ -1,4 +1,4 @@
-import type { Changes, Meta, PublishedProfile, QuotaBucket, RepoHistory, Report, RunInfo, StoredScan, StoredScanInfo, StoredScanList } from "./types";
+import type { Changes, Meta, PublishedProfile, QuotaBucket, RecentAccount, RepoHistory, Report, RunInfo, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 import type { ClaimIssued, ClaimProved } from "./claim";
 
 export interface ScanProgress {
@@ -405,6 +405,65 @@ export async function fetchStored(login: string, id = 0): Promise<StoredScan> {
   if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`);
   if (!body.report) throw new Error("The server returned no report.");
   return body as StoredScan;
+}
+
+/* ------------------------------------------- what the deployment has scanned -- */
+
+/** The token the operator's listing asks for, kept for this tab only. */
+const OWNER_KEY = "gosint.owner";
+
+/**
+ * The deployment's own token, as this tab holds it.
+ *
+ * Never localStorage, unlike the GitHub token, and with no option to keep it:
+ * it is the credential that removes pages and reads who has been scanned
+ * here, and one left on a shared machine is a worse thing to leave than a
+ * read only GitHub token.
+ */
+export function loadOwnerToken(): string {
+  try {
+    return sessionStorage.getItem(OWNER_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+export function storeOwnerToken(token: string): void {
+  try {
+    if (token) sessionStorage.setItem(OWNER_KEY, token);
+    else sessionStorage.removeItem(OWNER_KEY);
+  } catch {
+    /* Private browsing or blocked site data: the field still works for this request. */
+  }
+}
+
+/**
+ * Lists what this deployment has scanned lately, for whoever runs it.
+ *
+ * Unlike every other listing here a failure is not an empty list: this one is
+ * asked for deliberately, with a token, by somebody who will otherwise be
+ * left wondering whether the token was wrong or the store was empty.
+ */
+export async function fetchRecent(token: string, limit = 10): Promise<RecentAccount[]> {
+  const query = new URLSearchParams({ recent: "1", limit: String(limit) });
+  let res: Response;
+  try {
+    res = await fetch(`/api/stored?${query.toString()}`, {
+      headers: { Authorization: `Bearer ${token}` },
+    });
+  } catch (error) {
+    throw new Error(
+      `Could not reach the server (${error instanceof Error ? error.message : String(error)}).`,
+    );
+  }
+  let body: { accounts?: RecentAccount[]; error?: string };
+  try {
+    body = (await res.json()) as { accounts?: RecentAccount[]; error?: string };
+  } catch {
+    throw new StepError(`The server answered ${res.status} without a readable body.`, res.status);
+  }
+  if (!res.ok) throw new StepError(body.error ?? `The server answered ${res.status}.`, res.status);
+  return Array.isArray(body.accounts) ? body.accounts : [];
 }
 
 /**

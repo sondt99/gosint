@@ -683,6 +683,28 @@ export interface PublishedProfile {
 }
 
 /**
+ * One account in the listing of what this deployment has scanned lately.
+ *
+ * It is not PublishedProfile and must not be confused with it. That one is
+ * the public list of accounts with a page here. This one says who has been
+ * looked into, which is something no report contains, so the server serves it
+ * only to whoever holds the deployment's own token.
+ */
+export interface RecentAccount {
+  login: string;
+  display_name?: string;
+  /** Whether the account's page is listed and indexed. */
+  published: boolean;
+  /** How many scans of the account are kept. */
+  scans: number;
+  /** When the newest scan of the account finished. */
+  last_scanned: string;
+  /** When that scan reached this deployment, which can be a later moment. */
+  last_stored: string;
+  bytes: number;
+}
+
+/**
  * A scan this deployment kept, as /api/stored returns one: the report in the
  * shape the page already renders, and beside it what only the store knows.
  *

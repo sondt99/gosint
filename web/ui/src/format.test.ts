@@ -400,21 +400,39 @@ describe("when", () => {
     expect(when("<img src=x onerror=alert(1)>")).toBe("");
   });
 
-  it("puts a moment on the reader's own clock, which is the opposite of what the report's tables do", () => {
-    // Deliberate, and worth pinning because the two must not be mixed up:
-    // day() and the rhythm chart keep the author's clock, this one does not.
+  // It used to be the reader's own clock. That is friendlier for a calendar
+  // and wrong for this: every timestamp inside a report is UTC, so a page
+  // that showed the scan's date on the reader's clock put two zones in one
+  // document and marked neither. A reader in Hanoi then read a seven hour
+  // gap between "scanned 23:35" and a commit at 16:35 that was not there.
+  it("shows one moment the same way wherever it is read", () => {
     const moment = "2024-03-05T03:00:00Z";
-    process.env["TZ"] = "UTC";
-    expect(when(moment)).toMatch(/^5 Mar 2024\b.*\b03:00$/);
+    const said = new Set<string>();
+    for (const zone of ["UTC", "Asia/Ho_Chi_Minh", "America/Los_Angeles", "Pacific/Kiritimati"]) {
+      process.env["TZ"] = zone;
+      said.add(when(moment));
+    }
+    expect([...said]).toEqual(["05 Mar 2024, 03:00 UTC"]);
+  });
+
+  // A time rendered in UTC with no marker is worse than one on the reader's
+  // clock, because it still looks local and nothing tells them otherwise.
+  it("names the zone, in one spelling, rather than leaving it to the engine", () => {
     process.env["TZ"] = "Asia/Ho_Chi_Minh";
-    expect(when(moment)).toMatch(/^5 Mar 2024\b.*\b10:00$/);
-    process.env["TZ"] = "America/Los_Angeles";
-    expect(when(moment)).toMatch(/^4 Mar 2024\b.*\b19:00$/);
+    expect(when("2024-03-05T03:00:00Z")).toMatch(/ UTC$/);
+    expect(when("2024-03-05T03:00:00Z")).not.toMatch(/GMT/);
   });
 
   it("reads the offset in the timestamp and Go's nanosecond precision", () => {
-    process.env["TZ"] = "UTC";
-    expect(when("2024-03-05T23:30:00.123456789+07:00")).toMatch(/^5 Mar 2024\b.*\b16:30$/);
+    process.env["TZ"] = "Asia/Ho_Chi_Minh";
+    expect(when("2024-03-05T23:30:00.123456789+07:00")).toBe("05 Mar 2024, 16:30 UTC");
+  });
+
+  it("crosses midnight by the UTC date and not the reader's", () => {
+    // Late evening in Los Angeles is already the next day in UTC. The date
+    // shown is the one the report's own tables count that activity under.
+    process.env["TZ"] = "America/Los_Angeles";
+    expect(when("2024-03-06T04:30:00Z")).toBe("06 Mar 2024, 04:30 UTC");
   });
 });
 

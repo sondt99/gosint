@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoredMissing, fetchPublished, fetchStored } from "./api";
-import { earlierScans, missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
-import type { PublishedProfile, Report, StoredScan, StoredScanInfo } from "./types";
+import { earlierScans, missingNote, profileHref, publishedList, recentList, setRobots, storedAddress, storedNote } from "./stored";
+import type { PublishedProfile, RecentAccount, Report, StoredScan, StoredScanInfo } from "./types";
 
 const HOSTILE = '"><img src=x onerror=alert(1)><script>alert(1)</script>';
 
@@ -329,5 +329,89 @@ describe("the scans kept of one account", () => {
     ]);
     expect(html).toContain("at an unrecorded time");
     expect(html).toMatch(/11 Dec 2026/);
+  });
+});
+
+/* --------------------------- what this deployment has scanned, for its owner --- */
+
+/**
+ * This listing is not publishedList and the two must never read as one.
+ * publishedList is the public set of accounts with a page here. This one says
+ * who has been looked into on this deployment, which is in no report, which
+ * nobody being scanned agreed to, and which the server hands over only
+ * against the deployment's own token.
+ */
+describe("recentList", () => {
+  function account(over: Partial<RecentAccount> = {}): RecentAccount {
+    return {
+      login: "octocat",
+      published: false,
+      scans: 1,
+      last_scanned: "2026-03-04T10:02:00Z",
+      last_stored: "2026-03-04T10:02:05Z",
+      bytes: 1234,
+      ...over,
+    };
+  }
+
+  it("says plainly which rows only the operator can see", () => {
+    const html = recentList([account(), account({ login: "acme-corp", published: true })]);
+    expect(html).toContain("not listed");
+    expect(html).toContain("published");
+    // And explains what that means, rather than leaving a reader to work it
+    // out from a two word label.
+    expect(html).toContain("yours alone");
+  });
+
+  it("dates every row in UTC and says so", () => {
+    const html = recentList([account()]);
+    expect(html).toContain("04 Mar 2026, 10:02 UTC");
+    expect(html).toContain("Every time on this page is UTC");
+  });
+
+  it("orders nothing itself: the server's order is the one shown", () => {
+    // Logins that appear nowhere in the listing's own prose, so the test
+    // measures the rows and not the sentence above them.
+    const html = recentList([account({ login: "zulu-acct" }), account({ login: "alfa-acct" })]);
+    expect(html.indexOf("zulu-acct")).toBeLessThan(html.indexOf("alfa-acct"));
+    // And says what the order means, since "recent" is ambiguous between the
+    // scan finishing and the scan reaching this deployment.
+    expect(html).toContain("when the scan itself finished");
+  });
+
+  it("falls back to when a scan reached the deployment, and then to words", () => {
+    expect(recentList([account({ last_scanned: "" })])).toContain("04 Mar 2026, 10:02 UTC");
+    expect(recentList([account({ last_scanned: "", last_stored: "" })])).toContain("at an unrecorded time");
+  });
+
+  it("counts the scans kept, and says nothing for the one that is not a history", () => {
+    expect(recentList([account({ scans: 3 })])).toContain("3 scans");
+    expect(recentList([account({ scans: 1 })])).not.toContain("1 scans");
+  });
+
+  it("says the store is empty rather than drawing an empty table", () => {
+    const html = recentList([]);
+    expect(html).toContain("holding no scans yet");
+    expect(html).not.toContain("<ul");
+  });
+
+  it("drops a row whose login cannot be one, and never builds a link from it", () => {
+    const html = recentList([account({ login: "../../etc" }), account({ login: "not--valid" }), account()]);
+    expect(html).not.toContain("etc");
+    expect(html).not.toContain("not--valid");
+    expect(html).toContain('href="/octocat"');
+  });
+
+  it("escapes a display name the account controls", () => {
+    const html = recentList([account({ display_name: HOSTILE })]);
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("<img");
+    expect(html).toContain("&lt;script&gt;");
+  });
+
+  it("survives rows that are not rows", () => {
+    const rough = [null, undefined, {}, { login: 123 }, account()] as unknown as RecentAccount[];
+    expect(() => recentList(rough)).not.toThrow();
+    expect(recentList(rough)).toContain("octocat");
   });
 });
