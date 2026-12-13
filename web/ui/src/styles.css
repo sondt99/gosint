@@ -592,13 +592,6 @@
     outline: 1px solid var(--color-chart-hidden);
     outline-offset: -1px;
   }
-  .key {
-    display: inline-block;
-    width: 0.75rem;
-    height: 0.75rem;
-    border-radius: 2px;
-  }
-
   /* ---- heat grid: weekday by hour ---- */
   .heat {
     display: grid;

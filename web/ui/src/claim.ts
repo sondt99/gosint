@@ -135,7 +135,7 @@ export function claimDone(proved: ClaimProved): string {
       here on: scanning again replaces it.
     </p>
     ${removal ? `<p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">${escapeHtml(removal)}</p>` : ""}
-    ${contact ? `<p class="mt-2 text-sm text-ink-soft">${escapeHtml(contact)}</p>` : ""}
+    ${contactLine(contact)}
   </div>`;
 }
 

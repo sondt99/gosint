@@ -906,6 +906,14 @@ function changedParts(): number {
 
 /** The index is drawn twice, in the sidebar and in the bar a phone gets. */
 function drawNav(report: Report): void {
+  // Which section the keyboard was on, if it was on one. This list is drawn
+  // again when the comparison arrives, which can be seconds after the report,
+  // and replacing the buttons under a reader who was tabbing through them
+  // dropped focus to the top of the document. The same section is in the new
+  // list, so focus goes back to it.
+  const held = document.activeElement;
+  const was =
+    held instanceof HTMLElement && held.dataset["section"] ? held.dataset["section"] : "";
   for (const list of document.querySelectorAll<HTMLElement>("[data-nav]")) {
     list.innerHTML = navItems(report);
   }
@@ -913,6 +921,9 @@ function drawNav(report: Report): void {
     button.addEventListener("click", () =>
       showSection(button.dataset["section"] ?? "summary", narrow.matches),
     );
+  }
+  if (was) {
+    document.querySelector<HTMLButtonElement>(`[data-section="${CSS.escape(was)}"]`)?.focus();
   }
 }
 
@@ -1070,6 +1081,11 @@ function showSection(key: string, moveFocus: boolean): void {
   if (!report || !pane) return;
   // Asked for before the comparison has arrived, or when there is none.
   if (key === CHANGES && !hasChanges()) key = "summary";
+  // A redraw of the section already on screen keeps what the reader typed
+  // into the filter box. Turning a phone sideways crosses the layout
+  // breakpoint and redraws this pane, and that used to empty the box and
+  // bring every hidden row back with nothing on screen to say why.
+  const typed = state.section === key ? (byId<HTMLInputElement>("filter")?.value ?? "") : "";
   state.section = key;
   const comparing = key === CHANGES;
   const section = comparing ? { key: CHANGES, title: "Changes", count: changedParts } : sectionByKey(key);
@@ -1113,6 +1129,10 @@ function showSection(key: string, moveFocus: boolean): void {
 
   const filter = byId<HTMLInputElement>("filter");
   filter?.addEventListener("input", () => applyFilter(filter.value));
+  if (filter && typed) {
+    filter.value = typed;
+    applyFilter(typed);
+  }
   byId("dl-table")?.addEventListener("click", (event) =>
     void rendered(event.currentTarget as HTMLButtonElement, "csv", section.csv),
   );

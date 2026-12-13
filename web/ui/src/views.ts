@@ -9,6 +9,7 @@ import {
   uniq,
 } from "./format";
 import { calendar, calendarDay, calendarGrid, calendarGrids, calendarPoint, languages, rhythm, starTimeline, yearly } from "./charts";
+import { REPO_NAME } from "./scan";
 import type {
   Access,
   CodeMention,
@@ -427,8 +428,6 @@ export function renderSection(key: string, report: Report, layout: Layout): stri
   }
 }
 
-/** A repository's full name, as far as a pinned entry can be told from a gist's file name. */
-const REPO_NAME = /^[A-Za-z0-9][A-Za-z0-9-]*\/[A-Za-z0-9._-]+$/;
 
 /**
  * What the account says about itself beyond the profile record, as rows for
