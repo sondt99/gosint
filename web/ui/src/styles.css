@@ -248,6 +248,16 @@
     border-bottom-color: var(--color-signal);
     box-shadow: 0 1px 0 0 var(--color-signal);
   }
+  /* Put on the token field when the deployment's allowance is spent, which
+     makes that field the one way in that still works. It was being toggled
+     with nothing here to match it, so the one control worth pointing at was
+     the one thing on the cover that did not change. Drawn like focus and not
+     louder than it: the reader has not been asked for anything wrong, the
+     page is telling them where to go. */
+  .field-wanted:not(:focus) {
+    border-bottom-color: var(--color-signal);
+    box-shadow: 0 1px 0 0 var(--color-signal);
+  }
   /* A text field under 16px makes iOS Safari zoom the whole page on focus and
      leave it zoomed. Scoped to .field on purpose: the username field on the
      cover is far larger than 16px and must not be flattened by this. */

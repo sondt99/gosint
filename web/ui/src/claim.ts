@@ -89,7 +89,7 @@ export function claimSteps(issued: ClaimIssued): string {
        </p>`
     : `<p class="text-[0.9375rem] font-medium">Publish this string on
          <span class="data">${escapeHtml(issued.login ?? "")}</span></p>
-       <p class="mt-2 break-all rounded border border-rule bg-paper-soft px-3 py-2 font-mono text-[0.875rem]"
+       <p class="mt-2 break-all rounded border border-rule bg-paper-sunk px-3 py-2 font-mono text-[0.875rem]"
           data-proof>${escapeHtml(proof)}</p>`;
 
   const list = steps.length

@@ -451,11 +451,19 @@ function drawRanOut(): void {
   if (!box || !state.report) return;
   // Hidden rather than empty, so the header's spacing does not move for a
   // scan that finished whole.
-  box.hidden = ranOut(state.report) === null;
+  const out = ranOut(state.report) !== null;
+  box.hidden = !out;
   write(
     box,
     ranOutNote(state.report, { allowance: watch?.current() ?? null, here: state.ranHere, now: Date.now() }),
   );
+  // Nothing on a report screen shows the number unless the scan ran out, and
+  // then the note counts down to the reset and has to keep moving. The watch
+  // was started on the cover and never stopped, so a report left open asked
+  // the deployment for a number nobody was looking at, once a minute, for as
+  // long as the tab lived. Both calls are no-ops when they are not needed.
+  if (out || byId("allowance")) watch?.start();
+  else watch?.stop();
 }
 
 /**
@@ -624,6 +632,7 @@ async function openStored(id: number, button: HTMLButtonElement): Promise<void> 
     const report = await fetchRun(id);
     state.report = report;
     state.target = report.target;
+    state.ranHere = false;
     state.error = null;
     history.replaceState(null, "", "/");
     mountDossier(report);
@@ -668,9 +677,28 @@ function avatarImage(report: Report): string {
   // here: see it for why the content security policy is not relied on alone.
   const src = avatarSrc(report.profile?.avatar_url);
   if (!src) return "";
-  return `<img src="${escapeHtml(src)}" alt="" width="56" height="56" loading="lazy" decoding="async"
-    class="size-12 shrink-0 rounded-full border border-rule-soft bg-paper-soft object-cover sm:size-14"
-    onerror="this.remove()">`;
+  return `<img data-avatar src="${escapeHtml(src)}" alt="" width="56" height="56" loading="lazy" decoding="async"
+    class="size-12 shrink-0 rounded-full border border-rule-soft bg-paper-sunk object-cover sm:size-14">`;
+}
+
+/**
+ * Takes the picture out of the page when it cannot be loaded.
+ *
+ * This was an onerror attribute on the image itself and it never ran once:
+ * the page's policy names no 'unsafe-inline' for scripts, and an inline
+ * event handler is a script. So an account whose picture had gone kept an
+ * empty bordered circle beside its name, and every such page wrote a policy
+ * violation into the console. A listener is the same intent, actually
+ * carried out.
+ */
+function wireAvatar(): void {
+  const img = root.querySelector<HTMLImageElement>("img[data-avatar]");
+  if (!img) return;
+  img.addEventListener("error", () => img.remove());
+  // A picture from the cache can have failed before this line is reached, in
+  // which case no event is coming. complete with no width is what that looks
+  // like afterwards.
+  if (img.complete && img.naturalWidth === 0) img.remove();
 }
 
 function accountHeading(target: string): string {
@@ -936,6 +964,15 @@ function mountDossier(report: Report): void {
   const took = duration(report.started_at, report.finished_at);
   const name = report.profile?.name;
 
+  // What Scan again will actually do, said before it is clicked rather than
+  // after. The second sentence is the one that matters: one account is one
+  // scan, so a run with no token REPLACES a richer scan with a thinner one,
+  // and the part that goes is whatever GitHub serves through GraphQL alone.
+  const reduced = hosted() && !loadToken().token && !state.meta.server_token;
+  const againSays = reduced
+    ? "Run this account again and replace the scan kept here. No token in this browser, so it runs on the reduced plan: GitHub gives a caller without one no GraphQL allowance, and the contribution calendar comes from there."
+    : "Run this account again and replace the scan kept here.";
+
   // Only the three API allowances a scan actually spends.
   const quota = state.quota.filter((q) => ["core", "graphql", "search"].includes(q.bucket) && q.limit > 0);
   const quotaBlock =
@@ -978,7 +1015,7 @@ function mountDossier(report: Report): void {
           <button id="copy-link" type="button" class="btn">Copy link</button>
           <button id="dl-report" type="button" class="btn">Download report</button>
           <button id="dl-data" type="button" class="btn">Download data</button>
-          <button id="scan-again" type="button" class="btn">Scan again</button>
+          <button id="scan-again" type="button" class="btn" title="${escapeHtml(againSays)}">Scan again</button>
           <button id="restart" type="button" class="btn btn-primary hidden sm:inline-flex">New scan</button>
         </div>
       </div>
@@ -1009,6 +1046,7 @@ function mountDossier(report: Report): void {
   const paneEl = byId("pane");
   if (paneEl) wireCharts(paneEl);
   wireTopBar();
+  wireAvatar();
   byId("copy-link")?.addEventListener("click", copyLink);
   byId("scan-again")?.addEventListener("click", scanAgain);
   byId("restart")?.addEventListener("click", newScan);
@@ -1324,11 +1362,16 @@ async function scanFor(target: string, token: string, deep: boolean): Promise<vo
   // kept, so it is worth copying and sending from the first second, and a
   // reload lands somewhere that means something instead of on the cover.
   atAccount(target);
+  // Run here, now, and on the deployment's own allowance rather than on one
+  // the reader brought. The second half is the part that was missing: it was
+  // set true whatever token was given, and the note it decides then told a
+  // reader who had just used a token of their own that a token of their own
+  // would work. See ranOutNote.
+  state.ranHere = !token;
 
   try {
     let report: Report;
     if (hosted() && state.meta.steps) {
-      state.ranHere = true;
       report = await runStepScan(target, token);
     } else if (hosted()) {
       const anonymous = !token && !state.meta.server_token;
@@ -1450,6 +1493,9 @@ async function openStoredPage(login: string): Promise<void> {
   try {
     const scan = await fetchStored(login);
     state.stored = scan;
+    // Read from the store, not run here, whatever a previous screen in this
+    // tab was.
+    state.ranHere = false;
     state.report = scan.report;
     state.target = scan.report.target || login;
     state.section = "summary";
@@ -1492,8 +1538,13 @@ async function resumeScan(): Promise<boolean> {
   }
   state.target = place.target;
   atAccount(place.target);
+  const token = loadToken().token;
+  // Picked up where it left off is still run here: the same scan, on the same
+  // allowance, and it must not be described differently for having survived
+  // a reload.
+  state.ranHere = !token;
   try {
-    const report = await runStepScan(place.target, loadToken().token, { run: place.run, at: place.at });
+    const report = await runStepScan(place.target, token, { run: place.run, at: place.at });
     state.report = report;
     state.section = "summary";
     atAccount(report.target || place.target);
@@ -1568,6 +1619,51 @@ narrow.addEventListener("change", () => {
   // screen is drawn again rather than left in the other shape.
   if (state.report) showSection(state.section, false);
   else if (state.history) pane.innerHTML = renderRepoHistory(state.history, layout());
+});
+
+/**
+ * Shows whatever the address names, without touching the address itself.
+ *
+ * This is the half of boot that is about the path, pulled out so that the
+ * back button can use it: boot also fetches the meta, which is already held
+ * by the time anybody can press anything.
+ */
+async function showAddress(): Promise<void> {
+  const login = storedAddress(window.location.pathname);
+  if (login) {
+    // Already showing it: a hash moving under us is not a reason to fetch
+    // the page again.
+    const shown = state.report?.target ?? "";
+    if (state.stored && shown.toLowerCase() === login.toLowerCase()) return;
+    await openStoredPage(login);
+    return;
+  }
+  // The root. Nothing of the report that was on screen survives, or the
+  // cover would be drawn over the top of state that says a report is open.
+  state.report = null;
+  state.stored = null;
+  state.history = null;
+  state.missing = "";
+  state.error = null;
+  mountCover();
+}
+
+/**
+ * The browser's back and forward buttons, for the path.
+ *
+ * A scan pushes /{login} when it starts, which is the entry there is to go
+ * back from, and nothing listened for the move: Back changed the address bar
+ * and left the report on screen, so the page said one thing and showed
+ * another until the reader pressed Back a second time and left the site
+ * altogether. The hashchange listener below does not cover it, because
+ * hashchange does not fire when the path is what changed.
+ */
+window.addEventListener("popstate", () => {
+  // A scan in flight owns the address, having pushed it a moment ago. The
+  // reader asked to go back a page, not to throw a scan away, and this page
+  // cannot do the first without the second.
+  if (cancelScan) return;
+  void showAddress();
 });
 
 // Sections live in the address, so the browser's back and forward buttons,

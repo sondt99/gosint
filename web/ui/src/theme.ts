@@ -26,6 +26,19 @@ const KEY = "gosint.theme";
 const CHROME: Record<Theme, string> = { light: "#e9ebee", dark: "#15171c" };
 
 /**
+ * What the switch is on, when storage would not hold it.
+ *
+ * Without this the switch had exactly one step in a browser with site data
+ * blocked. The state is read back out of storage on every click, storage
+ * answered nothing every time, and so every click was the first one: system
+ * became light, and light became light, and dark could not be reached at
+ * all. A choice the reader just made is known whether or not it could be
+ * written down; it is only the next visit that cannot know it.
+ */
+let onlyHere: Theme | null = null;
+let storageRefused = false;
+
+/**
  * The choice this browser holds, or null for following the system.
  *
  * Anything else in the key is treated as null. It is a string from storage,
@@ -33,23 +46,27 @@ const CHROME: Record<Theme, string> = { light: "#e9ebee", dark: "#15171c" };
  * a value that is not one of the two is not a theme.
  */
 export function readTheme(): Theme | null {
+  if (storageRefused) return onlyHere;
   try {
     const kept = localStorage.getItem(KEY);
     return kept === "light" || kept === "dark" ? kept : null;
   } catch {
-    // Private browsing, or blocked site data. The page follows the system,
-    // which is what it did before there was a switch.
-    return null;
+    // Private browsing, or blocked site data.
+    return onlyHere;
   }
 }
 
 /** Writes the choice down, or forgets it when the reader goes back to system. */
 export function writeTheme(theme: Theme | null): void {
+  onlyHere = theme;
   try {
     if (theme === null) localStorage.removeItem(KEY);
     else localStorage.setItem(KEY, theme);
+    storageRefused = false;
   } catch {
-    /* Blocked site data: the switch still works for this page. */
+    // Blocked site data, or a quota that a private window reports as full.
+    // The switch still works for this page; the next visit starts over.
+    storageRefused = true;
   }
 }
 

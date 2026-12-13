@@ -335,8 +335,15 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
       // A cancel can land while an answer is still being read, and then it
       // surfaces as whatever the reader made of half a response. Whatever
       // the failure looks like, a scan the reader cancelled was cancelled.
-      if (error instanceof ScanCancelled) throw error;
-      if (signal.aborted) throw new ScanCancelled();
+      if (error instanceof ScanCancelled || signal.aborted) {
+        // And a cancelled scan is forgotten, not merely stopped. The place
+        // is written down so that a page which went away mid step can pick
+        // the scan up again; a scan the reader cancelled must not come back
+        // by itself on the next reload, on the deployment's allowance,
+        // having been told to stop.
+        scan.onPlace?.(null);
+        throw error instanceof ScanCancelled ? error : new ScanCancelled();
+      }
       const status = error instanceof StepError ? error.status : 0;
       const reason = error instanceof Error ? error.message : String(error);
       // The run is further on than this loop believed, which is what a

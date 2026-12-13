@@ -58,6 +58,38 @@ describe("the choice this browser holds", () => {
   });
 });
 
+// A browser with site data blocked throws on both halves of storage. The
+// switch read its own state back out of storage on every click, so every
+// click was the first one: system became light, light became light, and dark
+// could not be reached at all.
+describe("when the browser will not keep anything", () => {
+  it("still goes all the way round", () => {
+    const real = Object.getOwnPropertyDescriptor(globalThis, "localStorage");
+    const refuse = () => {
+      throw new Error("site data is blocked");
+    };
+    Object.defineProperty(globalThis, "localStorage", {
+      configurable: true,
+      value: { getItem: refuse, setItem: refuse, removeItem: refuse },
+    });
+    try {
+      const seen: (string | null)[] = [];
+      for (let i = 0; i < 4; i++) {
+        const next = nextTheme(readTheme());
+        writeTheme(next);
+        seen.push(next);
+      }
+      expect(seen).toEqual(["light", "dark", null, "light"]);
+    } finally {
+      if (real) Object.defineProperty(globalThis, "localStorage", real);
+      else Reflect.deleteProperty(globalThis, "localStorage");
+      // The page that could not keep it must not go on claiming it once a
+      // later page can: write through working storage and read it back.
+      writeTheme(null);
+    }
+  });
+});
+
 describe("the switch", () => {
   it("goes system, light, dark, and back to system", () => {
     expect(nextTheme(null)).toBe("light");

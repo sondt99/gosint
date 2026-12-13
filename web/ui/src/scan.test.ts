@@ -618,6 +618,42 @@ describe("cancelling", () => {
     expect(scan.events.map((e) => e.collector)).toEqual(["profile", "orgs", "repos"]);
   });
 
+  /**
+   * A cancelled scan must be forgotten, not merely stopped.
+   *
+   * The place is written down as the scan moves so that a page which went
+   * away mid step can pick it up again: see resumeScan. Cancelling left that
+   * note behind, so the next reload, or a click on the wordmark, quietly
+   * started the scan the reader had just told to stop, on the deployment's
+   * allowance, with nothing on screen to say why.
+   */
+  it("forgets where the scan had got to, so a reload does not start it again", async () => {
+    const places: Array<{ run: string; at: number } | null> = [];
+    const abort = new AbortController();
+    const thrown = new ScanCancelled();
+    const keeping: Reply = (sent) => returned(sent, { run: "gosintrun-AAA" });
+    const scan = start(
+      {
+        ...Object.fromEntries(NAMES.map((name) => [name, keeping])),
+        [nth(NAMES, 3)]: cancelledInFlight(abort, thrown),
+      },
+      {
+        signal: abort.signal,
+        finish: async () => {
+          throw new Error("a cancelled scan must not be finished");
+        },
+        onPlace: (place) => places.push(place),
+      },
+    );
+
+    expect(await failure(scan.done)).toBe(thrown);
+    // It did write places down as it went: this is the note that was being
+    // left behind, not a scan that never had one.
+    expect(places.some((place) => place !== null)).toBe(true);
+    // And the last word is that there is no place to come back to.
+    expect(places.at(-1)).toBe(null);
+  });
+
   it("before the scan has started makes no request at all", async () => {
     const abort = new AbortController();
     abort.abort();
