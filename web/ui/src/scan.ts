@@ -91,6 +91,11 @@ export function found(collector: string, r: Report, anonymous: boolean): string 
       // Empty for a reason worth saying: this history exists only in
       // GraphQL, which GitHub does not open to a caller with no token.
       return anonymous ? "skipped, it needs a token" : "no contribution history";
+    case "calendar":
+      // The step that reads the day by day counts from the account's own
+      // contributions page, for the scans GraphQL is closed to. It does
+      // nothing at all when the step above already filled the calendar.
+      return r.calendar?.length ? n(r.calendar, "day of calendar", "days of calendar") : "no calendar";
     case "releases":
       return n(r.releases, "release", "releases");
     case "commits": {

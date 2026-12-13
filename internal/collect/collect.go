@@ -914,6 +914,12 @@ func Pipeline() []Collector {
 		Orgs{},
 		Repos{},
 		Contribs{},
+		// Straight after Contribs, which fills the calendar from GraphQL
+		// when this scan has an allowance for it. This one reads the same
+		// counts from the account's own contributions page and runs only
+		// when that left the calendar empty, which is every scan with no
+		// token: see the collector itself for why that is most of them.
+		Calendar{},
 		Releases{},
 		Commits{},
 		// Straight after Commits, and before Emails: a fork of the account's

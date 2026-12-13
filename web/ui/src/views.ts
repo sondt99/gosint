@@ -755,7 +755,7 @@ function contributions(r: Report, layout: Layout): string {
           rows,
           layout,
         )
-      : nothing("Contribution history could not be read. It comes from GraphQL only, and GitHub gives a caller without a token a GraphQL allowance of zero. Scan again with a token to fill this in."))
+      : nothing("Contribution history could not be read. Which repositories an account contributed to comes from GraphQL only, and GitHub gives a caller without a token a GraphQL allowance of zero. Scan again with a token to fill this in. The day by day calendar below is a different thing and does not need one."))
   );
 }
 
@@ -1731,7 +1731,7 @@ function calendarSection(r: Report, layout: Layout): string {
           rows,
           layout,
         )
-      : nothing("No contribution calendar was read. GitHub serves it through GraphQL only, which a caller with no token is not given, so an empty section here says nothing about what the account has been doing."))
+      : nothing("No contribution calendar was read, from GraphQL or from the account's own contributions page, so an empty section here says nothing about what the account has been doing."))
   );
 }
 

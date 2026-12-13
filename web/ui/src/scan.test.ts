@@ -17,6 +17,7 @@ const NAMES: readonly string[] = Object.freeze([
   "orgs",
   "repos",
   "contribs",
+  "calendar",
   "releases",
   "commits",
   "prs",
@@ -458,7 +459,7 @@ describe("any other failure on a later step", () => {
 
     expect(report.warnings).toEqual([
       gapFor("orgs", "the server answered 500", clockAfter(2)),
-      gapFor("commits", "could not reach the server (Failed to fetch)", clockAfter(6)),
+      gapFor("commits", "could not reach the server (Failed to fetch)", clockAfter(7)),
       gapFor("relations", "it ran past the server's time limit", clockAfter(TOTAL)),
     ]);
     expect(scan.sent.map((s) => s.collector)).toEqual(NAMES);
@@ -832,6 +833,7 @@ function reportWith(count: (index: number) => number): Report {
     packages: some(count(16)),
     web_mentions: some(count(17)),
     relations: some(count(18)),
+    calendar: some(count(19)),
   };
 }
 
@@ -845,7 +847,13 @@ const LINES: [collector: string, empty: string, one: string, full: string][] = [
   ["profile", "profile read", "found Target Account", "found Target Account"],
   ["orgs", "0 organizations", "1 organization", "2 organizations"],
   ["repos", "0 repositories", "1 repository", "3 repositories"],
-  ["contribs", "no contribution history", "1 year of contributions", "4 years of contributions"],
+  // The contributions step reads the calendar too when GraphQL is open to
+  // it, and says so on the same line rather than telling a reader less than
+  // the step measured.
+  ["contribs", "no contribution history", "1 year of contributions, 1 day of calendar", "4 years of contributions, 21 days of calendar"],
+  // And the step that reads the same counts from the account's own page,
+  // for the scans GraphQL is closed to.
+  ["calendar", "no calendar", "1 day of calendar", "21 days of calendar"],
   ["releases", "0 releases", "1 release", "5 releases"],
   ["commits", "0 commits", "1 commit", "6 commits"],
   ["prs", "0 pull requests", "1 pull request", "7 pull requests"],
@@ -892,7 +900,10 @@ describe("what a step found", () => {
     });
 
     it("BUG: contribs, with one record, says '1 years of contributions'", () => {
-      expect(found("contribs", ONE, anonymous)).toBe("1 year of contributions");
+      expect(found("contribs", ONE, anonymous)).toBe("1 year of contributions, 1 day of calendar");
+      // The singular is the whole of what this guards, so it is also held
+      // on a report whose calendar is empty: the plural slipped in once.
+      expect(found("contribs", { ...ONE, calendar: [] }, anonymous)).toBe("1 year of contributions");
     });
   });
 
