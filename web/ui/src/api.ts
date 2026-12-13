@@ -427,7 +427,10 @@ export async function claim(login: string, proof = ""): Promise<ClaimIssued & Cl
 export async function fetchStoredScans(login: string): Promise<StoredScanList> {
   const nothing: StoredScanList = { mode: "stored", login, scans: [] };
   try {
-    const res = await fetch(`/api/stored?login=${encodeURIComponent(login)}&scans=1`);
+    // Past the browser's own cache as well as the server's: this answer
+    // says how many readings may still be taken, and a held copy of that
+    // can contradict a refusal the reader is looking at.
+    const res = await fetch(`/api/stored?login=${encodeURIComponent(login)}&scans=1`, { cache: "no-store" });
     if (!res.ok) return nothing;
     const body = (await res.json()) as Partial<StoredScanList>;
     if (!Array.isArray(body?.scans)) return nothing;

@@ -1402,3 +1402,36 @@ func TestAScanThatTheCapTurnedAwayAtTheWriteSaysSoInItsOwnWords(t *testing.T) {
 		t.Errorf("the cap was recorded as %q, want a note", report.Warnings[0].Kind)
 	}
 }
+
+// TestTheListOfReadingsIsNotHeldAnywhere. It carries how the cap stands, and
+// that changes the moment anybody scans. A held copy of it tells a reader
+// who has just been refused a scan, on the same page, that another reading
+// may still be taken today. Measured on the deployment before it was fixed.
+func TestTheListOfReadingsIsNotHeldAnywhere(t *testing.T) {
+	quiet(t)
+	f := storedFixture(t, "octocat", true)
+	f.scans = []pgstore.ScanInfo{f.info, {ID: 6, Login: "octocat", Published: true}}
+	f.dayUsed = pgstore.ScansPerDay
+	useStore(t, f, nil)
+
+	rec := askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if cc := rec.Header().Get("Cache-Control"); cc != freshNever {
+		t.Errorf("Cache-Control = %q, want %q: the cap it carries goes stale the moment anybody scans", cc, freshNever)
+	}
+	// The reading itself is still cached, because it does not carry the cap
+	// and is the expensive one.
+	if cc := askStored(http.MethodGet, "/api/stored?login=octocat").Header().Get("Cache-Control"); cc != freshNewest {
+		t.Errorf("the reading itself is %q, want %q: this change must not have turned caching off everywhere", cc, freshNewest)
+	}
+	// And the answer says the cap is reached, not what it was a minute ago.
+	var got StoredScans
+	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	if got.Used != pgstore.ScansPerDay || got.Limit != pgstore.ScansPerDay {
+		t.Errorf("the list says %d of %d used, want %d of %d", got.Used, got.Limit, pgstore.ScansPerDay, pgstore.ScansPerDay)
+	}
+}

@@ -714,14 +714,15 @@ func storedScans(w http.ResponseWriter, r *http.Request, login string) {
 	// failure here is not a failure of the list: the list is what was asked
 	// for, and a cap nobody could count is reported as nothing used.
 	used, nextAt, _ := s.DayUsed(ctx, login)
-	// The same rule as a reading itself: the list belonging to a published
-	// account is part of a public page and may be held for a short while, and
-	// an account nobody published is no-store here too. The account's own
-	// flag rides on each row, so the newest one answers it; an empty list
-	// belongs to no published account and is not cached.
-	if len(scans) > 0 && scans[0].Published {
-		cacheAs(w, freshNewest)
-	}
+	// Not cached, where the reading itself is. This answer carries how the
+	// cap stands, and that changes the moment anybody scans: a reader who
+	// has just been refused a scan would be shown, on the same page, a
+	// sentence from a minute ago saying another reading may still be taken.
+	// Measured on the deployment, which is how this was found.
+	//
+	// It is cheap to leave uncached, which is why the choice is easy. The
+	// read behind it is thirty small rows and one count, not the 1.8 MB
+	// report that made caching worth having in the first place.
 	answer(scans, used, nextAt)
 }
 
