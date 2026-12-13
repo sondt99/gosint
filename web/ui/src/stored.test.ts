@@ -188,6 +188,24 @@ describe("the accounts this deployment publishes", () => {
     expect(publishedList([])).toBe("");
   });
 
+  // The server sends the newest few and no more, so this list is a sample
+  // and must not read as a census. A count here would say how many people
+  // this deployment holds, which is the one thing the listing withholds: a
+  // directory of people is worth more to somebody collecting them than the
+  // sum of its entries.
+  it("says nothing about how many accounts are held here", () => {
+    for (const n of [1, 3, 10]) {
+      const html = publishedList(
+        Array.from({ length: n }, (_, i) => profile({ login: `account-${i}` })),
+      );
+      expect(html).toMatch(/most recently scanned/);
+      // No number in the words that introduce the list, which is the part
+      // that used to carry the total. The tag's own classes are not words.
+      const intro = html.slice(html.indexOf("<p"), html.indexOf("</p>"));
+      expect(intro.slice(intro.indexOf(">") + 1)).not.toMatch(/\d/);
+    }
+  });
+
   it("leaves out a row whose login could not be an address", () => {
     const html = publishedList([profile({ login: HOSTILE }), profile()]);
     expect(html).not.toContain("<img");

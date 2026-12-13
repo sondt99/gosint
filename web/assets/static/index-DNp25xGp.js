@@ -140,8 +140,9 @@
         </a>
       </li>`}).join("");return n?`<h2 id="published-title" class="text-sm font-medium">Pages on this deployment</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      ${w(e.length)} ${e.length===1?"account has":"accounts have"} a scan kept here and
-      published at an address of its own. Each one is a scan as it stood on its date, not the account as it is now.
+      The most recently scanned accounts that have a scan kept here and
+      published at an address of its own. Each one is a scan as it stood on its date,
+      not the account as it is now.
     </p>
     <ul class="mt-2 border-t border-rule-soft">${n}</ul>`:""}const u={meta:{mode:"local",collectors:[]},report:null,history:null,section:"summary",target:"",repo:"",repoAuthor:"",error:null,errorFrom:"scan",quota:[],changes:null,stored:null,missing:"",ranHere:!1},F="changes",ke=document.getElementById("app"),Ze=window.matchMedia("(max-width: 47.99rem)"),Xe=()=>Ze.matches?"entries":"table";let q=null,G,le=null;const g=e=>document.getElementById(e);function j(){return u.meta.mode==="hosted"}function oe(){return j()}function ft(){return j()?"Hosted scan, bounded":"Local scan, full depth"}function gt(){return'<a id="home" href="/" class="-my-2 py-2 font-semibold tracking-tight">gosint</a>'}function $e(e){return e?`<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
     ${gt()}

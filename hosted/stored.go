@@ -61,8 +61,19 @@ const (
 	openTimeout = 30 * time.Second
 	// storedTimeout bounds one read or write made for a visitor.
 	storedTimeout = 20 * time.Second
-	// publishedShown is how many published accounts the cover lists.
-	publishedShown = 50
+	// publishedShown is how many published accounts the cover lists: the ten
+	// most recently scanned, and no way to ask for more.
+	//
+	// It is a cap and not a page. There is no offset, no cursor and nothing
+	// read off the query string, so this route cannot be walked to the end
+	// and the number of accounts this deployment holds is not something it
+	// answers. Each of those accounts published a page at an address of its
+	// own and that address stays reachable; what is withheld is the roll of
+	// everybody who has ever been scanned here, which is a different thing
+	// from any one of the pages on it. A directory of people is worth more
+	// to somebody collecting them than the sum of its entries, and this is
+	// the only place that would have handed one over.
+	publishedShown = 10
 )
 
 // How long an answer from here may be held, and by whom. Issue #45, from

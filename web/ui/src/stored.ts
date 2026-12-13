@@ -1,15 +1,15 @@
 // A scan this deployment kept, served at its own address.
 //
-// /{login} is the newest stored scan of an account and /{login}/{id} is one
-// particular scan. Nothing runs: the page asks /api/stored and renders the
-// answer with the same renderer a live scan uses.
+// /{login} is the scan this deployment holds of an account, and there is one
+// of each: a new scan replaces it. Nothing runs here: the page asks
+// /api/stored and renders the answer with the same renderer a live scan uses.
 //
 // Everything here is apart from the page for the reason main.ts is not
 // testable: that file reads the document the moment it is imported. What this
 // module needs from the page it is handed, and what touches the document says
 // so in its name.
 
-import { escapeHtml, num, when } from "./format";
+import { escapeHtml, when } from "./format";
 import { isUsername } from "./scan";
 import type { PublishedProfile, StoredScan } from "./types";
 
@@ -129,10 +129,15 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
     })
     .join("");
   if (!rows) return "";
+  // No count, and the server sends only the newest few. A number here would
+  // say how many people this deployment holds, which is the one thing the
+  // listing withholds; see publishedShown. "The most recently scanned" is
+  // also true when fewer than the cap are held, which a number would not be.
   return `<h2 id="published-title" class="text-sm font-medium">Pages on this deployment</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      ${num(profiles.length)} ${profiles.length === 1 ? "account has" : "accounts have"} a scan kept here and
-      published at an address of its own. Each one is a scan as it stood on its date, not the account as it is now.
+      The most recently scanned accounts that have a scan kept here and
+      published at an address of its own. Each one is a scan as it stood on its date,
+      not the account as it is now.
     </p>
     <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
 }

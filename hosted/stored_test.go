@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -38,6 +39,9 @@ type fakeDB struct {
 	report   *model.Report
 	profiles []pgstore.Profile
 	scans    []pgstore.ScanInfo
+
+	// listLimit is the last limit ListProfiles was asked for.
+	listLimit int
 
 	// reads counts the full reads, heads the questions answered without one,
 	// and marked the reads written down. A 304 that read a report, or a read
@@ -93,7 +97,11 @@ func (f *fakeDB) Latest(_ context.Context, _ string) (pgstore.ScanInfo, *model.R
 	return f.info, f.report, nil
 }
 
-func (f *fakeDB) ListProfiles(_ context.Context, _ int, publishedOnly bool) ([]pgstore.Profile, error) {
+// ListProfiles records the limit it was asked for and honours it, so a test
+// can hold the handler to both: the number it asks the store for, and the
+// number that reaches the visitor.
+func (f *fakeDB) ListProfiles(_ context.Context, limit int, publishedOnly bool) ([]pgstore.Profile, error) {
+	f.listLimit = limit
 	if f.listErr != nil {
 		return nil, f.listErr
 	}
@@ -101,6 +109,9 @@ func (f *fakeDB) ListProfiles(_ context.Context, _ int, publishedOnly bool) ([]p
 	for _, p := range f.profiles {
 		if publishedOnly && !p.Published {
 			continue
+		}
+		if limit > 0 && len(out) == limit {
+			break
 		}
 		out = append(out, p)
 	}
@@ -518,6 +529,64 @@ func TestTheListingHoldsOnlyWhatWasPublished(t *testing.T) {
 	}
 	if !got.Profiles[0].Published {
 		t.Error("the listing holds an account nobody published")
+	}
+}
+
+// TestTheListingIsTheNewestFewAndCannotBeWalked. Each published account has
+// a page at an address of its own, and that is the thing a reader came for.
+// The roll of everybody ever scanned here is not: a directory of people is
+// worth more to somebody collecting them than the sum of its entries, and
+// this route is the only place that would have handed one over.
+//
+// So the cap is on the server, there is no offset and no cursor, and nothing
+// in the query string moves it.
+func TestTheListingIsTheNewestFewAndCannotBeWalked(t *testing.T) {
+	quiet(t)
+	f := storedFixture(t, "octocat", true)
+	// Far more published accounts than the cover shows.
+	f.profiles = nil
+	for i := 0; i < publishedShown*5; i++ {
+		f.profiles = append(f.profiles, pgstore.Profile{
+			Login: "account-" + strconv.Itoa(i), ScanCount: 1, Published: true,
+			UpdatedAt: f.info.CreatedAt, LastScanned: f.info.FinishedAt,
+		})
+	}
+	useStore(t, f, nil)
+
+	// Every shape of asking for more, including the ones a paging route
+	// would answer and the ones this one answered before.
+	for _, query := range []string{
+		"", "?limit=500", "?limit=0", "?limit=-1", "?offset=10", "?page=2",
+		"?cursor=account-9", "?all=1", "?count=1", "?publishedShown=100",
+	} {
+		rec := askStored(http.MethodGet, "/api/stored"+query)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%q: status = %d, want 200 (body: %s)", query, rec.Code, rec.Body.String())
+		}
+		var got StoredList
+		if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
+			t.Fatalf("%q: the listing is not JSON: %s", query, rec.Body.String())
+		}
+		if len(got.Profiles) > publishedShown {
+			t.Errorf("%q listed %d accounts, and the cap is %d", query, len(got.Profiles), publishedShown)
+		}
+		if f.listLimit != publishedShown {
+			t.Errorf("%q asked the store for %d, and the cap is %d", query, f.listLimit, publishedShown)
+		}
+	}
+
+	// And the answer carries no total, under any name: a count of everybody
+	// held here is the same disclosure one row at a time.
+	rec := askStored(http.MethodGet, "/api/stored")
+	var loose map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &loose); err != nil {
+		t.Fatal(err)
+	}
+	for key := range loose {
+		switch strings.ToLower(key) {
+		case "total", "count", "profile_count", "more", "next", "cursor", "offset":
+			t.Errorf("the listing carries %q, which says how many accounts are held here", key)
+		}
 	}
 }
 
