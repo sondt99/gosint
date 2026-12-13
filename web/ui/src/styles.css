@@ -69,7 +69,20 @@
   }
 }
 
+/* A theme the reader asked for, which overrules the machine's. The attribute
+   is put on by the small script in index.html before anything is painted, and
+   kept by theme.ts; see both for why it is not set from the bundle alone.
+
+   color-scheme is set with it and is not decoration: it is what the browser
+   paints its own furniture from, the scrollbars and the inside of a text
+   field. Without it a page forced dark keeps a white scrollbar down the side
+   of itself. */
+:root[data-theme="light"] {
+  color-scheme: light;
+}
+
 :root[data-theme="dark"] {
+  color-scheme: dark;
   --color-paper: #15171c;
   --color-paper-raised: #1c1f26;
   --color-paper-sunk: #101216;

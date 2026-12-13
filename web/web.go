@@ -47,7 +47,15 @@ func IndexHTML() []byte {
 	return b
 }
 
-const contentSecurityPolicy = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
+// contentSecurityPolicy is what this server sends. The deployment sends the
+// same string from vercel.json, and a test holds the two to each other.
+//
+// The one hash is the page's only inline script: it reads the reader's
+// colour choice and applies it before anything is painted, which the bundle
+// cannot do because a module runs after the document is parsed. Allowing it
+// by hash rather than by 'unsafe-inline' means that script and no other, and
+// a test recomputes the hash from the built page so the two cannot drift.
+const contentSecurityPolicy = "default-src 'self'; script-src 'self' 'sha256-+2vxjLwmeMYFlLgiJbjEaTF5qWT8R9in9B3dgZODM/4='; style-src 'self' 'unsafe-inline'; img-src 'self' data: https://avatars.githubusercontent.com; font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'"
 
 // Config configures the server.
 type Config struct {

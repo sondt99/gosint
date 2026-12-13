@@ -34,6 +34,15 @@ import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
 import { missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import {
+  applyTheme,
+  nextTheme,
+  readTheme,
+  themeButton,
+  themeFace,
+  themeSays,
+  writeTheme,
+} from "./theme";
 import { SECTIONS, gapCount, kindOf, renderRepoHistory, renderSection, sectionByKey } from "./views";
 import type { Layout } from "./views";
 import type { Changes, Meta, QuotaBucket, RepoHistory, Report, StoredScan } from "./types";
@@ -153,15 +162,16 @@ function wordmark(): string {
 }
 
 function topBar(onReport: boolean): string {
-  if (!onReport) {
-    return `<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
-      ${wordmark()}<span class="text-ink-soft">${modeLine()}</span>
-    </div>`;
-  }
+  // The right hand side is a group of its own so that the wordmark stays
+  // where it is as things are added beside the theme switch.
+  const right = onReport
+    ? `<span class="hidden text-ink-soft sm:inline">${modeLine()}</span>
+       ${themeButton(readTheme())}
+       <button id="restart-top" type="button" class="btn sm:hidden">New scan</button>`
+    : `<span class="text-ink-soft">${modeLine()}</span>${themeButton(readTheme())}`;
   return `<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
     ${wordmark()}
-    <span class="hidden text-ink-soft sm:inline">${modeLine()}</span>
-    <button id="restart-top" type="button" class="btn sm:hidden">New scan</button>
+    <div class="flex items-center gap-2 sm:gap-3">${right}</div>
   </div>`;
 }
 
@@ -338,7 +348,7 @@ function mountCover(): void {
 
   drawClaim();
 
-  wireHome();
+  wireTopBar();
   const form = byId<HTMLFormElement>("cover-form");
   form?.addEventListener("submit", (event) => {
     event.preventDefault();
@@ -721,8 +731,36 @@ async function copyLink(): Promise<void> {
   }
 }
 
-function wireHome(): void {
+/**
+ * Wires the bar at the top of every screen.
+ *
+ * Every screen in this file rebuilds the whole of root, so the bar and its
+ * listeners go with it and have to be put back by whatever mounted the
+ * screen. One function, so a screen cannot be given half a bar.
+ */
+function wireTopBar(): void {
   byId("home")?.addEventListener("click", goHome);
+  byId("theme")?.addEventListener("click", switchTheme);
+}
+
+/**
+ * Moves the theme switch on one place.
+ *
+ * Nothing is re-rendered. Every colour on the page is a custom property that
+ * the stylesheet redefines under the attribute this sets, so the repaint is
+ * the browser's work: a report scrolled halfway down stays where it was, and
+ * a scan in progress is not touched at all.
+ */
+function switchTheme(): void {
+  const button = byId<HTMLButtonElement>("theme");
+  if (!button) return;
+  const theme = nextTheme(readTheme());
+  writeTheme(theme);
+  applyTheme(document, theme);
+  const says = themeSays(theme);
+  button.innerHTML = themeFace(theme);
+  button.setAttribute("aria-label", says);
+  button.title = says;
 }
 
 function mountScanning(opts: { heading: string; note: string; sweep: boolean }): void {
@@ -743,7 +781,7 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
     </main>
   </div>`;
   byId("cancel")?.addEventListener("click", () => cancelScan?.());
-  wireHome();
+  wireTopBar();
 }
 
 /**
@@ -970,7 +1008,7 @@ function mountDossier(report: Report): void {
 
   const paneEl = byId("pane");
   if (paneEl) wireCharts(paneEl);
-  wireHome();
+  wireTopBar();
   byId("copy-link")?.addEventListener("click", copyLink);
   byId("scan-again")?.addEventListener("click", scanAgain);
   byId("restart")?.addEventListener("click", newScan);
@@ -1234,7 +1272,7 @@ function mountHistory(read: RepoHistory): void {
     </div>
   </div>`;
 
-  wireHome();
+  wireTopBar();
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("dl-history")?.addEventListener("click", () => downloadHistoryJson(read));
@@ -1474,6 +1512,12 @@ async function resumeScan(): Promise<boolean> {
 }
 
 async function boot(): Promise<void> {
+  // The attribute is already on the document: the inline script in the page's
+  // head put it there before anything was painted, which is the whole reason
+  // that script exists. This is the rest of applying a theme, which can wait
+  // for the bundle because it is about the browser's own bar and not about
+  // the page: the theme-color tags still have the machine's answer in them.
+  applyTheme(document, readTheme());
   try {
     state.meta = await fetchMeta();
     // Built from the first answer, and reading again only while the page is

@@ -7,12 +7,27 @@
     <meta name="referrer" content="no-referrer" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
-    <meta name="theme-color" content="#e9ebee" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#15171c" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" data-theme="light" content="#e9ebee" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" data-theme="dark" content="#15171c" media="(prefers-color-scheme: dark)" />
+    <script>
+      /* The reader's colour choice, applied before anything is painted.
+         It cannot wait for the bundle: that script is a module and so runs
+         after the document is parsed, by which time a page forced light on a
+         dark machine has already flashed dark at whoever asked it not to.
+         This is the only inline script on the page and the policy allows it
+         by the hash of these exact bytes, which a test recomputes from the
+         built file so the two cannot drift. See web/csp_test.go. */
+      try {
+        var t = localStorage.getItem("gosint.theme");
+        if (t === "light" || t === "dark") document.documentElement.setAttribute("data-theme", t);
+      } catch (e) {
+        /* Blocked site data: the page follows the machine, as it always did. */
+      }
+    </script>
     <title>gosint</title>
     <meta name="description" content="Read what a GitHub account has left in public." />
-    <script type="module" crossorigin src="/static/index-B7DjPFud.js"></script>
-    <link rel="stylesheet" crossorigin href="/static/index-B6Dho1P2.css">
+    <script type="module" crossorigin src="/static/index-Cxrx1lm_.js"></script>
+    <link rel="stylesheet" crossorigin href="/static/index-ZRV6p1hp.css">
     <link rel="preload" as="font" type="font/woff2" href="/static/ibm-plex-sans-latin-400-normal-CdZtFfYS.woff2" crossorigin="">
     <link rel="preload" as="font" type="font/woff2" href="/static/ibm-plex-sans-latin-600-normal-BGOKnPO6.woff2" crossorigin="">
   </head>
