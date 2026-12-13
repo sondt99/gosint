@@ -104,11 +104,13 @@ func (f *fakeDB) Latest(_ context.Context, _ string) (pgstore.ScanInfo, *model.R
 	return f.info, f.report, nil
 }
 
-// One answers for the newest when it is asked for by name, so a test cannot
-// make the two disagree about which scan an id names.
-func (f *fakeDB) One(ctx context.Context, login string, id int64) (pgstore.ScanInfo, *model.Report, error) {
-	if id == 0 {
-		return f.Latest(ctx, login)
+// One is held to the store's own contract: an id of zero is not an id, and
+// is refused rather than answered with the newest. The fake was forgiving
+// here once, and that forgiveness hid a handler calling One for the newest,
+// which 404s every page on a real store.
+func (f *fakeDB) One(_ context.Context, login string, id int64) (pgstore.ScanInfo, *model.Report, error) {
+	if id <= 0 {
+		return pgstore.ScanInfo{}, nil, pgstore.ErrNoRow
 	}
 	f.reads++
 	if f.readErr != nil {

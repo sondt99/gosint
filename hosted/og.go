@@ -15,7 +15,9 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sondt99/gosint/internal/model"
 	"github.com/sondt99/gosint/internal/ogcard"
+	"github.com/sondt99/gosint/internal/pgstore"
 )
 
 // What a link to a stored scan looks like when it is pasted somewhere.
@@ -55,7 +57,19 @@ func cardFor(ctx context.Context, login string, id int64) (card ogcard.Card, ver
 	}
 	ctx, cancel := context.WithTimeout(ctx, ogTimeout)
 	defer cancel()
-	info, report, err := s.One(ctx, login, id)
+	// The same branch as the page's own read, and for the same reason: the
+	// store refuses One with no id rather than answering with the newest.
+	var (
+		info   pgstore.ScanInfo
+		report *model.Report
+		err2   error
+	)
+	if id > 0 {
+		info, report, err2 = s.One(ctx, login, id)
+	} else {
+		info, report, err2 = s.Latest(ctx, login)
+	}
+	err = err2
 	if err != nil || report == nil {
 		return ogcard.Card{}, 0, false
 	}

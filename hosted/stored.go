@@ -528,7 +528,22 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	info, report, err := s.One(ctx, login, id)
+	// Latest for the newest and One for a reading named by id, because the
+	// store refuses One with no id rather than quietly answering with the
+	// newest: a caller that lost an id must not be handed a different
+	// reading under the name of the one it asked for. The branch belongs
+	// here, where "no id" means the newest on purpose.
+	var (
+		info   pgstore.ScanInfo
+		report *model.Report
+		err2   error
+	)
+	if id > 0 {
+		info, report, err2 = s.One(ctx, login, id)
+	} else {
+		info, report, err2 = s.Latest(ctx, login)
+	}
+	err = err2
 	switch {
 	case errors.Is(err, pgstore.ErrNoRow):
 		notStored(w, login)
