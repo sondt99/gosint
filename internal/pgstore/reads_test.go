@@ -31,7 +31,7 @@ func TestTheHeadOfAScanReadsNoReport(t *testing.T) {
 	f.route(headRule("7", "1765440000000000", true))
 	s := f.store(madeUp)
 
-	head, err := s.Head(context.Background(), "octocat")
+	head, err := s.Head(context.Background(), "octocat", 0)
 	if err != nil {
 		t.Fatalf("Head: %v", err)
 	}
@@ -63,7 +63,7 @@ func TestANameThatCannotBeALoginIsNotAsked(t *testing.T) {
 	f := newFakeDB(t)
 	s := f.store(madeUp)
 	for _, bad := range []string{"", "not a login", "a--b", "-x", "'; DROP TABLE scans; --"} {
-		if _, err := s.Head(context.Background(), bad); err != ErrNoRow {
+		if _, err := s.Head(context.Background(), bad, 0); err != ErrNoRow {
 			t.Errorf("Head(%q) = %v, want ErrNoRow", bad, err)
 		}
 		if _, _, err := s.Latest(context.Background(), bad); err != ErrNoRow {

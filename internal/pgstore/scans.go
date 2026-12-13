@@ -118,12 +118,12 @@ func pgArray(in []string) string {
 type Saved struct {
 	// ID is what the scan is stored under.
 	ID int64
-	// Replaced is how many scans of that account this write removed, which is
-	// one whenever the account had been scanned here before and zero the
-	// first time. It is reported because it is the one thing the store ever
-	// removes on its own, and whoever published should be told that the scan
-	// that was there is gone.
-	Replaced int
+	// Trimmed is how many older scans of that account this write pushed out,
+	// which is zero until the account is at KeepPerAccount and one each time
+	// after. It is reported because it is the one thing the store ever
+	// removes on its own, and whoever published should be told when a reading
+	// that was there has gone.
+	Trimmed int
 }
 
 // Save writes a finished report and says what the write did. The account's
@@ -162,15 +162,17 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 	// was. A store that cannot say what it holds does not write blind: the
 	// failure is returned, as the write's own would be a moment later.
 	//
-	// An account the store already keeps is never refused: its own older scan
-	// goes in the same transaction, so the write takes away about as much as
-	// it adds and cannot run the store away from its ceiling.
+	// An account already at KeepPerAccount is never refused: the trim in the
+	// same transaction takes its oldest scan away, so the write takes away
+	// about as much as it adds and cannot run the store away from its
+	// ceiling. Every write before that is growth and is held to the ceiling
+	// like any other.
 	if s.ceiling > 0 {
 		held, kept, err := s.room(ctx, login)
 		if err != nil {
 			return Saved{}, err
 		}
-		if !kept && held+int64(len(packed)) > s.ceiling {
+		if kept < KeepPerAccount && held+int64(len(packed)) > s.ceiling {
 			return Saved{}, &FullError{Held: held, Ceiling: s.ceiling, Asked: int64(len(packed))}
 		}
 	}
@@ -199,38 +201,58 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 
 	// One batch, so a half written scan cannot exist: either the account
 	// row, the scan and the trim all happen, or none of them does.
+	//
+	// The first statement takes a lock on this account for the length of the
+	// transaction. It is what makes the cap exact rather than nearly right:
+	// without it two scans of one account finishing at the same moment each
+	// count the other's row as absent, and four get in where three may. The
+	// lock is held for one small write and is keyed on the login, so scans of
+	// different accounts never wait for each other.
+	//
+	// Both of the writes carry the same condition, so a refusal leaves
+	// nothing behind: the account row must not record a scan that was not
+	// kept. The trim carries none, because trimming to the newest
+	// KeepPerAccount is right whether or not this write added one.
+	const fits = `(SELECT count(*) FROM scans WHERE login = $1 AND created_at > now() - $2::interval) < $3`
+	window, limit := dayInterval(), ScansPerDay
 	results, err := s.c.Batch(ctx, []statement{
+		{Query: `SELECT pg_advisory_xact_lock(hashtext(lower($1))) AS locked`, Params: []any{login}},
 		// COALESCE keeps the name already there when this scan has none,
 		// so an older scan written after a newer one cannot blank it.
 		{Query: `INSERT INTO profiles (login, display_name, avatar_url, scan_count)
-		         VALUES ($1, NULLIF($2,''), NULLIF($3,''), 1)
+		         SELECT $1, NULLIF($4,''), NULLIF($5,''), 1 WHERE ` + fits + `
 		         ON CONFLICT (login) DO UPDATE SET
 		           display_name = COALESCE(NULLIF(EXCLUDED.display_name,''), profiles.display_name),
 		           avatar_url   = COALESCE(NULLIF(EXCLUDED.avatar_url,''),   profiles.avatar_url),
 		           scan_count   = profiles.scan_count + 1,
 		           updated_at   = now()`,
-			Params: []any{login, name, avatar}},
+			Params: []any{login, window, limit, name, avatar}},
 		{Query: `INSERT INTO scans (login, kind, schema_ver, started_at, finished_at, anonymous,
 		                            collectors, gap_count, report_gzip, report_bytes, summary)
-		         VALUES ($1,'scan',$2,$3,$4,$5,$6::text[],$7,decode($8,'hex'),$9,$10::jsonb)
+		         SELECT $1,'scan',$4,$5,$6,$7,$8::text[],$9,decode($10,'hex'),$11,$12::jsonb
+		         WHERE ` + fits + `
 		         RETURNING id`,
-			Params: []any{login, r.Schema, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano),
+			Params: []any{login, window, limit, r.Schema, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano),
 				anonymous, pgArray(collectors), r.Gaps(), hex.EncodeToString(packed), len(plain), string(summary)}},
-		// Everything of this account but the newest, which is the scan just
-		// written. In the same transaction as the write, so the store never
-		// holds two scans of an account even for an instant, and a write that
-		// fails removes nothing.
+		// Everything of this account but the newest KeepPerAccount. In the
+		// same transaction as the write, so the store is never over its own
+		// limit even for an instant, and a write that fails removes nothing.
 		{Query: `DELETE FROM scans WHERE login = $1 AND id NOT IN (
 		           SELECT id FROM scans WHERE login = $1 ORDER BY created_at DESC, id DESC LIMIT $2)`,
-			Params: []any{login, keepPerAccount}},
+			Params: []any{login, KeepPerAccount}},
 	})
 	if err != nil {
 		return Saved{}, err
 	}
-	if len(results) < 3 || len(results[1].Rows) == 0 {
+	if len(results) < 4 {
 		return Saved{}, fmt.Errorf("pgstore: the scan was written but its id did not come back")
 	}
-	return Saved{ID: results[1].Rows[0].int64("id"), Replaced: results[2].RowCount}, nil
+	if len(results[2].Rows) == 0 {
+		// The condition both writes carry was false, so neither happened.
+		// The numbers are read again rather than assumed: see tooSoon.
+		return Saved{}, s.tooSoon(ctx, login)
+	}
+	return Saved{ID: results[2].Rows[0].int64("id"), Trimmed: results[3].RowCount}, nil
 }
 
 // revisionColumn is a number that moves whenever the account's own row is
@@ -286,32 +308,39 @@ func (in ScanInfo) Head() ScanHead {
 	return ScanHead{ID: in.ID, Published: in.Published, Revision: in.Revision}
 }
 
-// pick is the part of a lookup that chooses an account's scan. There is only
-// ever one, so this is the account and a LIMIT that says so, and it is in one
-// place so that Head and the read it stands in for can never disagree.
+// pick is the part of a lookup that chooses one of an account's scans: the
+// one named by id, or the newest when no id is given. It is in one place so
+// that Head and the read it stands in for can never disagree about which scan
+// an answer is about.
 //
-// The ORDER BY is not superfluous. The trim that leaves one scan runs in the
-// same transaction as the write that adds one, so a reader never sees two,
-// but a row left behind by a database restored from elsewhere would otherwise
-// be chosen at the planner's whim rather than by being the newest.
-const pick = `WHERE s.login = $1 ORDER BY s.created_at DESC, s.id DESC LIMIT 1`
+// The ORDER BY matters again now the store keeps a history. It is what makes
+// "the newest" mean the newest and not whichever row the planner reached
+// first, and created_at before id so that a row restored from elsewhere with
+// a lower id than its age cannot jump the queue.
+func pick(login string, id int64) (where string, args []any) {
+	if id > 0 {
+		return `WHERE s.login = $1 AND s.id = $2`, []any{login, id}
+	}
+	return `WHERE s.login = $1 ORDER BY s.created_at DESC, s.id DESC LIMIT 1`, []any{login}
+}
 
 // Head answers which scan a read would return, and nothing of the scan
-// itself.
+// itself. An id of zero asks about the newest.
 //
 // It names three small columns and never the report, so the megabytes behind
 // that column are not fetched, inflated or sent.
-func (s *Store) Head(ctx context.Context, login string) (ScanHead, error) {
+func (s *Store) Head(ctx context.Context, login string, id int64) (ScanHead, error) {
 	if !s.ready() {
 		return ScanHead{}, ErrNotConfigured
 	}
-	if !ValidLogin(login) {
+	if !ValidLogin(login) || id < 0 {
 		return ScanHead{}, ErrNoRow
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
+	where, args := pick(login, id)
 	r, err := s.c.QueryOne(ctx, `SELECT s.id, COALESCE(p.published,false) AS published, `+revisionColumn+`
-		FROM scans s LEFT JOIN profiles p ON p.login = s.login `+pick, login)
+		FROM scans s LEFT JOIN profiles p ON p.login = s.login `+where, args...)
 	if err != nil {
 		return ScanHead{}, err
 	}
@@ -365,9 +394,25 @@ func (s *Store) MarkRead(ctx context.Context, in ScanInfo) error {
 	return err
 }
 
-// Latest returns the stored scan of a login, with its report. There is only
-// ever one: see keepPerAccount.
+// Latest returns the newest stored scan of a login, with its report.
 func (s *Store) Latest(ctx context.Context, login string) (ScanInfo, *model.Report, error) {
+	return s.one(ctx, login, 0)
+}
+
+// One returns a particular stored scan of a login, by the id the listing
+// gives it.
+//
+// Zero and below are not ids, and are refused rather than quietly read as
+// "the newest". A caller that lost an id would otherwise be handed a
+// different scan than the one it asked for and have no way to tell.
+func (s *Store) One(ctx context.Context, login string, id int64) (ScanInfo, *model.Report, error) {
+	if id <= 0 && s.ready() {
+		return ScanInfo{}, nil, ErrNoRow
+	}
+	return s.one(ctx, login, id)
+}
+
+func (s *Store) one(ctx context.Context, login string, id int64) (ScanInfo, *model.Report, error) {
 	if !s.ready() {
 		return ScanInfo{}, nil, ErrNotConfigured
 	}
@@ -377,8 +422,9 @@ func (s *Store) Latest(ctx context.Context, login string) (ScanInfo, *model.Repo
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 
+	where, args := pick(login, id)
 	r, err := s.c.QueryOne(ctx, `SELECT `+infoColumns+`, encode(s.report_gzip,'hex') AS report
-		FROM scans s LEFT JOIN profiles p ON p.login = s.login `+pick, login)
+		FROM scans s LEFT JOIN profiles p ON p.login = s.login `+where, args...)
 	if err != nil {
 		return ScanInfo{}, nil, err
 	}
@@ -392,6 +438,40 @@ func (s *Store) Latest(ctx context.Context, login string) (ScanInfo, *model.Repo
 		return in, nil, err
 	}
 	return in, report, nil
+}
+
+// ListScans returns what the store holds of one account, newest first, as
+// the page's list of earlier readings.
+//
+// No report comes back with it. The list is of times and sizes and gap
+// counts, and a reader opens one of them; sending thirty reports to draw a
+// list of thirty dates would be megabytes for a few lines of text.
+//
+// The limit is bounded here rather than trusted from the caller, and cannot
+// usefully be larger than KeepPerAccount, which is all there is.
+func (s *Store) ListScans(ctx context.Context, login string, limit int) ([]ScanInfo, error) {
+	if !s.ready() {
+		return nil, ErrNotConfigured
+	}
+	if !ValidLogin(login) {
+		return nil, nil
+	}
+	if limit <= 0 || limit > KeepPerAccount {
+		limit = KeepPerAccount
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	rows, err := s.c.Query(ctx, `SELECT `+infoColumns+`
+		FROM scans s LEFT JOIN profiles p ON p.login = s.login
+		WHERE s.login = $1 ORDER BY s.created_at DESC, s.id DESC LIMIT $2`, login, limit)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ScanInfo, 0, len(rows))
+	for _, r := range rows {
+		out = append(out, readInfo(r))
+	}
+	return out, nil
 }
 
 // deflate encodes a report and compresses it the way every row that holds one

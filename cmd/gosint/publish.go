@@ -151,10 +151,11 @@ func cmdPublish(ctx context.Context, args []string) error {
 			wrote.ID, pgstore.Safe(err))
 	}
 	fmt.Printf("published %s as scan %d, scanned %s\n", login, wrote.ID, report.FinishedAt.Format(time.RFC3339))
-	// The replacement is the one thing the store removes by itself, so a
-	// write that took a scan away says so rather than letting it go quietly.
-	if wrote.Replaced > 0 {
-		fmt.Printf("the scan of %s that was there is gone: this store keeps the newest scan of an account and nothing older\n", login)
+	// The trim is the one thing the store removes by itself, so a write that
+	// pushed a reading out says so rather than letting it go quietly.
+	if wrote.Trimmed > 0 {
+		fmt.Printf("the oldest reading of %s is gone: this store keeps the newest %d of an account and no more\n",
+			login, pgstore.KeepPerAccount)
 	}
 	fmt.Println("a deployment reading that database serves it at /" + login)
 	return nil

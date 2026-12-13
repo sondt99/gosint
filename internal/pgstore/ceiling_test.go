@@ -53,35 +53,52 @@ func TestTheDefaultCeilingFitsAThousandAccounts(t *testing.T) {
 	}
 }
 
-// TestOneAccountIsOneScan. The store used to keep ten of each and let that
-// fall towards two as it filled, so two scans side by side could show how an
-// account had changed. That was right for a store holding the handful of
-// accounts an operator had named by hand, and wrong once a deployment keeps a
-// scan of every account anybody runs from the page: the store fills with many
-// accounts rather than with deep history of a few.
-func TestOneAccountIsOneScan(t *testing.T) {
-	if keepPerAccount != 1 {
-		t.Fatalf("keepPerAccount = %d, want 1: the page has no way to reach a second scan of an account", keepPerAccount)
+// TestWhatIsKeptAndWhatMayBeWrittenAgree. The two numbers are a pair: how
+// many readings of an account are kept, and how many may be taken in a day.
+// Move one without the other and the store either fills far faster than its
+// history is deep, or keeps room for readings nobody may take.
+//
+// Thirty against three a day is the last ten days of an account somebody is
+// watching closely, and far longer for one scanned now and again.
+func TestWhatIsKeptAndWhatMayBeWrittenAgree(t *testing.T) {
+	if KeepPerAccount < ScansPerDay {
+		t.Errorf("the store keeps %d readings and takes %d a day, so a day of scanning pushes out readings from the same day",
+			KeepPerAccount, ScansPerDay)
+	}
+	if days := KeepPerAccount / ScansPerDay; days < 7 {
+		t.Errorf("at %d a day, %d readings is %d day(s) of history, which is not a history",
+			ScansPerDay, KeepPerAccount, days)
+	}
+	// Measured on the live store: a reading is 78 KB after gzip on average
+	// and 227 KB at its largest. A full account must stay a small share of
+	// the default ceiling, or one account crowds out every other.
+	const biggest = 227 << 10
+	if share := float64(KeepPerAccount*biggest) / float64(DefaultMaxMB<<20); share > 0.05 {
+		t.Errorf("a full history of the largest account is %.1f%% of the ceiling, which is too much for one account", share*100)
 	}
 }
 
 /* ------------------------------------------------- a write against it --- */
 
-// roomRule answers the question Save asks before it writes.
-func roomRule(held int64, kept bool) rule {
-	keptText := "f"
-	if kept {
-		keptText = "t"
-	}
-	return rule{has: "EXISTS", reply: func(map[string]any) string {
-		return someRows(map[string]any{"held": strconv.FormatInt(held, 10), "kept": keptText})
+// roomRule answers the question Save asks before it writes: what the store
+// holds, and how many readings of this account it already has.
+//
+// A count and not a yes or no. A write is only a replacement once the
+// account is at KeepPerAccount; every write before that is growth, and the
+// ceiling applies to it like any other.
+func roomRule(held int64, kept int) rule {
+	return rule{has: "AS kept", reply: func(map[string]any) string {
+		return someRows(map[string]any{
+			"held": strconv.FormatInt(held, 10),
+			"kept": strconv.Itoa(kept),
+		})
 	}}
 }
 
 // trimLimit reads how many scans the write told the database to keep.
 func trimLimit(t *testing.T, body map[string]any) int64 {
 	t.Helper()
-	params := paramsOf(body, 2)
+	params := paramsOf(body, 3)
 	if len(params) != 2 {
 		t.Fatalf("the trim was sent with %d parameters", len(params))
 	}
@@ -94,7 +111,7 @@ func trimLimit(t *testing.T, body map[string]any) int64 {
 
 func TestAStoreWithRoomStillKeepsOnlyTheNewest(t *testing.T) {
 	f := newFakeDB(t)
-	f.route(roomRule(0, false), rule{has: "INSERT INTO profiles", body: saved("42", 0)})
+	f.route(roomRule(0, 0), rule{has: "pg_advisory_xact_lock", body: saved("42", 0)})
 	s := f.store(madeUp)
 	s.ceiling = 1 << 30
 
@@ -102,19 +119,19 @@ func TestAStoreWithRoomStillKeepsOnlyTheNewest(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if wrote.ID != 42 || wrote.Replaced != 0 {
+	if wrote.ID != 42 || wrote.Trimmed != 0 {
 		t.Errorf("wrote = %+v, want the id and nothing replaced", wrote)
 	}
 	writes := f.sent("INSERT INTO profiles")
 	if len(writes) != 1 {
 		t.Fatalf("%d writes, want one", len(writes))
 	}
-	if got := trimLimit(t, writes[0]); got != 1 {
-		t.Errorf("the trim kept %d, want 1: room to spare is not a reason to keep history nothing can reach", got)
+	if got := trimLimit(t, writes[0]); got != KeepPerAccount {
+		t.Errorf("the trim kept %d, want the %d the store keeps", got, KeepPerAccount)
 	}
 	// The question that decided it reads no report: it is the sum of the
 	// lengths, not of the values.
-	asked := f.sent("EXISTS")
+	asked := f.sent("AS kept")
 	if len(asked) != 1 {
 		t.Fatalf("%d questions about room, want one", len(asked))
 	}
@@ -130,7 +147,7 @@ func TestAStoreWithRoomStillKeepsOnlyTheNewest(t *testing.T) {
 func TestHowFullTheStoreIsDoesNotChangeWhatIsKept(t *testing.T) {
 	for _, held := range []int64{0, 500_000, 900_000, 1_000_000} {
 		f := newFakeDB(t)
-		f.route(roomRule(held, true), rule{has: "INSERT INTO profiles", body: saved("43", 1)})
+		f.route(roomRule(held, KeepPerAccount), rule{has: "pg_advisory_xact_lock", body: saved("43", 1)})
 		s := f.store(madeUp)
 		s.ceiling = 1_000_000
 
@@ -138,11 +155,11 @@ func TestHowFullTheStoreIsDoesNotChangeWhatIsKept(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Save at %d held: %v", held, err)
 		}
-		if wrote.Replaced != 1 {
+		if wrote.Trimmed != 1 {
 			t.Errorf("at %d held, wrote = %+v, want the one scan the database said it replaced", held, wrote)
 		}
-		if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != 1 {
-			t.Errorf("at %d held, the trim kept %d, want 1", held, got)
+		if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != KeepPerAccount {
+			t.Errorf("at %d held, the trim kept %d, want %d", held, got, KeepPerAccount)
 		}
 	}
 }
@@ -152,7 +169,7 @@ func TestHowFullTheStoreIsDoesNotChangeWhatIsKept(t *testing.T) {
 // effect of somebody else's scan.
 func TestAFullStoreTakesNoNewAccount(t *testing.T) {
 	f := newFakeDB(t)
-	f.route(roomRule(1_000, false))
+	f.route(roomRule(1_000, 0))
 	s := f.store(madeUp)
 	s.ceiling = 1_000
 
@@ -188,7 +205,7 @@ func TestAFullStoreTakesNoNewAccount(t *testing.T) {
 // restored from an older build could still be holding.
 func TestAFullStoreStillRefreshesWhatItHas(t *testing.T) {
 	f := newFakeDB(t)
-	f.route(roomRule(2_000, true), rule{has: "INSERT INTO profiles", body: saved("44", 9)})
+	f.route(roomRule(2_000, KeepPerAccount), rule{has: "pg_advisory_xact_lock", body: saved("44", 9)})
 	s := f.store(madeUp)
 	s.ceiling = 1_000
 
@@ -196,17 +213,17 @@ func TestAFullStoreStillRefreshesWhatItHas(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save of an account the store already keeps = %v, want it written", err)
 	}
-	if wrote.Replaced != 9 {
-		t.Errorf("the write replaced %d scans, want the 9 the database said it removed", wrote.Replaced)
+	if wrote.Trimmed != 9 {
+		t.Errorf("the write replaced %d scans, want the 9 the database said it removed", wrote.Trimmed)
 	}
-	if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != 1 {
-		t.Errorf("the trim kept %d, want 1", got)
+	if got := trimLimit(t, f.sent("INSERT INTO profiles")[0]); got != KeepPerAccount {
+		t.Errorf("the trim kept %d, want %d", got, KeepPerAccount)
 	}
 }
 
 func TestAStoreWithNoCeilingAsksNothingBeforeWriting(t *testing.T) {
 	f := newFakeDB(t)
-	f.route(rule{has: "INSERT INTO profiles", body: saved("45", 0)})
+	f.route(rule{has: "pg_advisory_xact_lock", body: saved("45", 0)})
 	s := f.store(madeUp)
 	s.ceiling = 0
 
@@ -223,7 +240,7 @@ func TestAStoreWithNoCeilingAsksNothingBeforeWriting(t *testing.T) {
 // anyway would be the one case that passes the ceiling silently.
 func TestAStoreThatCannotSayWhatItHoldsDoesNotWriteBlind(t *testing.T) {
 	f := newFakeDB(t)
-	f.route(rule{has: "EXISTS", status: http.StatusInternalServerError,
+	f.route(rule{has: "AS kept", status: http.StatusInternalServerError,
 		body: `{"message":"the server is not well","code":"57P03"}`})
 	s := f.store(madeUp)
 	s.ceiling = 1 << 30
@@ -343,7 +360,7 @@ func TestNothingAboutTheCeilingCarriesTheCredential(t *testing.T) {
 	_, saveErr := s.Save(ctx, aScan("octocat"))
 	_, usageErr := s.Usage(ctx)
 	_, listErr := s.Candidates(ctx)
-	_, headErr := s.Head(ctx, "octocat")
+	_, headErr := s.Head(ctx, "octocat", 0)
 	markErr := s.MarkRead(ctx, ScanInfo{Login: "octocat"})
 
 	for _, err := range []error{saveErr, usageErr, listErr, headErr, markErr} {

@@ -64,8 +64,8 @@ func TestLiveRoundTrip(t *testing.T) {
 	if id <= 0 {
 		t.Fatalf("Save returned id %d", id)
 	}
-	if wrote.Replaced != 0 {
-		t.Errorf("the first scan of an account replaced %d older ones", wrote.Replaced)
+	if wrote.Trimmed != 0 {
+		t.Errorf("the first scan of an account replaced %d older ones", wrote.Trimmed)
 	}
 
 	info, back, err := s.Latest(ctx, "PROBE-Account") // the login is case insensitive
@@ -98,14 +98,14 @@ func TestLiveRoundTrip(t *testing.T) {
 	// The head of a scan says which one a read would return and reads no
 	// report. It has to agree with the read it stands in for, or a reader
 	// would be told their copy is current when it is not.
-	head, err := s.Head(ctx, login)
+	head, err := s.Head(ctx, login, 0)
 	if err != nil {
 		t.Fatalf("Head: %v", err)
 	}
 	if head != info.Head() {
 		t.Errorf("Head = %+v, want the head of the scan a read returns, %+v", head, info.Head())
 	}
-	if _, err := s.Head(ctx, "nobody-scanned-this-name"); err != ErrNoRow {
+	if _, err := s.Head(ctx, "nobody-scanned-this-name", 0); err != ErrNoRow {
 		t.Errorf("Head of an unknown login = %v, want ErrNoRow", err)
 	}
 
@@ -230,8 +230,8 @@ func TestLiveAWriteReplacesTheScanThatWasThere(t *testing.T) {
 		if i == 0 {
 			want = 0
 		}
-		if wrote.Replaced != want {
-			t.Errorf("write %d replaced %d scans, want %d", i, wrote.Replaced, want)
+		if wrote.Trimmed != want {
+			t.Errorf("write %d replaced %d scans, want %d", i, wrote.Trimmed, want)
 		}
 		ids = append(ids, wrote.ID)
 	}
@@ -243,7 +243,7 @@ func TestLiveAWriteReplacesTheScanThatWasThere(t *testing.T) {
 	if in.ID != ids[len(ids)-1] {
 		t.Errorf("the scan kept is %d, want the newest, %d", in.ID, ids[len(ids)-1])
 	}
-	head, err := s.Head(ctx, login)
+	head, err := s.Head(ctx, login, 0)
 	if err != nil {
 		t.Fatalf("Head: %v", err)
 	}
@@ -319,7 +319,7 @@ func TestLiveTheCeilingHolds(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Save of an account the store already keeps, while full: %v", err)
 	}
-	if refreshed.Replaced != 1 {
+	if refreshed.Trimmed != 1 {
 		t.Errorf("the refresh = %+v, want the one scan that was there replaced", refreshed)
 	}
 	in, _, err := s.Latest(ctx, login)

@@ -271,6 +271,11 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "target must be a valid GitHub username")
 		return
 	}
+	// Asked before the visitor's share is spent, not after: a scan this
+	// deployment has no room to keep is a scan nobody gets anything from.
+	if !roomForAnother(w, r, target) {
+		return
+	}
 	// One request here runs every collector.
 	if !admit(w, r, len(scan.Names())) {
 		return
@@ -403,6 +408,14 @@ func Step(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fail(w, http.StatusBadRequest, "the report sent with this step could not be read: "+err.Error())
+		return
+	}
+
+	// Only on the first step. A scan this deployment has no room to keep is
+	// refused before it starts rather than at the end, and asking again on
+	// every one of the twenty six steps would be twenty five questions whose
+	// answer cannot have changed in favour of the scan already running.
+	if at == 0 && !roomForAnother(w, r, target) {
 		return
 	}
 

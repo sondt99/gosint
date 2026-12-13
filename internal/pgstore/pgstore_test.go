@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -132,11 +133,20 @@ func isBatch(body map[string]any) bool {
 }
 
 // sent returns the requests whose first statement contains has.
+// sent returns every request that carried a statement containing has.
+//
+// Any statement of a batch and not only its first. A batch is headed by the
+// lock it takes, so matching the first alone would find a write by nothing
+// but the lock, which is the one part of it that says nothing about what was
+// written.
 func (f *fakeDB) sent(has string) []map[string]any {
 	var out []map[string]any
 	for _, body := range f.seen {
-		if stmts := statements(body); len(stmts) > 0 && strings.Contains(stmts[0], has) {
-			out = append(out, body)
+		for _, stmt := range statements(body) {
+			if strings.Contains(stmt, has) {
+				out = append(out, body)
+				break
+			}
 		}
 	}
 	return out
@@ -163,8 +173,16 @@ func touched(n int) string {
 
 // saved is the answer to the write Save sends: the account row, the scan
 // with its new id, and the trim with how many older scans it removed.
+// The four statements a Save batch sends, in order: the advisory lock, the
+// account row, the scan, and the trim.
 func saved(id string, dropped int) string {
-	return fmt.Sprintf(`{"results":[{"rows":[],"rowCount":1},{"rows":[{"id":%q}],"rowCount":1},{"rows":[],"rowCount":%d}]}`, id, dropped)
+	return fmt.Sprintf(`{"results":[{"rows":[{"locked":""}],"rowCount":1},{"rows":[],"rowCount":1},{"rows":[{"id":%q}],"rowCount":1},{"rows":[],"rowCount":%d}]}`, id, dropped)
+}
+
+// savedNothing is the same batch when the cap turned the write away: the
+// condition both writes carry was false, so the scan insert returns no row.
+func savedNothing() string {
+	return `{"results":[{"rows":[{"locked":""}],"rowCount":1},{"rows":[],"rowCount":0},{"rows":[],"rowCount":0},{"rows":[],"rowCount":0}]}`
 }
 
 // applied is the answer to a batch of n statements that all went through.
@@ -335,9 +353,7 @@ func TestSaveRefusesAReportThatCannotBeAddressed(t *testing.T) {
 
 func TestSaveSendsOneTransaction(t *testing.T) {
 	f := newFakeDB(t)
-	f.answer = func(map[string]any) (int, string) {
-		return http.StatusOK, `{"results":[{"rows":[],"rowCount":1},{"rows":[{"id":"42"}],"rowCount":1},{"rows":[],"rowCount":0}]}`
-	}
+	f.answer = func(map[string]any) (int, string) { return http.StatusOK, saved("42", 0) }
 	s := f.store("postgresql://u:p@h.example.neon.tech/db")
 	wrote, err := s.Save(context.Background(), &model.Report{
 		Schema: model.SchemaVersion, Target: "octocat", Tool: "gosint",
@@ -355,8 +371,50 @@ func TestSaveSendsOneTransaction(t *testing.T) {
 		t.Error("the write was not sent as a transaction")
 	}
 	queries, _ := seen["queries"].([]any)
-	if len(queries) != 3 {
-		t.Fatalf("%d statements in the write, want the account row, the scan and the trim", len(queries))
+	if len(queries) != 4 {
+		t.Fatalf("%d statements in the write, want the lock, the account row, the scan and the trim", len(queries))
+	}
+	// The lock is first, and it has to be: it is what makes the cap exact.
+	// Two scans of one account finishing together would otherwise each count
+	// the other's row as absent, and four get in where three may.
+	if first := statements(seen)[0]; !strings.Contains(first, "pg_advisory_xact_lock") {
+		t.Errorf("the write does not start by locking the account: %s", first)
+	}
+}
+
+// TestAWriteTheCapTurnedAwaySaysSoAndLeavesNothingBehind. Both writes in the
+// batch carry the same condition, so a refusal is not a half written scan:
+// the account row must not record a reading that was not kept.
+func TestAWriteTheCapTurnedAwaySaysSoAndLeavesNothingBehind(t *testing.T) {
+	f := newFakeDB(t)
+	f.route(
+		rule{has: "pg_advisory_xact_lock", body: savedNothing()},
+		// The count Save reads back to word the refusal.
+		rule{has: "AS used", reply: func(map[string]any) string {
+			return someRows(map[string]any{
+				"used":   strconv.Itoa(ScansPerDay),
+				"oldest": "2026-12-13T01:00:00Z",
+			})
+		}},
+	)
+	s := f.store("postgresql://u:p@h.example.neon.tech/db")
+	_, err := s.Save(context.Background(), aScan("octocat"))
+	if !errors.Is(err, ErrTooSoon) {
+		t.Fatalf("Save past the cap = %v, want ErrTooSoon", err)
+	}
+	var too *TooSoonError
+	if !errors.As(err, &too) {
+		t.Fatalf("the refusal is %T, want a *TooSoonError carrying the numbers", err)
+	}
+	if too.Used != ScansPerDay || too.Limit != ScansPerDay {
+		t.Errorf("the refusal says %d of %d, want %d of %d", too.Used, too.Limit, ScansPerDay, ScansPerDay)
+	}
+	if too.NextAt.IsZero() {
+		t.Error("the refusal does not say when another reading is possible")
+	}
+	// The write still went as one transaction, so nothing of it was applied.
+	if seen := f.sent("INSERT INTO scans"); len(seen) != 1 || seen[0]["__header_batch"] == "" {
+		t.Error("the refused write was not one transaction")
 	}
 }
 

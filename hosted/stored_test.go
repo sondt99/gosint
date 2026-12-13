@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strconv"
 	"strings"
 	"testing"
@@ -43,6 +44,12 @@ type fakeDB struct {
 	// listLimit is the last limit ListProfiles was asked for.
 	listLimit int
 
+	// dayUsed and dayNext are the cap as DayUsed reports it, and dayErr is a
+	// store that could not count.
+	dayUsed int
+	dayNext time.Time
+	dayErr  error
+
 	// reads counts the full reads, heads the questions answered without one,
 	// and marked the reads written down. A 304 that read a report, or a read
 	// counted twice, is exactly what the tests here are about.
@@ -65,12 +72,12 @@ func (f *fakeDB) Save(_ context.Context, r *model.Report) (pgstore.Saved, error)
 
 // Head answers from the same row Latest and One answer from, so a test
 // cannot accidentally make the two disagree.
-func (f *fakeDB) Head(_ context.Context, _ string) (pgstore.ScanHead, error) {
+func (f *fakeDB) Head(_ context.Context, _ string, id int64) (pgstore.ScanHead, error) {
 	f.heads++
 	if f.headErr != nil {
 		return pgstore.ScanHead{}, f.headErr
 	}
-	if f.report == nil {
+	if f.report == nil || (id > 0 && id != f.info.ID) {
 		return pgstore.ScanHead{}, pgstore.ErrNoRow
 	}
 	return f.info.Head(), nil
@@ -95,6 +102,52 @@ func (f *fakeDB) Latest(_ context.Context, _ string) (pgstore.ScanInfo, *model.R
 		return pgstore.ScanInfo{}, nil, f.readErr
 	}
 	return f.info, f.report, nil
+}
+
+// One answers for the newest when it is asked for by name, so a test cannot
+// make the two disagree about which scan an id names.
+func (f *fakeDB) One(ctx context.Context, login string, id int64) (pgstore.ScanInfo, *model.Report, error) {
+	if id == 0 {
+		return f.Latest(ctx, login)
+	}
+	f.reads++
+	if f.readErr != nil {
+		return pgstore.ScanInfo{}, nil, f.readErr
+	}
+	for _, in := range f.scans {
+		if in.ID == id && strings.EqualFold(in.Login, login) {
+			return in, f.report, nil
+		}
+	}
+	if id != f.info.ID {
+		return pgstore.ScanInfo{}, nil, pgstore.ErrNoRow
+	}
+	return f.info, f.report, nil
+}
+
+func (f *fakeDB) ListScans(_ context.Context, login string, limit int) ([]pgstore.ScanInfo, error) {
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+	out := make([]pgstore.ScanInfo, 0, len(f.scans))
+	for _, in := range f.scans {
+		if strings.EqualFold(in.Login, login) {
+			out = append(out, in)
+		}
+	}
+	if limit > 0 && len(out) > limit {
+		out = out[:limit]
+	}
+	return out, nil
+}
+
+// DayUsed is how the cap stands. A test sets dayUsed to say that an account
+// has had its readings for the day.
+func (f *fakeDB) DayUsed(_ context.Context, _ string) (int, time.Time, error) {
+	if f.dayErr != nil {
+		return 0, time.Time{}, f.dayErr
+	}
+	return f.dayUsed, f.dayNext, nil
 }
 
 // ListProfiles records the limit it was asked for and honours it, so a test
@@ -423,28 +476,88 @@ func TestReadingTheNewestStoredScan(t *testing.T) {
 	}
 }
 
-// TestTheRoutesOfTheHistoryFeatureAreRefusedRatherThanIgnored.
-//
-// ?id= named one scan of an account among several and ?scans=1 listed them.
-// The store keeps the newest scan of an account and nothing older now. A
-// stale link carrying either can only be right by accident, and quietly
-// handing back a different scan than the one asked for is worse than saying
-// the question no longer has an answer.
-func TestTheRoutesOfTheHistoryFeatureAreRefusedRatherThanIgnored(t *testing.T) {
+// TestEachReadingOfAnAccountCanBeOpenedByItself. The store keeps a history
+// of an account, and a history nothing can reach is worse than none: the
+// page would show one photograph and give no sign the others exist. So the
+// list says which readings are held and each of them opens by its own id.
+func TestEachReadingOfAnAccountCanBeOpenedByItself(t *testing.T) {
+	quiet(t)
+	f := storedFixture(t, "octocat", true)
+	// Three readings of the account, the newest being the one the fixture
+	// holds a report for.
+	f.scans = []pgstore.ScanInfo{
+		f.info,
+		{ID: 6, Login: "octocat", Published: true, FinishedAt: f.info.FinishedAt.Add(-24 * time.Hour)},
+		{ID: 5, Login: "octocat", Published: true, FinishedAt: f.info.FinishedAt.Add(-48 * time.Hour)},
+	}
+	useStore(t, f, nil)
+
+	list := askStored(http.MethodGet, "/api/stored?login=octocat&scans=1")
+	if list.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", list.Code, list.Body.String())
+	}
+	var got StoredScans
+	if err := json.Unmarshal(list.Body.Bytes(), &got); err != nil {
+		t.Fatalf("the list is not JSON: %s", list.Body.String())
+	}
+	if len(got.Scans) != 3 {
+		t.Fatalf("the list holds %d reading(s), want the three the store has", len(got.Scans))
+	}
+	// Newest first, because that is the order a reader reads it in.
+	if got.Scans[0].ID != f.info.ID {
+		t.Errorf("the list starts at %d, want the newest reading %d", got.Scans[0].ID, f.info.ID)
+	}
+	// No report rides on the list: it is a list of dates, and sending the
+	// reports behind them would be megabytes for a few lines of text.
+	if strings.Contains(list.Body.String(), `"report"`) {
+		t.Error("the list carries a report, which is megabytes nobody asked for")
+	}
+	// The cap rides on it instead, because that is a fact about this list.
+	if got.Limit != pgstore.ScansPerDay {
+		t.Errorf("the list says the cap is %d, want %d", got.Limit, pgstore.ScansPerDay)
+	}
+
+	// And the reading the list names opens.
+	one := askStored(http.MethodGet, "/api/stored?login=octocat&id="+strconv.FormatInt(f.info.ID, 10))
+	if one.Code != http.StatusOK {
+		t.Fatalf("one reading: status = %d, want 200 (body: %s)", one.Code, one.Body.String())
+	}
+	var scan StoredScan
+	if err := json.Unmarshal(one.Body.Bytes(), &scan); err != nil {
+		t.Fatalf("the reading is not JSON: %s", one.Body.String())
+	}
+	if scan.ID != f.info.ID {
+		t.Errorf("asked for reading %d and got %d", f.info.ID, scan.ID)
+	}
+	// A reading asked for by its own id never changes again, so it may be
+	// held far longer than the newest, which scanning again replaces.
+	if cc := one.Header().Get("Cache-Control"); cc != freshByID {
+		t.Errorf("Cache-Control = %q, want %q for a reading asked for by its id", cc, freshByID)
+	}
+	if cc := askStored(http.MethodGet, "/api/stored?login=octocat").Header().Get("Cache-Control"); cc != freshNewest {
+		t.Errorf("Cache-Control = %q, want %q for the newest reading", cc, freshNewest)
+	}
+}
+
+// TestAnIdThatNamesNothingIsSaidToNameNothing. Handing back the newest
+// instead would be a different photograph under the name of the one asked
+// for, which is the thing this whole route exists not to do.
+func TestAnIdThatNamesNothingIsSaidToNameNothing(t *testing.T) {
 	quiet(t)
 	f := storedFixture(t, "octocat", true)
 	useStore(t, f, nil)
-	for _, url := range []string{
-		"/api/stored?login=octocat&id=9",
-	} {
-		rec := askStored(http.MethodGet, url)
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("%s gave %d, want 400 (body: %s)", url, rec.Code, rec.Body.String())
-		}
+	rec := askStored(http.MethodGet, "/api/stored?login=octocat&id=999999")
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404 for an id the store does not hold (body: %s)", rec.Code, rec.Body.String())
 	}
-	// And nothing was read for any of them.
-	if f.reads != 0 {
-		t.Errorf("%d report(s) were read for requests that are refused", f.reads)
+	for _, bad := range []string{"0", "-1", "nine", "9e9", " "} {
+		rec := askStored(http.MethodGet, "/api/stored?login=octocat&id="+url.QueryEscape(bad))
+		if rec.Code != http.StatusBadRequest && rec.Code != http.StatusNotFound {
+			t.Errorf("id=%q gave %d, want it refused", bad, rec.Code)
+		}
+		if rec.Code == http.StatusOK {
+			t.Errorf("id=%q was answered with a scan", bad)
+		}
 	}
 }
 
@@ -1171,5 +1284,119 @@ func TestNoConditionalPathLeaksTheCredential(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+/* ------------------------------------------- the cap on one account --- */
+
+// askRoom runs the check a scan makes before it starts, through a recorder.
+func askRoom(t *testing.T, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	ok := roomForAnother(rec, httptest.NewRequest(http.MethodGet, "/api/scan?target="+target, nil), target)
+	if ok != (rec.Code == http.StatusOK) {
+		t.Fatalf("roomForAnother returned %v and wrote %d", ok, rec.Code)
+	}
+	return rec
+}
+
+// TestAnAccountAtItsCapIsTurnedAwayBeforeTheScanAndNotAfterIt.
+//
+// The write makes the same check under a lock and is the one that decides.
+// Without this one the visitor spends twenty six steps of the deployment's
+// GitHub allowance on a report that cannot be kept, and is told so at the
+// very end, which is the worst moment to tell anybody anything.
+func TestAnAccountAtItsCapIsTurnedAwayBeforeTheScanAndNotAfterIt(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH_ALL", "1")
+	f := newFakeDB()
+	f.dayUsed = pgstore.ScansPerDay
+	f.dayNext = time.Now().UTC().Add(5 * time.Hour)
+	useStore(t, f, nil)
+
+	rec := askRoom(t, "octocat")
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429 (body: %s)", rec.Code, rec.Body.String())
+	}
+	var said map[string]any
+	if err := json.Unmarshal(rec.Body.Bytes(), &said); err != nil {
+		t.Fatalf("the refusal is not JSON: %s", rec.Body.String())
+	}
+	if said["code"] != "account_limit" {
+		t.Errorf("code = %v, want account_limit so the page can tell this from every other refusal", said["code"])
+	}
+	// The refusal says when, in words and in the header a machine reads.
+	if msg, _ := said["error"].(string); !strings.Contains(msg, "UTC") {
+		t.Errorf("the refusal does not say when another is possible: %q", msg)
+	}
+	if rec.Header().Get("Retry-After") == "" {
+		t.Error("a 429 with no Retry-After leaves a client guessing")
+	}
+	// And it is never cached: the answer stops being true the moment the
+	// window moves.
+	if cc := rec.Header().Get("Cache-Control"); cc != freshNever {
+		t.Errorf("Cache-Control = %q, want %q", cc, freshNever)
+	}
+
+	// One below the cap is let through.
+	f.dayUsed = pgstore.ScansPerDay - 1
+	if rec := askRoom(t, "octocat"); rec.Code != http.StatusOK {
+		t.Errorf("an account below its cap was refused with %d", rec.Code)
+	}
+}
+
+// TestTheCapOnlyBindsWhereTheScanWouldBeKept. The cap exists to bound what
+// the store holds. A deployment that keeps nothing holds nothing, so there
+// is nothing to bound, and refusing a scan there would be a limit for its
+// own sake.
+func TestTheCapOnlyBindsWhereTheScanWouldBeKept(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	f.dayUsed = pgstore.ScansPerDay * 10
+	useStore(t, f, nil)
+	// Nothing is published or stored here: GOSINT_PUBLISH and
+	// GOSINT_PUBLISH_ALL are both empty, which is the default.
+	if rec := askRoom(t, "octocat"); rec.Code != http.StatusOK {
+		t.Errorf("a deployment that keeps nothing refused a scan with %d", rec.Code)
+	}
+}
+
+// TestADatabaseThatCannotBeCountedDoesNotRefuseTheScan. The write is the
+// guard; this check is the courtesy. A store that cannot answer must not
+// turn into a deployment that will not scan.
+func TestADatabaseThatCannotBeCountedDoesNotRefuseTheScan(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH_ALL", "1")
+	f := newFakeDB()
+	f.dayUsed, f.dayErr = pgstore.ScansPerDay, errors.New("the store is unreachable")
+	useStore(t, f, nil)
+	if rec := askRoom(t, "octocat"); rec.Code != http.StatusOK {
+		t.Errorf("a store that could not be counted refused the scan with %d", rec.Code)
+	}
+	// And a deployment with no store at all is the same answer.
+	useStore(t, nil, errors.New("no database is configured"))
+	if rec := askRoom(t, "octocat"); rec.Code != http.StatusOK {
+		t.Errorf("a deployment with no store refused the scan with %d", rec.Code)
+	}
+}
+
+// TestAScanThatTheCapTurnedAwayAtTheWriteSaysSoInItsOwnWords. The store's
+// refusal is the one a reader can act on and the one that is not a fault, so
+// it must not read as a database that would not take the scan.
+func TestAScanThatTheCapTurnedAwayAtTheWriteSaysSoInItsOwnWords(t *testing.T) {
+	report := finished("octocat")
+	notKept(report, &pgstore.TooSoonError{Login: "octocat", Used: pgstore.ScansPerDay, Limit: pgstore.ScansPerDay})
+	if len(report.Warnings) != 1 {
+		t.Fatalf("the report carries %d notice(s), want one", len(report.Warnings))
+	}
+	said := report.Warnings[0].Message
+	for _, want := range []string{"readings of an account a day", "Nothing is missing from the report"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("the note does not say %q: %q", want, said)
+		}
+	}
+	// A note and not a gap: nothing is missing from the report itself.
+	if report.Warnings[0].Kind != model.KindNote {
+		t.Errorf("the cap was recorded as %q, want a note", report.Warnings[0].Kind)
 	}
 }

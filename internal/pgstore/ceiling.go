@@ -31,7 +31,7 @@ import (
 //   - A scan of an account it already keeps is always written, and replaces
 //     the one that was there: the store keeps the newest scan of an account
 //     and nothing older, so a write removes what it supersedes in the same
-//     transaction. See keepPerAccount.
+//     transaction. See KeepPerAccount.
 //   - What would go first, if the operator chose to make room, is a listing
 //     (Candidates) and nothing more. Nothing in this package removes an
 //     account on its own.
@@ -86,24 +86,28 @@ const (
 	// number is a typing mistake.
 	maxMB = 1 << 30
 
-	// keepPerAccount is how many scans of one account the store keeps: the
-	// newest, and nothing else. A write replaces what was there.
+	// KeepPerAccount is how many scans of one account the store keeps. The
+	// newest thirty; older ones go as newer ones arrive.
 	//
-	// It used to keep ten and let that fall towards two as the store filled,
-	// so that two scans side by side could show how an account had changed.
-	// That was the right shape for a store holding the handful of accounts an
-	// operator had named by hand. It is the wrong shape now: a deployment
-	// keeps a scan of every account anybody runs from the page, so the store
-	// fills with many accounts rather than with deep history of a few, and
-	// ten of each would have meant about a hundred accounts in the default
-	// ceiling where one of each means about a thousand.
+	// The number is chosen against the cap beside it. One account may be
+	// scanned ScansPerDay times in DayWindow, so thirty is the last ten days
+	// of an account somebody is watching closely, and a far longer stretch of
+	// one scanned now and again. Measured on the live store: a scan is 78 KB
+	// stored after gzip on average and 227 KB at its largest, so thirty of an
+	// account is about 2.3 MB and at its worst 6.8 MB.
 	//
-	// It is a constant and not a setting on purpose. A number that could be
-	// turned up would mean the page had to go on being able to show a list of
-	// an account's other scans, and that list and the address it links to are
-	// gone: see the removal in web/ui. A store whose rows nothing can reach
-	// is worse than one that keeps less.
-	keepPerAccount = 1
+	// Exported because the page and the command line both have to say the
+	// number out loud, and a second copy of it written somewhere else would
+	// be the copy that goes stale.
+	//
+	// It was one for a while, when a write replaced what was there and the
+	// page showed the account as it stood. The page shows an account's
+	// readings over time now, so there has to be more than one to show, and
+	// every row here is reachable from that list: see earlierScans in the
+	// page and ListScans below. A store whose rows nothing can reach would be
+	// worse than one that keeps less, which is why the number and the list
+	// move together or not at all.
+	KeepPerAccount = 30
 )
 
 // heldBytes is what the store holds, as the ceiling counts it: the bytes of
@@ -158,17 +162,23 @@ func ceilingFrom(raw string) int64 {
 	return mb << 20
 }
 
-// room asks what the store holds and whether it already keeps a scan of this
-// account, in one statement that reads no report.
-func (s *Store) room(ctx context.Context, login string) (held int64, kept bool, err error) {
+// room asks what the store holds and how many scans of this account it
+// already keeps, in one statement that reads no report.
+//
+// A count and not a yes or no. It used to be enough to know that the account
+// was kept at all, because a write then replaced the one scan that was there
+// and so took away about as much as it added. A write is only a replacement
+// once the account is at KeepPerAccount; every write before that is growth,
+// and the ceiling has to be applied to it like any other.
+func (s *Store) room(ctx context.Context, login string) (held int64, kept int, err error) {
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
 	r, err := s.c.QueryOne(ctx, `SELECT (SELECT `+heldBytes+` FROM scans) AS held,
-		EXISTS (SELECT 1 FROM scans WHERE login = $1) AS kept`, login)
+		(SELECT count(*) FROM scans WHERE login = $1) AS kept`, login)
 	if err != nil {
-		return 0, false, err
+		return 0, 0, err
 	}
-	return r.int64("held"), r.boolean("kept"), nil
+	return r.int64("held"), r.num("kept"), nil
 }
 
 // Usage is what the store holds against what it may.

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -111,9 +112,14 @@ const (
 // token header or a cookie, would give nearly every request its own cache
 // entry and undo the whole of this.
 const (
-	// freshNewest is the newest scan of a published account, and the two
-	// listings: all three can change when somebody publishes.
+	// freshNewest is the newest scan of a published account, and the
+	// listings: they can change when somebody publishes or scans again.
 	freshNewest = "public, max-age=60, stale-while-revalidate=600"
+	// freshByID is one reading asked for by its own id. That reading never
+	// changes again: a scan is written once and only ever removed. Only its
+	// account's published flag and display name can move, and the ETag
+	// covers those, so it may be held far longer than the newest.
+	freshByID = "public, max-age=600"
 	// freshNever is everything else: an account nobody published, every
 	// refusal, every 404, and the removal route. A page carrying noindex is
 	// one nobody decided to publish, and the difference between a public
@@ -131,10 +137,21 @@ type scanStore interface {
 	Save(ctx context.Context, r *model.Report) (pgstore.Saved, error)
 	SetPublished(ctx context.Context, login string, published bool) error
 	Latest(ctx context.Context, login string) (pgstore.ScanInfo, *model.Report, error)
+	// One reads a particular stored scan of an account, by the id its listing
+	// gives it: what a reader opens from the list of earlier readings.
+	One(ctx context.Context, login string, id int64) (pgstore.ScanInfo, *model.Report, error)
+	// ListScans is that list: every reading this deployment holds of one
+	// account, newest first, and no report with it.
+	ListScans(ctx context.Context, login string, limit int) ([]pgstore.ScanInfo, error)
+	// DayUsed says how many scans of an account are inside the cap's window
+	// and when the next one becomes possible, so a visitor can be turned away
+	// before a scan rather than after one.
+	DayUsed(ctx context.Context, login string) (int, time.Time, error)
 	// Head says which scan a read would return, and whether the account is
 	// published, without reading the report. It is what makes a 304 cheap:
-	// the whole point of answering one is not to touch the megabytes.
-	Head(ctx context.Context, login string) (pgstore.ScanHead, error)
+	// the whole point of answering one is not to touch the megabytes. An id
+	// of zero asks about the newest.
+	Head(ctx context.Context, login string, id int64) (pgstore.ScanHead, error)
 	// MarkRead records that a scan of this account was read. The store makes
 	// it cost nothing more than once a day, and a failure is nothing: a read
 	// that was not written down is still a read.
@@ -366,6 +383,16 @@ func keepScan(ctx context.Context, report *model.Report, ownedHere bool) Kept {
 }
 
 func notKept(report *model.Report, err error) {
+	// The cap is the one refusal here a reader can do something about, and
+	// the one that is not a fault, so it is said in its own words rather than
+	// as a store that would not take the scan.
+	if errors.Is(err, pgstore.ErrTooSoon) {
+		report.AddNotice(model.KindNote, "hosted",
+			"this scan was not kept: this deployment keeps "+strconv.Itoa(pgstore.ScansPerDay)+
+				" readings of an account a day, and that is how many it already has. "+
+				"Nothing is missing from the report in front of you, and the readings it does keep are on that account's page")
+		return
+	}
 	report.AddNotice(model.KindNote, "hosted",
 		"this scan was not kept on this deployment: "+pgstore.Safe(err)+
 			". Nothing is missing from the report itself, and there will be no stored copy of it to read later")
@@ -434,14 +461,27 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "login must be a valid GitHub username")
 		return
 	}
-	// A parameter that used to name one scan of an account among several.
-	// There is one now, so it can only ever be right by accident, and
-	// quietly handing back a different scan than the one asked for is worse
-	// than saying the question no longer has an answer.
-	if r.URL.Query().Has("id") || r.URL.Query().Has("scans") {
-		fail(w, http.StatusBadRequest,
-			"this deployment keeps the newest scan of an account and nothing older, so there is no scan to ask for by its own number and no list of them. Ask for the account.")
+	// The readings this deployment holds of the account, which is how a
+	// reader learns that any but the newest exist.
+	if r.URL.Query().Has("scans") {
+		storedScans(w, r, login)
 		return
+	}
+	// One of them by the id that listing gives it. Zero and below are not
+	// ids: handing back the newest instead of the reading that was asked for
+	// would be a different photograph under the same name.
+	// Asked by whether the parameter is there, not by whether it has
+	// anything in it. A caller that sent id= and lost the number meant to
+	// name a reading, and answering with the newest would hand them a
+	// different photograph under the name of the one they asked for.
+	var id int64
+	if r.URL.Query().Has("id") {
+		n, err := strconv.ParseInt(strings.TrimSpace(r.URL.Query().Get("id")), 10, 64)
+		if err != nil || n <= 0 {
+			fail(w, http.StatusBadRequest, "id must be the number of a stored scan, as the list of them gives it")
+			return
+		}
+		id = n
 	}
 
 	s, err := storeFor(r.Context())
@@ -467,7 +507,7 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 	// question is only asked of a reader who asked it, so the ordinary first
 	// read is still one query.
 	if want := r.Header.Get("If-None-Match"); want != "" {
-		switch head, headErr := s.Head(ctx, login); {
+		switch head, headErr := s.Head(ctx, login, id); {
 		case errors.Is(headErr, pgstore.ErrNoRow):
 			notStored(w, login)
 			return
@@ -477,7 +517,7 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		case head.Published && matchesETag(want, storedETag(head)):
 			// The same headers the answer it stands in for would carry, so a
 			// 304 never tells a reader to stop holding what they have.
-			cacheAs(w, freshNewest)
+			cacheAs(w, freshFor(head.Published, id))
 			w.Header().Set("ETag", storedETag(head))
 			// Nothing is written down about this read: see MarkRead. A reader
 			// told their copy is current never reached the report, so
@@ -488,7 +528,7 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	info, report, err := s.Latest(ctx, login)
+	info, report, err := s.One(ctx, login, id)
 	switch {
 	case errors.Is(err, pgstore.ErrNoRow):
 		notStored(w, login)
@@ -506,7 +546,7 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		// account nobody published keeps the no-store this deployment answers
 		// with by default, and gets no ETag either: there is no copy for a
 		// reader to hold, so there is nothing for them to ask about.
-		cacheAs(w, freshNewest)
+		cacheAs(w, freshFor(true, id))
 		w.Header().Set("ETag", storedETag(info.Head()))
 	}
 	// The report is on its way, so this read is one the store did work for.
@@ -519,6 +559,24 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 		Published: info.Published, Anonymous: info.Anonymous,
 		Gaps: info.Gaps, DisplayName: info.DisplayName, Report: *report,
 	})
+}
+
+// freshFor is how long an answer about a stored reading may be held.
+//
+// Three cases and one rule: an account nobody published is nobody's public
+// document, so it is never cached. A published reading asked for by its own
+// id never changes again and is held for ten minutes. The newest reading of
+// a published account is held for a minute, because scanning again gives
+// that address a different answer.
+func freshFor(published bool, id int64) string {
+	switch {
+	case !published:
+		return freshNever
+	case id > 0:
+		return freshByID
+	default:
+		return freshNewest
+	}
 }
 
 // cacheAs sets the one cache header this package sends. It is a function so
@@ -586,6 +644,124 @@ func notStored(w http.ResponseWriter, login string) {
 		"error": login + " has not been scanned here. This address serves scans this deployment kept, " +
 			"and there is none for that account: it is not a report of an account with nothing to find.",
 	})
+}
+
+// StoredScans is the list of readings kept for one account, newest first,
+// with no report in any of them.
+type StoredScans struct {
+	Mode  string             `json:"mode"`
+	Login string             `json:"login"`
+	Scans []pgstore.ScanInfo `json:"scans"`
+	// Used and NextAt are the cap as it stands for this account: how many
+	// scans of it are inside the window, and when another becomes possible.
+	// They ride on this answer because this is the one the page asks for to
+	// draw the list of readings, and the cap is a fact about that list.
+	Used   int       `json:"used"`
+	Limit  int       `json:"limit"`
+	NextAt time.Time `json:"next_at,omitempty"`
+}
+
+// storedScans answers which readings of an account are kept.
+//
+// Without it a reader can open the newest and a reading whose number they
+// already know, and has no way to learn that number: the older ones would be
+// there and unreachable, which is worse than not keeping them, because the
+// page would show one photograph and give no sign that others exist.
+func storedScans(w http.ResponseWriter, r *http.Request, login string) {
+	answer := func(scans []pgstore.ScanInfo, used int, nextAt time.Time) {
+		writeJSON(w, StoredScans{
+			Mode: "stored", Login: login, Scans: scans,
+			Used: used, Limit: pgstore.ScansPerDay, NextAt: nextAt,
+		})
+	}
+	s, err := storeFor(r.Context())
+	if err != nil {
+		if storingOff(err) {
+			// An empty list, not a failure: a deployment that keeps nothing
+			// has no readings of this account, which is a true answer.
+			answer([]pgstore.ScanInfo{}, 0, time.Time{})
+			return
+		}
+		fail(w, http.StatusServiceUnavailable, "the store for kept scans could not be reached: "+pgstore.Safe(err))
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storedTimeout)
+	defer cancel()
+	scans, err := s.ListScans(ctx, login, pgstore.KeepPerAccount)
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "the kept scans of that account could not be listed: "+pgstore.Safe(err))
+		return
+	}
+	if scans == nil {
+		scans = []pgstore.ScanInfo{}
+	}
+	// How the cap stands is read from the same store in the same breath. A
+	// failure here is not a failure of the list: the list is what was asked
+	// for, and a cap nobody could count is reported as nothing used.
+	used, nextAt, _ := s.DayUsed(ctx, login)
+	// The same rule as a reading itself: the list belonging to a published
+	// account is part of a public page and may be held for a short while, and
+	// an account nobody published is no-store here too. The account's own
+	// flag rides on each row, so the newest one answers it; an empty list
+	// belongs to no published account and is not cached.
+	if len(scans) > 0 && scans[0].Published {
+		cacheAs(w, freshNewest)
+	}
+	answer(scans, used, nextAt)
+}
+
+// roomForAnother reports whether this deployment will take another scan of an
+// account, and refuses the request itself when it will not.
+//
+// Asked before the scan rather than after it. The write makes the same check
+// under a lock and is the one that decides, but by then the visitor has spent
+// twenty six steps of the deployment's GitHub allowance on a report that
+// cannot be kept, and been told so at the very end.
+//
+// A deployment that would not keep this scan anyway is not capped: the cap
+// exists to bound what the store holds, and a scan nothing stores adds
+// nothing to it. A store that cannot be reached does not refuse either. The
+// write is the guard; this is the courtesy.
+func roomForAnother(w http.ResponseWriter, r *http.Request, target string) bool {
+	if !publishPolicy(target).keep {
+		return true
+	}
+	s, err := storeFor(r.Context())
+	if err != nil {
+		return true
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), storedTimeout)
+	defer cancel()
+	used, nextAt, err := s.DayUsed(ctx, target)
+	if err != nil || used < pgstore.ScansPerDay {
+		return true
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	cacheAs(w, freshNever)
+	if !nextAt.IsZero() {
+		// The same number a person is given in words, for anything reading
+		// this as a machine. Seconds, rounded up, never below one.
+		wait := int64(time.Until(nextAt).Seconds())
+		if wait < 1 {
+			wait = 1
+		}
+		w.Header().Set("Retry-After", strconv.FormatInt(wait, 10))
+	}
+	w.WriteHeader(http.StatusTooManyRequests)
+	said := target + " has been scanned " + strconv.Itoa(used) + " times in the last 24 hours, which is the most this deployment keeps of one account. " +
+		"The readings already taken are on its page."
+	if !nextAt.IsZero() {
+		said += " Another is possible at " + nextAt.UTC().Format("15:04") + " UTC on " + nextAt.UTC().Format("2 Jan 2006") + "."
+	}
+	_ = json.NewEncoder(w).Encode(map[string]any{
+		"code":    "account_limit",
+		"login":   target,
+		"used":    used,
+		"limit":   pgstore.ScansPerDay,
+		"next_at": nextAt.UTC().Format(time.RFC3339),
+		"error":   said,
+	})
+	return false
 }
 
 func storedProfiles(w http.ResponseWriter, r *http.Request) {
