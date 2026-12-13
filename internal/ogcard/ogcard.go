@@ -14,6 +14,19 @@
 // in the same typeface a reader sees when they follow the link, and nothing
 // was downloaded to make that true.
 //
+// They arrive as subsets and not as one file, because that is how a web font
+// is shipped: the browser is handed latin, or vietnamese, or greek, and loads
+// only the ones a page actually needs. A browser stitches those back together
+// by itself, which is why the page was always right; this package has to do
+// it by hand. So every subset is embedded and a rune is looked up in each in
+// turn, and a line of text is drawn as a run per subset. The first version
+// embedded latin alone and it was wrong the moment somebody with a Vietnamese
+// name was scanned: the name came out with holes in it.
+//
+// A name holding a letter no subset has, which is most of the world's
+// scripts, is left off the card rather than drawn with holes. An account's
+// login is always there, so what remains is true and simply says less.
+//
 // What the card says is deliberately almost nothing: the account's own face
 // and its own name. No count of repositories or commits, and not even the
 // date the scan was read.
@@ -35,7 +48,7 @@ package ogcard
 
 import (
 	"bytes"
-	_ "embed"
+	"embed"
 	"fmt"
 	"image"
 	"image/color"
@@ -43,6 +56,7 @@ import (
 	"image/png"
 	"math"
 	"strings"
+	"sync"
 	"time"
 
 	"golang.org/x/image/font"
@@ -51,11 +65,14 @@ import (
 	"golang.org/x/image/math/fixed"
 )
 
-//go:embed plex-400.ttf
-var plexRegular []byte
+//go:embed faces
+var faceFiles embed.FS
 
-//go:embed plex-600.ttf
-var plexSemibold []byte
+// subsets names the pieces one weight of the typeface was shipped in, in the
+// order a rune is looked for in them. Latin first because nearly every rune
+// drawn is in it, and the rest after in no order that matters: the subsets do
+// not overlap, so whichever holds a rune is the only one that does.
+var subsets = []string{"latin", "latin-ext", "vietnamese", "greek", "cyrillic", "cyrillic-ext"}
 
 // The card's size is the one every platform scales from: 1200 by 630 is the
 // 1.91 to 1 that Open Graph asks for, and what Slack, Discord, Facebook and
@@ -74,7 +91,6 @@ var (
 	inkSoft   = color.RGBA{0x9a, 0xa2, 0xb1, 0xff}
 	inkFaint  = color.RGBA{0x6d, 0x75, 0x85, 0xff}
 	signal    = color.RGBA{0x8a, 0xa6, 0xff, 0xff}
-	rule      = color.RGBA{0x32, 0x38, 0x45, 0xff}
 )
 
 // Card is what one picture says. Every field is something the stored scan
@@ -93,42 +109,185 @@ type Card struct {
 	ScannedAt time.Time
 }
 
-// faces holds the two sizes of the two weights the card uses. Building a face
-// is parsing work, so they are built once per process and shared: a crawler
+// text is one weight at one size: the subsets of that weight, a face built
+// from each, and the scratch buffer a rune is looked up through.
+//
+// This is the piece that replaces a bare font.Face everywhere, because a
+// face can only draw the subset it came from and a name does not politely
+// stay inside one.
+type text struct {
+	fonts []*sfnt.Font
+	faces []font.Face
+	buf   sfnt.Buffer
+}
+
+// faceFor is the subset that holds r, or nil when none of them does.
+//
+// GlyphIndex answers 0 with no error for a rune a font has no glyph for,
+// which is the whole question being asked here: 0 is .notdef, the empty box
+// that was being drawn before.
+func (t *text) faceFor(r rune) font.Face {
+	for i, f := range t.fonts {
+		if g, err := f.GlyphIndex(&t.buf, r); err == nil && g != 0 {
+			return t.faces[i]
+		}
+	}
+	return nil
+}
+
+// run is a stretch of a string that one face can draw.
+type run struct {
+	face font.Face
+	s    string
+}
+
+// split breaks a string into the longest runs each single face can draw, and
+// reports whether every rune of it found a face. A rune none of them has is
+// left out of the runs: callers that must not quietly change what a string
+// says check whole before using them.
+func (t *text) split(s string) (runs []run, whole bool) {
+	whole = true
+	for _, r := range s {
+		f := t.faceFor(r)
+		if f == nil {
+			whole = false
+			continue
+		}
+		if n := len(runs); n > 0 && runs[n-1].face == f {
+			runs[n-1].s += string(r)
+			continue
+		}
+		runs = append(runs, run{face: f, s: string(r)})
+	}
+	return runs, whole
+}
+
+// drawable reports whether this weight can draw every rune of s.
+func (t *text) drawable(s string) bool {
+	_, whole := t.split(s)
+	return whole
+}
+
+// measure is how wide s is once drawn.
+//
+// Kerning across a run boundary is lost, because the pair straddles two
+// fonts and neither knows the other. That is a fraction of a pixel at the
+// one place in a string where the script changes, and it is only ever read
+// to decide whether something fits.
+func (t *text) measure(s string) fixed.Int26_6 {
+	runs, _ := t.split(s)
+	var w fixed.Int26_6
+	for _, r := range runs {
+		w += font.MeasureString(r.face, r.s)
+	}
+	return w
+}
+
+// draw writes a string and returns where the next one would start.
+func (t *text) draw(dst *image.RGBA, c color.Color, at fixed.Point26_6, s string) fixed.Point26_6 {
+	runs, _ := t.split(s)
+	for _, r := range runs {
+		d := &font.Drawer{Dst: dst, Src: &image.Uniform{c}, Face: r.face, Dot: at}
+		d.DrawString(r.s)
+		at = d.Dot
+	}
+	return at
+}
+
+// fit shortens a string until it is drawn inside the width given.
+//
+// Measured and not counted. Counting characters was the first attempt and it
+// put "@a-very-long-account-" off the right edge of the card: a login may be
+// thirty nine characters, the face is proportional, and "mmmmm" and "iiiii"
+// are not the same width. So the face is asked, a rune at a time from the
+// end, which costs nothing at this length and cannot be wrong.
+//
+// Runes and not bytes throughout: a display name is text somebody chose and
+// is often not ASCII.
+func (t *text) fit(s string, width int) string {
+	s = strings.TrimSpace(s)
+	limit := fixed.I(width)
+	if t.measure(s) <= limit {
+		return s
+	}
+	r := []rune(s)
+	for n := len(r) - 1; n > 0; n-- {
+		cut := strings.TrimSpace(string(r[:n])) + "…"
+		if t.measure(cut) <= limit {
+			return cut
+		}
+	}
+	return "…"
+}
+
+// faces holds the sizes the card uses. Building one is parsing work across
+// every subset, so they are built once per process and shared: a crawler
 // fetching a card is on a cold serverless instance often enough that this is
 // most of the time the drawing takes.
 type faces struct {
-	login, name, line, small font.Face
+	login, name, small *text
 }
 
-var built *faces
+var (
+	// mu guards both building the faces and drawing with them. Everything
+	// inside a text is scratch space that the font package writes through
+	// while it works, so two cards drawn at once would be two goroutines
+	// sharing one buffer. Drawing a card is a few milliseconds and a card is
+	// fetched once per link, so there is nothing here worth the complication
+	// of a pool.
+	mu    sync.Mutex
+	built *faces
+)
+
+// family parses one weight: every subset of it, in the order they are tried.
+func family(weight string) ([]*sfnt.Font, error) {
+	out := make([]*sfnt.Font, 0, len(subsets))
+	for _, sub := range subsets {
+		name := "faces/plex-" + weight + "-" + sub + ".ttf"
+		blob, err := faceFiles.ReadFile(name)
+		if err != nil {
+			return nil, fmt.Errorf("ogcard: %s is missing: %w", name, err)
+		}
+		f, err := sfnt.Parse(blob)
+		if err != nil {
+			return nil, fmt.Errorf("ogcard: %s could not be read: %w", name, err)
+		}
+		out = append(out, f)
+	}
+	return out, nil
+}
 
 func load() (*faces, error) {
 	if built != nil {
 		return built, nil
 	}
-	reg, err := sfnt.Parse(plexRegular)
+	reg, err := family("400")
 	if err != nil {
-		return nil, fmt.Errorf("ogcard: the regular face could not be read: %w", err)
+		return nil, err
 	}
-	semi, err := sfnt.Parse(plexSemibold)
+	semi, err := family("600")
 	if err != nil {
-		return nil, fmt.Errorf("ogcard: the semibold face could not be read: %w", err)
+		return nil, err
 	}
-	face := func(f *sfnt.Font, size float64) (font.Face, error) {
-		return opentype.NewFace(f, &opentype.FaceOptions{Size: size, DPI: 72, Hinting: font.HintingFull})
+	size := func(fonts []*sfnt.Font, points float64) (*text, error) {
+		t := &text{fonts: fonts}
+		for _, f := range fonts {
+			face, err := opentype.NewFace(f, &opentype.FaceOptions{Size: points, DPI: 72, Hinting: font.HintingFull})
+			if err != nil {
+				return nil, fmt.Errorf("ogcard: a face at %gpt could not be built: %w", points, err)
+			}
+			t.faces = append(t.faces, face)
+		}
+		return t, nil
 	}
 	out := &faces{}
-	if out.login, err = face(semi, 86); err != nil {
+	if out.login, err = size(semi, 86); err != nil {
 		return nil, err
 	}
-	if out.name, err = face(reg, 36); err != nil {
+	if out.name, err = size(reg, 36); err != nil {
 		return nil, err
 	}
-	if out.line, err = face(reg, 30); err != nil {
-		return nil, err
-	}
-	if out.small, err = face(semi, 26); err != nil {
+	if out.small, err = size(semi, 26); err != nil {
 		return nil, err
 	}
 	built = out
@@ -137,6 +296,8 @@ func load() (*faces, error) {
 
 // PNG draws the card and encodes it.
 func (c Card) PNG() ([]byte, error) {
+	mu.Lock()
+	defer mu.Unlock()
 	f, err := load()
 	if err != nil {
 		return nil, err
@@ -167,55 +328,26 @@ func (c Card) PNG() ([]byte, error) {
 	// The account, at the size the page gives it, with the @ in the faint
 	// ink the page uses so the login itself is what the eye lands on.
 	at := fixed.P(textLeft, 300)
-	at = drawText(img, f.login, inkFaint, at, "@")
-	drawText(img, f.login, ink, at, fit(f.login, c.Login, room-font.MeasureString(f.login, "@").Round()))
+	at = f.login.draw(img, inkFaint, at, "@")
+	f.login.draw(img, ink, at, f.login.fit(c.Login, room-f.login.measure("@").Round()))
 
-	if name := strings.TrimSpace(c.Name); name != "" {
-		drawText(img, f.name, inkSoft, fixed.P(textLeft, 362), fit(f.name, name, room))
+	// A name is drawn only when every letter of it can be. Half a name is
+	// not a shorter name, it is a different one, and a name in a script
+	// nothing here holds would come out as a row of empty boxes. Leaving it
+	// off says less and says nothing untrue.
+	if name := strings.TrimSpace(c.Name); name != "" && f.name.drawable(name) {
+		f.name.draw(img, inkSoft, fixed.P(textLeft, 362), f.name.fit(name, room))
 	}
 
 	// The tool's name, bottom right, small.
-	w := font.MeasureString(f.small, "gosint")
-	drawText(img, f.small, inkFaint, fixed.P(Width-92-w.Round(), Height-60), "gosint")
+	w := f.small.measure("gosint")
+	f.small.draw(img, inkFaint, fixed.P(Width-92-w.Round(), Height-60), "gosint")
 
 	var buf bytes.Buffer
 	if err := png.Encode(&buf, img); err != nil {
 		return nil, fmt.Errorf("ogcard: the card could not be encoded: %w", err)
 	}
 	return buf.Bytes(), nil
-}
-
-// drawText writes a string and returns where the next one would start.
-func drawText(dst *image.RGBA, face font.Face, c color.Color, at fixed.Point26_6, text string) fixed.Point26_6 {
-	d := &font.Drawer{Dst: dst, Src: &image.Uniform{c}, Face: face, Dot: at}
-	d.DrawString(text)
-	return d.Dot
-}
-
-// fit shortens a string until it is drawn inside the width given.
-//
-// Measured and not counted. Counting characters was the first attempt and it
-// put "@a-very-long-account-" off the right edge of the card: a login may be
-// thirty nine characters, the face is proportional, and "mmmmm" and "iiiii"
-// are not the same width. So the face is asked, a rune at a time from the
-// end, which costs nothing at this length and cannot be wrong.
-//
-// Runes and not bytes throughout: a display name is text somebody chose and
-// is often not ASCII.
-func fit(face font.Face, s string, width int) string {
-	s = strings.TrimSpace(s)
-	limit := fixed.I(width)
-	if font.MeasureString(face, s) <= limit {
-		return s
-	}
-	r := []rune(s)
-	for n := len(r) - 1; n > 0; n-- {
-		cut := strings.TrimSpace(string(r[:n])) + "…"
-		if font.MeasureString(face, cut) <= limit {
-			return cut
-		}
-	}
-	return "…"
 }
 
 // drawAvatar paints the account's picture as a circle.

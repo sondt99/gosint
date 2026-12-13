@@ -6,10 +6,9 @@ import (
 	"image/color"
 	"image/png"
 	"strings"
+	"sync"
 	"testing"
 	"time"
-
-	"golang.org/x/image/font"
 )
 
 // A card is the one picture a link to a stored scan shows when it is pasted
@@ -110,19 +109,129 @@ func TestNothingIsDrawnPastTheCardsEdge(t *testing.T) {
 		"a-very-long-account-name-here",
 		"Tên Có Dấu Rất Là Dài Và Còn Dài Hơn Nữa",
 	} {
-		got := fit(f.login, s, room)
-		if w := font.MeasureString(f.login, got).Round(); w > room {
+		got := f.login.fit(s, room)
+		if w := f.login.measure(got).Round(); w > room {
 			t.Errorf("fit(%q) = %q, which is %d wide and the room is %d", s, got, w, room)
 		}
 	}
 	// Something that already fits comes back untouched, ellipsis and all.
-	if got := fit(f.login, "octocat", room); got != "octocat" {
+	if got := f.login.fit("octocat", room); got != "octocat" {
 		t.Errorf("a string that fits was changed to %q", got)
 	}
 	// And a width nothing fits in still returns something drawable.
-	if got := fit(f.login, "octocat", 1); got != "…" {
+	if got := f.login.fit("octocat", 1); got != "…" {
 		t.Errorf("fit into no room = %q, want the ellipsis alone", got)
 	}
+}
+
+// TestEveryWeightDrawsTheLettersOfANameThatIsNotEnglish is the fault this
+// package shipped with. The typeface arrives as subsets, latin was the only
+// one embedded, and the first account scanned whose name carried Vietnamese
+// tone marks got a card with empty boxes where the letters should be. A name
+// is the one thing on the card that belongs to the person, so getting it
+// wrong is the worst thing a card can do.
+//
+// Checked at the font and not by looking at the picture: a glyph index of
+// zero IS the empty box, so asking for one is asking exactly the question.
+func TestEveryWeightDrawsTheLettersOfANameThatIsNotEnglish(t *testing.T) {
+	f, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range []string{
+		// Vietnamese, which is what was broken. Every tone mark, both of the
+		// letters Vietnamese adds, and the đồng sign.
+		"Hoàng Tiến Minh",
+		"Lê Phú Đức Nguyễn Thị Hằng",
+		"ăâđêôơư ẠẢẤỀỄỐỢỰỹ ₫",
+		// The rest of what the page's own font covers, so a card is never
+		// again narrower than the page it links to.
+		"Ελληνικά", "Кириллица", "Ĉapelitaj Łódź Ħaġar",
+		// And the one rune this package adds by itself, which would quietly
+		// vanish from the end of anything shortened.
+		"…",
+	} {
+		for name, w := range map[string]*text{"login": f.login, "name": f.name, "small": f.small} {
+			if !w.drawable(s) {
+				for _, r := range s {
+					if w.faceFor(r) == nil {
+						t.Errorf("the %s weight has no glyph for %q (%U), so %q would be drawn with a hole in it", name, r, r, s)
+					}
+				}
+			}
+		}
+	}
+}
+
+// TestANameInAScriptNoSubsetHoldsIsLeftOffRatherThanDrawnAsBoxes. Six
+// subsets is a lot of the Latin, Greek and Cyrillic world and none of the
+// rest of it, so this case is real and has to have an answer. Half a name is
+// not a shorter name, it is a different one.
+func TestANameInAScriptNoSubsetHoldsIsLeftOffRatherThanDrawnAsBoxes(t *testing.T) {
+	f, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const unheld = "名前"
+	if f.name.drawable(unheld) {
+		t.Skip("a subset covering this was added, so the case this guards no longer arises")
+	}
+	bare, err := Card{Login: "octocat"}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	with, err := Card{Login: "octocat", Name: unheld}.PNG()
+	if err != nil {
+		t.Fatalf("PNG: %v", err)
+	}
+	if !bytes.Equal(bare, with) {
+		t.Error("a name none of the subsets can draw put something on the card; it should have been left off")
+	}
+	// A name that is partly drawable is the same answer, for the same
+	// reason: what would be drawn is not the name.
+	mixed, err := Card{Login: "octocat", Name: "Octo 名前"}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(bare, mixed) {
+		t.Error("a name only half of which can be drawn was drawn anyway, which puts a name on the card that nobody has")
+	}
+}
+
+// TestANameThatCanBeDrawnIsDrawn is the other half of the test above: the
+// answer to a name with holes in it must not be to stop drawing names.
+func TestANameThatCanBeDrawnIsDrawn(t *testing.T) {
+	bare, err := Card{Login: "octocat"}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"The Octocat", "Hoàng Tiến Minh", "Ελληνικά"} {
+		with, err := Card{Login: "octocat", Name: name}.PNG()
+		if err != nil {
+			t.Fatalf("PNG with %q: %v", name, err)
+		}
+		if bytes.Equal(bare, with) {
+			t.Errorf("the name %q reached no pixel of the card", name)
+		}
+	}
+}
+
+// TestCardsCanBeDrawnAtOnce. The faces hold scratch buffers that the font
+// package writes through, and this process serves one card per request on a
+// platform that runs requests side by side. Run with -race this fails on a
+// package that forgot to say so.
+func TestCardsCanBeDrawnAtOnce(t *testing.T) {
+	var wg sync.WaitGroup
+	for i := 0; i < 8; i++ {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			if _, err := (Card{Login: "octocat", Name: "Hoàng Tiến Minh"}).PNG(); err != nil {
+				t.Errorf("PNG: %v", err)
+			}
+		}(i)
+	}
+	wg.Wait()
 }
 
 // TestTheCardIsDarkAndCarriesTheBand: the one piece of the page's furniture
