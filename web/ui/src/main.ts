@@ -940,6 +940,7 @@ function mountDossier(report: Report): void {
           <button id="copy-link" type="button" class="btn">Copy link</button>
           <button id="dl-report" type="button" class="btn">Download report</button>
           <button id="dl-data" type="button" class="btn">Download data</button>
+          <button id="scan-again" type="button" class="btn">Scan again</button>
           <button id="restart" type="button" class="btn btn-primary hidden sm:inline-flex">New scan</button>
         </div>
       </div>
@@ -971,6 +972,7 @@ function mountDossier(report: Report): void {
   if (paneEl) wireCharts(paneEl);
   wireHome();
   byId("copy-link")?.addEventListener("click", copyLink);
+  byId("scan-again")?.addEventListener("click", scanAgain);
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("go-gaps")?.addEventListener("click", () => showSection("warnings", true));
@@ -1081,6 +1083,30 @@ async function rendered(button: HTMLButtonElement, format: "md" | "csv", section
     button.disabled = false;
     button.textContent = label;
   }
+}
+
+/**
+ * Runs the account this report is about again.
+ *
+ * The question it answers is the one a stored page provokes: the page says it
+ * is a scan as it stood on its date, and the reader wants to know what is
+ * there now. Without this the only way to ask was to go back to the cover and
+ * type the login again, which is the same scan with extra steps.
+ *
+ * What comes back replaces what this deployment kept, because one account is
+ * one scan. That is the same thing any scan of the account does, from the
+ * cover or from here, and it is why the card a link unfurls into comes back
+ * fresh as well: its address carries the scan's id.
+ *
+ * The token is whichever one the reader gave on the cover, if the browser
+ * still holds it. There is no field for one on this screen, and a rescan that
+ * silently dropped it would come back thinner than the report it replaces and
+ * look like the account had lost something.
+ */
+function scanAgain(): void {
+  const target = state.report?.target ?? state.target;
+  if (!isUsername(target)) return;
+  void scanFor(target, loadToken().token, true);
 }
 
 function newScan(): void {
@@ -1234,11 +1260,23 @@ async function startScan(): Promise<void> {
   const remember = byId<HTMLInputElement>("remember")?.checked ?? false;
   const deep = byId<HTMLInputElement>("deep")?.checked ?? true;
   if (asksForToken()) storeToken(token, remember);
+  await scanFor(target, token, deep);
+}
 
+/**
+ * Runs one account and shows the report.
+ *
+ * Apart from startScan because a scan is started from two places now: the
+ * field on the cover, and Scan again on a report. Everything above this is
+ * reading the form; everything below it is the scan, and the two callers must
+ * not become two implementations of one scan that drift apart.
+ */
+async function scanFor(target: string, token: string, deep: boolean): Promise<void> {
   state.target = target;
   state.error = null;
   state.errorFrom = "scan";
   state.history = null;
+  state.report = null;
   // Whatever is about to be shown was run here and now, so it is not the
   // stored page the reader may have arrived on.
   state.stored = null;
