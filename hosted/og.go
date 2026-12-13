@@ -48,14 +48,14 @@ const avatarHost = "avatars.githubusercontent.com"
 
 // cardFor builds the card for one account, or reports that there is nothing
 // to draw.
-func cardFor(ctx context.Context, login string) (card ogcard.Card, version int64, ok bool) {
+func cardFor(ctx context.Context, login string, id int64) (card ogcard.Card, version int64, ok bool) {
 	s, err := storeFor(ctx)
 	if err != nil {
 		return ogcard.Card{}, 0, false
 	}
 	ctx, cancel := context.WithTimeout(ctx, ogTimeout)
 	defer cancel()
-	info, report, err := s.Latest(ctx, login)
+	info, report, err := s.One(ctx, login, id)
 	if err != nil || report == nil {
 		return ogcard.Card{}, 0, false
 	}
@@ -70,9 +70,9 @@ func cardFor(ctx context.Context, login string) (card ogcard.Card, version int64
 		}
 		card.Avatar = avatarOf(ctx, report.Profile.AvatarURL)
 	}
-	// The scan's own id. The store keeps one scan of an account, so a new
-	// scan is a new id, which is exactly what a cache key needs: see
-	// cardURL for why the picture's address carries it.
+	// The reading's own id, which is exactly what a cache key needs: a
+	// reading is written once and never changes, and scanning again makes a
+	// new one. See cardURL for why the picture's address carries it.
 	return card, info.ID, true
 }
 
@@ -98,6 +98,18 @@ func cardURL(origin, login string, version int64) string {
 	u := origin + "/api/og?login=" + url.QueryEscape(login)
 	if version > 0 {
 		u += "&v=" + strconv.FormatInt(version, 10)
+	}
+	return u
+}
+
+// pageURL is the address a page carries as its own: the account, or one of
+// its readings. A page at /{login}/{id} that named /{login} as its address
+// would be telling every crawler that the two are one page, and whichever it
+// kept would be the wrong one half the time.
+func pageURL(origin, login string, id int64) string {
+	u := origin + "/" + url.PathEscape(login)
+	if id > 0 {
+		u += "/" + strconv.FormatInt(id, 10)
 	}
 	return u
 }
@@ -155,7 +167,7 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "login must be a valid GitHub username")
 		return
 	}
-	card, _, ok := cardFor(r.Context(), login)
+	card, _, ok := cardFor(r.Context(), login, 0)
 	if !ok {
 		// No picture for an account nothing is stored for. A 404 is what the
 		// crawlers expect and what stops them caching an empty frame.
@@ -189,7 +201,7 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 //
 // Everything in it is escaped. A display name is text the scanned account
 // chose, and it is going into an attribute.
-func OGTags(card ogcard.Card, version int64, ok bool, origin string) string {
+func OGTags(card ogcard.Card, version int64, ok bool, origin string, id int64) string {
 	if !ok {
 		return ""
 	}
@@ -205,7 +217,7 @@ func OGTags(card ogcard.Card, version int64, ok bool, origin string) string {
 	// card is a photograph without saying when it was taken, so a reader is
 	// not told that this is the account as it stands now.
 	said := "What this account had left in public on GitHub, when it was scanned."
-	page := origin + "/" + url.PathEscape(card.Login)
+	page := pageURL(origin, card.Login, id)
 	img := cardURL(origin, card.Login, version)
 	e := html.EscapeString
 	var b strings.Builder
@@ -267,10 +279,7 @@ func originOf(r *http.Request) string {
 // The HTML is handed in rather than read here, because the built page lives
 // in the assets the web package embeds and this package is below it.
 func Page(w http.ResponseWriter, r *http.Request, index []byte) {
-	login := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("login"), "@"))
-	if login == "" {
-		login = strings.Trim(r.URL.Path, "/")
-	}
+	login, id := pageAddress(r)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// Whether this page may be indexed is a decision the page itself makes
 	// from what /api/stored says, and nothing is cached in between.
@@ -282,8 +291,43 @@ func Page(w http.ResponseWriter, r *http.Request, index []byte) {
 		_, _ = w.Write(index)
 		return
 	}
-	card, version, ok := cardFor(r.Context(), login)
-	_, _ = w.Write(withOG(index, OGTags(card, version, ok, originOf(r))))
+	card, version, ok := cardFor(r.Context(), login, id)
+	_, _ = w.Write(withOG(index, OGTags(card, version, ok, originOf(r), id)))
+}
+
+// pageAddress reads which account, and which of its readings, a request is
+// for.
+//
+// From the query where the deployment's rewrite put it, and from the path
+// otherwise, because the server this package shares with the command line
+// rewrites nothing and hands the path through as it stands. Two sources and
+// one rule: see loginPath in web, which is the same rule in the same words.
+func pageAddress(r *http.Request) (login string, id int64) {
+	q := r.URL.Query()
+	login = strings.TrimSpace(strings.TrimPrefix(q.Get("login"), "@"))
+	if raw := strings.TrimSpace(q.Get("id")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			id = n
+		}
+	}
+	if login != "" {
+		return login, id
+	}
+	parts := strings.Split(strings.Trim(r.URL.Path, "/"), "/")
+	if len(parts) == 0 || len(parts) > 2 {
+		return "", 0
+	}
+	login = parts[0]
+	if len(parts) == 2 {
+		n, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || n <= 0 {
+			// A second segment that is not a reading is not an address this
+			// page serves, and must not fall back to the account's newest.
+			return "", 0
+		}
+		id = n
+	}
+	return login, id
 }
 
 // withOG puts a block of tags into the page's head.

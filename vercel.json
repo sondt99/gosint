@@ -44,6 +44,10 @@
     {
       "source": "/:login([A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38})",
       "destination": "/api/page?login=:login"
+    },
+    {
+      "source": "/:login([A-Za-z0-9](?:[A-Za-z0-9]|-[A-Za-z0-9]){0,38})/:id(\\d+)",
+      "destination": "/api/page?login=:login&id=:id"
     }
   ],
   "headers": [

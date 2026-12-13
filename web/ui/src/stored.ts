@@ -9,16 +9,24 @@
 // module needs from the page it is handed, and what touches the document says
 // so in its name.
 
-import { escapeHtml, when } from "./format";
+import { escapeHtml, num, when } from "./format";
 import { isUsername } from "./scan";
-import type { PublishedProfile, StoredScan } from "./types";
+import type { PublishedProfile, StoredScan, StoredScanInfo, StoredScanList } from "./types";
+
+/** An address this page serves: an account, and which of its readings. */
+export interface StoredAddress {
+  login: string;
+  /** The reading named by the address, or 0 for the newest. */
+  id: number;
+}
 
 /**
- * Reads /{login} out of a path, and returns null for every other path.
+ * Reads /{login} and /{login}/{id} out of a path, and returns null for every
+ * other path.
  *
- * It used to read /{login}/{id} as well, for one particular scan of an
- * account. The store keeps the newest scan of an account and nothing older
- * now, so there is no other scan to address.
+ * The second form is one particular reading of an account. It is what makes
+ * the readings this deployment keeps reachable at all: without an address of
+ * their own they would be rows nothing can link to.
  *
  * It is the browser's half of a rule three places apply: the rewrite in
  * vercel.json, loginPath in web/web.go, and this. A path it accepts loads a
@@ -27,11 +35,19 @@ import type { PublishedProfile, StoredScan } from "./types";
  * "/static/main.js" all reach this page's script when a deployment is
  * misconfigured, and none of them is an account.
  */
-export function storedAddress(pathname: string): string | null {
+export function storedAddress(pathname: string): StoredAddress | null {
   const parts = pathname.split("/").filter((part) => part !== "");
-  if (parts.length !== 1) return null;
+  if (parts.length === 0 || parts.length > 2) return null;
   const login = parts[0] as string;
-  return isUsername(login) ? login : null;
+  if (!isUsername(login)) return null;
+  if (parts.length === 1) return { login, id: 0 };
+  const raw = parts[1] as string;
+  // Only digits, checked here rather than left to Number: Number(" 12 ") is
+  // 12 and Number("0x10") is 16, and this goes into a request.
+  if (!/^[0-9]+$/.test(raw)) return null;
+  const id = Number(raw);
+  if (!Number.isSafeInteger(id) || id <= 0) return null;
+  return { login, id };
 }
 
 /** The address this page serves one account at, or null for a name that cannot be one. */
@@ -91,6 +107,80 @@ export function missingNote(login: string): string {
       it in this browser.
     </p>
   </div>`;
+}
+
+/**
+ * The readings of this account that are kept here, and how its cap stands.
+ *
+ * Without it a reader sees one photograph and has no sign that others exist:
+ * the store keeps up to thirty and each has an address, but only one a
+ * number nothing on the page would tell them. The one being read is in the
+ * list and marked rather than left out, so the list is the whole of what is
+ * kept and not a list of the others.
+ *
+ * The dates are the scans' own and not when they reached the store, which is
+ * the same rule the public listing follows: a reader is being shown when the
+ * account was read, not when a row was written.
+ */
+export function earlierScans(login: string, current: number, held: StoredScanList): string {
+  const scans: readonly StoredScanInfo[] = held?.scans ?? [];
+  const rows = scans
+    .filter((s) => s && Number.isFinite(s.id) && s.id > 0)
+    .map((s) => {
+      const date = when(s.finished_at || s.created_at) || "at an unrecorded time";
+      const gaps = typeof s.gaps === "number" && s.gaps > 0 ? `${num(s.gaps)} gap${s.gaps === 1 ? "" : "s"}` : "";
+      const marks = [gaps, s.anonymous ? "no token" : ""].filter(Boolean).join(", ");
+      const detail = marks ? `<span class="shrink-0 text-ink-soft">${escapeHtml(marks)}</span>` : "";
+      if (s.id === current) {
+        return `<li class="border-b border-rule-soft">
+          <span class="stored-run" aria-current="page">
+            <span class="min-w-0 truncate font-medium">${escapeHtml(date)}<span class="text-ink-soft">, the one shown</span></span>
+            ${detail}
+          </span>
+        </li>`;
+      }
+      const href = profileHref(login);
+      if (!href) return "";
+      return `<li class="border-b border-rule-soft">
+        <a class="stored-run" href="${escapeHtml(href)}/${s.id}">
+          <span class="min-w-0 truncate">${escapeHtml(date)}</span>
+          ${detail}
+        </a>
+      </li>`;
+    })
+    .join("");
+
+  const cap = capLine(held);
+  // One reading is not a history, and a list of one adds nothing. The cap
+  // line can still be worth saying on its own: a reader who has just been
+  // refused a scan is owed the reason and the time.
+  if (!rows || scans.length < 2) return cap ? `<p class="text-sm leading-relaxed text-ink-soft">${cap}</p>` : "";
+  return `<h2 id="earlier-title" class="text-sm font-medium">Readings kept of this account</h2>
+    <p class="mt-1 text-sm leading-relaxed text-ink-soft">
+      ${num(scans.length)} readings are kept here, newest first. Each is the account as it stood on its own
+      date, so opening two of them is how this deployment shows what changed. ${cap}
+    </p>
+    <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
+}
+
+/**
+ * How the cap on this account stands, in a sentence, or nothing when there
+ * is nothing worth saying.
+ *
+ * Only said once an account is at its cap or one short of it. Below that the
+ * number is a limit nobody is near, and a page that counted down from three
+ * on every visit would be making a rule sound like a warning.
+ */
+function capLine(held: StoredScanList): string {
+  const used = typeof held?.used === "number" ? held.used : 0;
+  const limit = typeof held?.limit === "number" ? held.limit : 0;
+  if (limit <= 0 || used < limit - 1) return "";
+  const left = limit - used;
+  if (left > 0) {
+    return `${num(left)} more ${left === 1 ? "reading" : "readings"} of this account may be taken today.`;
+  }
+  const back = when(held.next_at ?? "");
+  return `This account has had the ${num(limit)} readings a day this deployment keeps${back ? `, so the next one is possible after ${escapeHtml(back)}` : ""}.`;
 }
 
 /**

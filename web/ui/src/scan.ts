@@ -371,6 +371,12 @@ export async function scanInSteps(scan: StepScan): Promise<Report> {
         step--;
         continue;
       }
+      // The deployment already holds every reading of this account it keeps
+      // in a day. Every later step would be refused the same way, and the
+      // refusal is carried out whole rather than flattened to its text: the
+      // page sends the reader to that account's own readings, which is what
+      // they were going to be shown at the end of this scan anyway.
+      if (error instanceof StepError && error.code === "account_limit") throw error;
       // The first step is the profile: without it there is nothing to build
       // on. A 4xx is the server refusing, and the next step would be refused
       // the same way.

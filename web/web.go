@@ -120,9 +120,10 @@ func (s *server) routes() (http.Handler, error) {
 	return localOnly(mux), nil
 }
 
-// pageAtLogin serves the page itself for a path that is a GitHub login and
-// nothing else, so /{login} renders the newest stored scan of that account
-// (issue #42). The page reads the path and asks /api/stored for it.
+// pageAtLogin serves the page itself for a path that names an account, so
+// /{login} renders the newest reading of it and /{login}/{id} renders one of
+// the earlier ones (issue #42). The page reads the path and asks /api/stored
+// for it.
 //
 // The order matters and is the same order the deployment uses: a real file
 // wins, so the assets are served as they are, and only a path with no file
@@ -131,7 +132,7 @@ func (s *server) routes() (http.Handler, error) {
 // login falls through to the file server, which answers 404 as before.
 func pageAtLogin(assets fs.FS, files http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, serves := loginPath(r.URL.Path); !serves {
+		if _, _, serves := loginPath(r.URL.Path); !serves {
 			files.ServeHTTP(w, r)
 			return
 		}
@@ -150,23 +151,26 @@ func pageAtLogin(assets fs.FS, files http.Handler) http.Handler {
 	})
 }
 
-// loginPath reads /{login}, the one address a stored scan is served at. It
-// returns the login and whether the path is that at all.
-//
-// It used to read /{login}/{id} as well, for a particular scan of an account.
-// The store keeps one scan of each account now (keepPerAccount in
-// internal/pgstore), so there is no other scan to address and that path is
-// gone rather than left answering with the only one there is.
+// loginPath reads the two addresses a stored scan is served at: /{login} for
+// the newest reading of an account, and /{login}/{id} for one of the earlier
+// ones. It returns the login, the id, and whether the path is one of those.
 //
 // It is the Go half of the same rule the page applies in the browser and the
 // deployment applies in its rewrite. GitHub's own rule for a login: one to
 // thirty nine characters, letters and digits, single hyphens between them.
-func loginPath(path string) (login string, ok bool) {
-	trimmed := strings.Trim(path, "/")
-	if trimmed == "" || strings.Contains(trimmed, "/") || !hosted.ValidTarget(trimmed) {
-		return "", false
+func loginPath(path string) (login string, id int64, ok bool) {
+	parts := strings.Split(strings.Trim(path, "/"), "/")
+	if len(parts) == 0 || len(parts) > 2 || !hosted.ValidTarget(parts[0]) {
+		return "", 0, false
 	}
-	return trimmed, true
+	if len(parts) == 2 {
+		n, err := strconv.ParseInt(parts[1], 10, 64)
+		if err != nil || n <= 0 {
+			return "", 0, false
+		}
+		id = n
+	}
+	return parts[0], id, true
 }
 
 // Serve starts the HTTP server and blocks until ctx is cancelled.

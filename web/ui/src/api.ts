@@ -1,4 +1,4 @@
-import type { Changes, Meta, PublishedProfile, QuotaBucket, RepoHistory, Report, RunInfo, StoredScan } from "./types";
+import type { Changes, Meta, PublishedProfile, QuotaBucket, RepoHistory, Report, RunInfo, StoredScan, StoredScanList } from "./types";
 import type { ClaimIssued, ClaimProved } from "./claim";
 
 export interface ScanProgress {
@@ -415,11 +415,41 @@ export async function claim(login: string, proof = ""): Promise<ClaimIssued & Cl
   return body as ClaimIssued & ClaimProved;
 }
 
-/** Reads the scan this deployment kept for one account. */
-export async function fetchStored(login: string): Promise<StoredScan> {
+/**
+ * The readings this deployment kept of one account, and how the cap on it
+ * stands.
+ *
+ * Anything that goes wrong is an empty list. This decorates a page that
+ * already works: a reader who cannot see the earlier readings has still been
+ * shown the one they asked for, and an error about a list would be noise
+ * over a page that is fine.
+ */
+export async function fetchStoredScans(login: string): Promise<StoredScanList> {
+  const nothing: StoredScanList = { mode: "stored", login, scans: [] };
+  try {
+    const res = await fetch(`/api/stored?login=${encodeURIComponent(login)}&scans=1`);
+    if (!res.ok) return nothing;
+    const body = (await res.json()) as Partial<StoredScanList>;
+    if (!Array.isArray(body?.scans)) return nothing;
+    return { ...nothing, ...body, scans: body.scans };
+  } catch {
+    return nothing;
+  }
+}
+
+/**
+ * Reads a scan this deployment kept for one account: the newest, or the one
+ * an id names.
+ */
+export async function fetchStored(login: string, id = 0): Promise<StoredScan> {
+  // Built by hand rather than with URLSearchParams, which spells a space as
+  // a plus. Both are read the same way by the server, but the spelling is
+  // what the tests pin, and a request this page makes should look the same
+  // whichever part of it was built last.
+  const query = `login=${encodeURIComponent(login)}${id > 0 ? `&id=${encodeURIComponent(String(id))}` : ""}`;
   let res: Response;
   try {
-    res = await fetch(`/api/stored?login=${encodeURIComponent(login)}`);
+    res = await fetch(`/api/stored?${query}`);
   } catch (error) {
     throw new Error(
       `Could not reach the server (${error instanceof Error ? error.message : String(error)}). Check your connection and try again.`,

@@ -1,8 +1,8 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoredMissing, fetchPublished, fetchStored } from "./api";
-import { missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
-import type { PublishedProfile, Report, StoredScan } from "./types";
+import { earlierScans, missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import type { PublishedProfile, Report, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 
 const HOSTILE = '"><img src=x onerror=alert(1)><script>alert(1)</script>';
 
@@ -63,20 +63,38 @@ afterEach(() => {
 /* ------------------------------------------------------- the address --- */
 
 describe("the address a stored scan is served at", () => {
-  it("reads a login and nothing else", () => {
-    expect(storedAddress("/octocat")).toBe("octocat");
-    expect(storedAddress("/octocat/")).toBe("octocat");
-    expect(storedAddress("/a-b-c")).toBe("a-b-c");
-    expect(storedAddress("/a")).toBe("a");
-    expect(storedAddress(`/${"a".repeat(39)}`)).toBe("a".repeat(39));
+  it("reads a login, with no reading named", () => {
+    expect(storedAddress("/octocat")).toEqual({ login: "octocat", id: 0 });
+    expect(storedAddress("/octocat/")).toEqual({ login: "octocat", id: 0 });
+    expect(storedAddress("/a-b-c")).toEqual({ login: "a-b-c", id: 0 });
+    expect(storedAddress("/a")).toEqual({ login: "a", id: 0 });
+    expect(storedAddress(`/${"a".repeat(39)}`)).toEqual({ login: "a".repeat(39), id: 0 });
   });
 
-  // There used to be a second address, /{login}/{id}, for one particular
-  // scan of an account. The store keeps the newest scan of an account and
-  // nothing older now, so there is no other scan to address and the path is
-  // gone rather than left answering with the only one there is.
-  it("is not an account at a path with a scan number after the login", () => {
-    for (const path of ["/octocat/42", "/octocat/1", "/octocat/42/more"]) {
+  // The second address, /{login}/{id}, is one of the readings kept of that
+  // account. It is what makes them reachable at all: without an address of
+  // their own they would be rows nothing can link to.
+  it("reads the reading a path names", () => {
+    expect(storedAddress("/octocat/42")).toEqual({ login: "octocat", id: 42 });
+    expect(storedAddress("/octocat/1")).toEqual({ login: "octocat", id: 1 });
+    expect(storedAddress("/a-b-c/999999")).toEqual({ login: "a-b-c", id: 999999 });
+  });
+
+  // An id goes into a request, so it is read as digits and nothing else.
+  // Number(" 12 ") is 12 and Number("0x10") is 16, and either would turn a
+  // path nobody wrote into a reading somebody gets.
+  it("reads nothing as a reading but digits", () => {
+    for (const path of [
+      "/octocat/0",
+      "/octocat/-1",
+      "/octocat/ 42",
+      "/octocat/42 ",
+      "/octocat/0x10",
+      "/octocat/4e2",
+      "/octocat/42.0",
+      "/octocat/+42",
+      "/octocat/42/more",
+    ]) {
       expect(storedAddress(path), path).toBeNull();
     }
   });
@@ -311,5 +329,84 @@ describe("asking the server for a stored scan", () => {
 
     vi.stubGlobal("fetch", () => Promise.reject(new Error("network down")));
     expect(await fetchPublished()).toEqual([]);
+  });
+});
+
+/* ------------------------------------- the readings kept of an account --- */
+
+function reading(over: Partial<StoredScanInfo> = {}): StoredScanInfo {
+  return { id: 9, login: "octocat", finished_at: "2026-03-04T10:02:00Z", published: true, ...over };
+}
+
+function held(scans: StoredScanInfo[], over: Partial<StoredScanList> = {}): StoredScanList {
+  return { mode: "stored", login: "octocat", scans, limit: 3, used: scans.length, ...over };
+}
+
+describe("the readings kept of an account", () => {
+  it("links each one at an address of its own", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8 }), reading({ id: 7 })]));
+    expect(html).toContain('href="/octocat/8"');
+    expect(html).toContain('href="/octocat/7"');
+    // The one being read is in the list and marked, not left out: the list
+    // is the whole of what is kept, not a list of the others.
+    expect(html).not.toContain('href="/octocat/9"');
+    expect(html).toContain('aria-current="page"');
+    expect(html).toContain("the one shown");
+  });
+
+  it("shows each reading's own date, in UTC", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-01T07:30:00Z" })]));
+    expect(html).toContain("04 Mar 2026, 10:02 UTC");
+    expect(html).toContain("01 Mar 2026, 07:30 UTC");
+  });
+
+  // One reading is not a history, and a list of one is noise on the page.
+  it("is nothing at all for a single reading", () => {
+    expect(earlierScans("octocat", 9, held([reading()]))).toBe("");
+    expect(earlierScans("octocat", 9, held([]))).toBe("");
+  });
+
+  // Until an account is near its cap the number is a limit nobody is close
+  // to, and counting down from three on every visit makes a rule sound like
+  // a warning.
+  it("says nothing about the cap until the cap is near", () => {
+    expect(earlierScans("octocat", 9, held([reading()], { used: 1 }))).toBe("");
+    const two = earlierScans("octocat", 9, held([reading(), reading({ id: 8 })], { used: 1 }));
+    expect(two).not.toMatch(/may be taken today/);
+  });
+
+  it("says when another reading is possible once there are none left", () => {
+    const html = earlierScans(
+      "octocat",
+      9,
+      held([reading(), reading({ id: 8 })], { used: 3, next_at: "2026-03-05T09:00:00Z" }),
+    );
+    expect(html).toMatch(/3 readings a day/);
+    expect(html).toContain("05 Mar 2026, 09:00 UTC");
+  });
+
+  it("says how many are left when one is", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8 })], { used: 2 }));
+    expect(html).toMatch(/1 more reading of this account may be taken today/);
+  });
+
+  // A login that could not be an address must not become one, and a display
+  // name an account chose is text.
+  it("builds no link from a login that cannot be one", () => {
+    const html = earlierScans(HOSTILE, 9, held([reading(), reading({ id: 8 })]));
+    expect(html).not.toContain("<img");
+    expect(html).not.toContain("<script>");
+    expect(html).not.toContain("href=\"/" + HOSTILE);
+  });
+
+  it("drops a row whose id could not be one", () => {
+    const html = earlierScans(
+      "octocat",
+      9,
+      held([reading(), reading({ id: 0 }), reading({ id: -1 }), reading({ id: 8 })]),
+    );
+    expect(html).toContain('href="/octocat/8"');
+    expect(html).not.toContain('href="/octocat/0"');
+    expect(html).not.toContain('href="/octocat/-1"');
   });
 });

@@ -323,31 +323,35 @@ func TestTheAddressOfAStoredScanIsReadTheSameWayEverywhere(t *testing.T) {
 	cases := []struct {
 		path  string
 		login string
+		id    int64
 		ok    bool
 	}{
-		{"/octocat", "octocat", true},
-		{"/octocat/", "octocat", true},
-		{"/a-b-c", "a-b-c", true},
+		{"/octocat", "octocat", 0, true},
+		{"/octocat/", "octocat", 0, true},
+		{"/a-b-c", "a-b-c", 0, true},
+		// One of the readings kept of that account.
+		{"/octocat/42", "octocat", 42, true},
+		{"/octocat/1", "octocat", 1, true},
 		// Not a login, or not an address this page serves.
-		{"/", "", false},
-		{"/api/stored", "", false},
-		{"/static/main.js", "", false},
-		{"/index.html", "", false},
-		{"/favicon.ico", "", false},
-		{"/not--valid", "", false},
-		{"/-leading", "", false},
-		// There used to be a second address, /{login}/{id}, for one scan of
-		// an account among several. The store keeps the newest and nothing
-		// older now, so there is no other scan to address.
-		{"/octocat/42", "", false},
-		{"/octocat/1", "", false},
-		{"/octocat/not-a-number", "", false},
-		{"/octocat/42/more", "", false},
+		{"/", "", 0, false},
+		{"/api/stored", "", 0, false},
+		{"/static/main.js", "", 0, false},
+		{"/index.html", "", 0, false},
+		{"/favicon.ico", "", 0, false},
+		{"/not--valid", "", 0, false},
+		{"/-leading", "", 0, false},
+		// A second segment that is not a reading is not an address at all.
+		// Falling back to the account's newest would answer a question
+		// nobody asked with a photograph they did not name.
+		{"/octocat/not-a-number", "", 0, false},
+		{"/octocat/0", "", 0, false},
+		{"/octocat/-1", "", 0, false},
+		{"/octocat/42/more", "", 0, false},
 	}
 	for _, c := range cases {
-		login, ok := loginPath(c.path)
-		if ok != c.ok || login != c.login {
-			t.Errorf("loginPath(%q) = %q, %v, want %q, %v", c.path, login, ok, c.login, c.ok)
+		login, id, ok := loginPath(c.path)
+		if ok != c.ok || login != c.login || id != c.id {
+			t.Errorf("loginPath(%q) = %q, %d, %v, want %q, %d, %v", c.path, login, id, ok, c.login, c.id, c.ok)
 		}
 	}
 }
@@ -376,7 +380,7 @@ func TestTheHostedServerServesThePageAtALogin(t *testing.T) {
 	if page.Code != http.StatusOK {
 		t.Fatalf("the page itself answered %d", page.Code)
 	}
-	for _, path := range []string{"/octocat", "/octocat/"} {
+	for _, path := range []string{"/octocat", "/octocat/", "/octocat/42"} {
 		rec := ask(path)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s answered %d, want the page", path, rec.Code)
@@ -389,11 +393,13 @@ func TestTheHostedServerServesThePageAtALogin(t *testing.T) {
 		}
 	}
 
-	// The address that used to serve one scan of an account among several is
-	// gone with the history it addressed, and falls through to the file
-	// server like any other path that is not a login.
-	if rec := ask("/octocat/42"); rec.Code == http.StatusOK {
-		t.Error("/octocat/42 still serves the page, where there is no second scan to address")
+	// A second segment that is not a reading is not an address this server
+	// serves, and falls through to the file server like any other path that
+	// is not a login.
+	for _, path := range []string{"/octocat/not-a-number", "/octocat/0", "/octocat/42/more"} {
+		if rec := ask(path); rec.Code == http.StatusOK {
+			t.Errorf("%s serves the page, where it names no reading", path)
+		}
 	}
 
 	// The API keeps its own routes. /api/stored is the one the page asks.

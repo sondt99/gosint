@@ -722,6 +722,46 @@ export interface StoredScan {
   report: Report;
 }
 
+/**
+ * One reading this deployment kept, without its report, as
+ * /api/stored?login=X&scans=1 lists them. The counts come from their own
+ * columns, which is why a listing never has to carry a report.
+ */
+export interface StoredScanInfo {
+  id: number;
+  login: string;
+  kind?: string;
+  started_at?: string;
+  finished_at?: string;
+  created_at?: string;
+  anonymous?: boolean;
+  collectors?: string[];
+  gaps?: number;
+  report_bytes?: number;
+  published?: boolean;
+  display_name?: string;
+  summary?: Record<string, unknown>;
+}
+
+/**
+ * The answer to a listing of one account's kept readings, and how the cap on
+ * that account stands.
+ *
+ * The cap rides on this answer because this is the one the page asks for to
+ * draw the list, and how many readings may still be taken is a fact about
+ * that list rather than a separate question.
+ */
+export interface StoredScanList {
+  mode: "stored";
+  login: string;
+  scans: StoredScanInfo[];
+  /** How many readings of the account are inside the window. */
+  used?: number;
+  /** How many it may have in that window. */
+  limit?: number;
+  /** When another becomes possible, empty when none is due. */
+  next_at?: string;
+}
 
 /** One branch of a fork, compared against the parent's default branch. */
 export interface ForkBranch {

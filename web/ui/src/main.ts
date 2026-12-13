@@ -1,6 +1,7 @@
 import "./styles.css";
 import {
   ScanCancelled,
+  StepError,
   StoredMissing,
   downloadHistoryJson,
   downloadJson,
@@ -17,6 +18,7 @@ import {
   finishHosted,
   recallRun,
   fetchStored,
+  fetchStoredScans,
   loadToken,
   rememberRun,
   scanHosted,
@@ -33,7 +35,7 @@ import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import { earlierScans, missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
 import {
   applyTheme,
   nextTheme,
@@ -1020,6 +1022,7 @@ function mountDossier(report: Report): void {
           </p>
           ${state.stored ? storedNote(state.stored) : ""}
           <div id="ran-out" hidden></div>
+          ${state.stored ? `<section id="earlier" class="mt-6 max-w-[36rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
           </div>
         </div>
         <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
@@ -1206,6 +1209,7 @@ function scanAgain(): void {
 }
 
 function newScan(): void {
+  shownPath = "";
   state.error = null;
   state.target = "";
   state.history = null;
@@ -1428,6 +1432,16 @@ async function scanFor(target: string, token: string, deep: boolean): Promise<vo
     drawRanOut();
   } catch (error) {
     window.clearInterval(ticker);
+    // The deployment holds every reading of this account it keeps today. The
+    // readings themselves are the answer to what the reader wanted, and they
+    // are on that account's page, with the line that says when another is
+    // possible. Landing them on the cover instead would be a refusal and
+    // nothing else.
+    if (error instanceof StepError && error.code === "account_limit") {
+      cancelScan = null;
+      await openStoredPage(target);
+      return;
+    }
     state.error =
       error instanceof ScanCancelled
         ? null
@@ -1509,9 +1523,26 @@ async function runStepScan(target: string, token: string, resume?: { run: string
  * nothing is stored for gets the cover with an explanation, never an empty
  * report, which a reader would take for an account with nothing to find.
  */
-async function openStoredPage(login: string): Promise<void> {
+/**
+ * The address a stored page is being shown at, lower cased.
+ *
+ * Kept because popstate fires for a hash moving as well as for the path, and
+ * a page that refetched itself every time a section changed would throw away
+ * the pane the reader was on. Comparing the address rather than the id is
+ * what makes /{login} and /{login}/{newest id} tell themselves apart: they
+ * are the same reading at two addresses, and stepping between them is a
+ * move the reader made.
+ */
+let shownPath = "";
+
+function atPath(at: { login: string; id: number }): string {
+  return (at.id > 0 ? `/${at.login}/${at.id}` : `/${at.login}`).toLowerCase();
+}
+
+async function openStoredPage(login: string, id = 0): Promise<void> {
   try {
-    const scan = await fetchStored(login);
+    const scan = await fetchStored(login, id);
+    shownPath = atPath({ login, id });
     state.stored = scan;
     // Read from the store, not run here, whatever a previous screen in this
     // tab was.
@@ -1521,6 +1552,9 @@ async function openStoredPage(login: string): Promise<void> {
     state.section = "summary";
     mountDossier(scan.report);
     drawRanOut();
+    // After the page is up. The list decorates a page that already works, so
+    // it must never hold it back and must never break it.
+    void showEarlierScans(login, scan.id);
   } catch (error) {
     state.stored = null;
     if (error instanceof StoredMissing) {
@@ -1532,6 +1566,22 @@ async function openStoredPage(login: string): Promise<void> {
     }
     mountCover();
   }
+}
+
+/**
+ * Lists the readings of this account kept here, under the report.
+ *
+ * Asked for after the page is up, and every failure is an empty list: this
+ * decorates a page that already works, so it must never hold the page back
+ * and must never be the reason one does not appear.
+ */
+async function showEarlierScans(login: string, current: number): Promise<void> {
+  const held = await fetchStoredScans(login);
+  const box = byId("earlier");
+  // The reader may have gone back to the cover while this was on its way.
+  if (!box || !state.stored) return;
+  box.innerHTML = earlierScans(login, current, held);
+  box.hidden = box.innerHTML === "";
 }
 
 /**
@@ -1612,10 +1662,11 @@ async function boot(): Promise<void> {
   if (await resumeScan()) return;
 
   // The address decides first. /{login} is a page of its own on a deployment
-  // that keeps scans, and on one that does not it is the cover saying so.
-  const login = storedAddress(window.location.pathname);
-  if (login) {
-    await openStoredPage(login);
+  // that keeps scans, /{login}/{id} is one of the readings it kept, and on a
+  // deployment that keeps nothing either is the cover saying so.
+  const at = storedAddress(window.location.pathname);
+  if (at) {
+    await openStoredPage(at.login, at.id);
     return;
   }
   if (!hosted()) {
@@ -1649,17 +1700,18 @@ narrow.addEventListener("change", () => {
  * by the time anybody can press anything.
  */
 async function showAddress(): Promise<void> {
-  const login = storedAddress(window.location.pathname);
-  if (login) {
+  const at = storedAddress(window.location.pathname);
+  if (at) {
     // Already showing it: a hash moving under us is not a reason to fetch
-    // the page again.
-    const shown = state.report?.target ?? "";
-    if (state.stored && shown.toLowerCase() === login.toLowerCase()) return;
-    await openStoredPage(login);
+    // the page again. The reading has to match as well as the account, or
+    // stepping back from one reading to another would do nothing.
+    if (state.stored && shownPath === atPath(at)) return;
+    await openStoredPage(at.login, at.id);
     return;
   }
   // The root. Nothing of the report that was on screen survives, or the
   // cover would be drawn over the top of state that says a report is open.
+  shownPath = "";
   state.report = null;
   state.stored = null;
   state.history = null;

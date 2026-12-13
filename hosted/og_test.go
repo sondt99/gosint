@@ -40,7 +40,7 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 		Login: "octocat", Name: "The Octocat",
 		ScannedAt: time.Date(2026, 12, 12, 10, 5, 0, 0, time.UTC),
 	}
-	tags := OGTags(card, 139, true, "https://example.test")
+	tags := OGTags(card, 139, true, "https://example.test", 0)
 	for _, want := range []string{
 		`content="https://example.test/api/og?login=octocat&amp;v=139"`,
 		`property="og:title" content="The Octocat (@octocat)"`,
@@ -70,7 +70,7 @@ func TestTheTagsPointAtTheVersionedCard(t *testing.T) {
 	}
 	// An account nothing is stored for gets nothing at all: a link that
 	// unfurls into an empty frame is worse than one that stays a link.
-	if got := OGTags(ogcard.Card{}, 0, false, "https://example.test"); got != "" {
+	if got := OGTags(ogcard.Card{}, 0, false, "https://example.test", 0); got != "" {
 		t.Errorf("tags for an account with no scan: %q", got)
 	}
 }
@@ -95,7 +95,7 @@ func describedBy(tags string) string {
 
 func TestADisplayNameCannotBreakOutOfAnAttribute(t *testing.T) {
 	card := ogcard.Card{Login: "octocat", Name: `" /><script>alert(1)</script><meta x="`}
-	tags := OGTags(card, 1, true, "https://example.test")
+	tags := OGTags(card, 1, true, "https://example.test", 0)
 	if strings.Contains(tags, "<script") {
 		t.Fatalf("a script survived into the tags:\n%s", tags)
 	}
