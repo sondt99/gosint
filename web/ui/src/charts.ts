@@ -135,6 +135,27 @@ export function rhythm(report: Report): string {
   // months. The window itself is always named, because an empty row cannot be
   // read without it: it is a weekday with no commits in it only if the window
   // reached that weekday at all.
+  // The stretch of hours that holds half the commits, in as few hours as it
+  // can be done, wrapping past midnight because a night shift does.
+  //
+  // It is the question a grid of a hundred and sixty eight cells is bad at
+  // answering: a reader can see where the light cells are but not what share
+  // of the work is in them, and "when does this account actually sit down"
+  // is the thing they came to the chart for.
+  const byHour = Array.from({ length: 24 }, (_, h) => grid.reduce((sum, row) => sum + (row[h] ?? 0), 0));
+  const half = Math.ceil(total / 2);
+  let densest: { from: number; hours: number } | null = null;
+  for (let start = 0; start < 24; start++) {
+    let sum = 0;
+    for (let hours = 1; hours <= 24; hours++) {
+      sum += byHour[(start + hours - 1) % 24] ?? 0;
+      if (sum >= half) {
+        if (!densest || hours < densest.hours) densest = { from: start, hours };
+        break;
+      }
+    }
+  }
+
   const windowDays = Math.round((last - first) / DAY_MS) + 1;
   const wide = windowDays >= 14;
   const anyEmptyDay = dayTotals.some((n) => n === 0);
@@ -186,6 +207,7 @@ export function rhythm(report: Report): string {
         <span class="heat-key" data-l="0"></span><span class="heat-key" data-l="1"></span><span class="heat-key" data-l="2"></span><span class="heat-key" data-l="3"></span><span class="heat-key" data-l="4"></span>
       more</span>
       <span>Busiest hour: ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}</span>
+      ${densest ? `<span>Half fall between ${hourLabel(densest.from)} and ${hourLabel((densest.from + densest.hours) % 24)}</span>` : ""}
       ${
         wide
           ? `<span>Busiest day: ${DAY_NAMES[topDay]}</span>
@@ -207,7 +229,7 @@ export function rhythm(report: Report): string {
     }`,
     // A group and not an image: what is inside an image is hidden from a
     // screen reader, and these cells can take focus.
-    `<div class="heat" role="group" aria-label="Commits by weekday and hour in the author's local time. Busiest hour ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}, ${wide ? `busiest day ${DAY_NAMES[topDay]}` : `covering ${windowLabel}`}. The arrow keys move between hours.">${axis}${cells}</div>${legend}${table}`,
+    `<div class="heat" role="group" aria-label="Commits by weekday and hour in the author's local time. Busiest hour ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}${densest ? `, half of them between ${hourLabel(densest.from)} and ${hourLabel((densest.from + densest.hours) % 24)}` : ""}, ${wide ? `busiest day ${DAY_NAMES[topDay]}` : `covering ${windowLabel}`}. The arrow keys move between hours.">${axis}${cells}</div>${legend}${table}`,
   );
 }
 

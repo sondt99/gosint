@@ -1118,3 +1118,26 @@ describe("weekdays", () => {
     expect(html).toContain("28 contributions in all");
   });
 });
+
+// A hundred and sixty eight cells show where the light ones are and not what
+// share of the work is in them, which is the thing a reader came for.
+describe("rhythm: the hours that hold half of it", () => {
+  it("names the stretch, however few hours it is", () => {
+    const html = rhythm(report({ commits: times(5, () => commit("2024-03-05T10:00:00+07:00")) }));
+    expect(html).toContain("Half fall between 10:00 and 11:00");
+  });
+
+  it("wraps past midnight rather than cutting the night in two", () => {
+    const night = [
+      ...times(6, () => commit("2024-03-05T23:00:00+07:00")),
+      ...times(6, () => commit("2024-03-06T00:00:00+07:00")),
+      ...times(2, () => commit("2024-03-06T12:00:00+07:00")),
+    ];
+    expect(rhythm(report({ commits: night }))).toContain("Half fall between 23:00 and 01:00");
+  });
+
+  it("says half the day when the work is spread across it", () => {
+    const even = times(24, (h) => commit(`2024-03-05T${String(h).padStart(2, "0")}:00:00+07:00`));
+    expect(rhythm(report({ commits: even }))).toContain("Half fall between 00:00 and 12:00");
+  });
+});
