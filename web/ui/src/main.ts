@@ -1148,8 +1148,11 @@ function mountDossier(report: Report): void {
          failed at. On the paper, because it is the scan talking and not the
          furniture, and because the calendar below is drawn in the page's own
          ink and would not survive being laid on the band. -->
-    <div class="gutter pt-6">
-      <div id="ran-out" hidden></div>
+    <div class="gutter mx-auto w-full max-w-[104rem] pt-6">
+      <!-- The same measure as a paragraph inside the report, which is as
+           wide as text on this page is ever set. Across a desktop window it
+           would otherwise run the whole 1400px as one line. -->
+      <div id="ran-out" class="max-w-[64rem]" hidden></div>
       ${state.stored ? `<section id="earlier" class="mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
       <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </div>
