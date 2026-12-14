@@ -236,6 +236,21 @@ var migrations = []migration{
 			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS stopped text`,
 		},
 	},
+	{
+		version: 6,
+		note:    "what a scan found, as one fingerprint",
+		stmts: []string{
+			// Null on every row written before this step, and null is
+			// equal to nothing in SQL, so a scan from before it is never
+			// mistaken for an unchanged one and nothing already kept is
+			// disturbed.
+			`ALTER TABLE scans ADD COLUMN IF NOT EXISTS digest text`,
+			// The question asked of it is always "this account, this
+			// fingerprint, since this moment", which is the order the
+			// index is in.
+			`CREATE INDEX IF NOT EXISTS scans_login_digest_idx ON scans (login, digest, created_at DESC)`,
+		},
+	},
 }
 
 // migrateLock is the advisory lock two instances contend for. Two serverless

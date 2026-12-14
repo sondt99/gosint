@@ -116,8 +116,15 @@ func pgArray(in []string) string {
 
 // Saved is what one write did.
 type Saved struct {
-	// ID is what the scan is stored under.
+	// ID is what the scan is stored under. When Unchanged is set it is the
+	// reading already kept, which this scan matched.
 	ID int64
+	// Unchanged says the scan found exactly what a reading taken of this
+	// account inside the day had already found, and so was not kept. ID is
+	// that reading and KeptAt is when it was taken. Nothing was written.
+	Unchanged bool
+	// KeptAt is when the reading in ID was taken, set only with Unchanged.
+	KeptAt time.Time
 	// Trimmed is how many older scans of that account this write pushed out,
 	// which is zero until the account is at KeepPerAccount and one each time
 	// after. It is reported because it is the one thing the store ever
@@ -140,6 +147,13 @@ type Saved struct {
 // A report whose target is not a login is refused: the address a stored scan
 // is served at is its login, and a row that cannot be addressed is a row
 // nobody can reach or ask to have removed.
+//
+// A scan that found exactly what a reading taken inside the same day had
+// already found is not kept. It comes back as Unchanged with that reading's
+// id, and nothing is written: an account read three times on a quiet day was
+// three copies of one answer, and the calendar of readings said the account
+// had been read three times when what it had done was not change. See
+// digest.go for what counts as the same.
 func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 	if !s.ready() {
 		return Saved{}, ErrNotConfigured
@@ -155,6 +169,10 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 	summary, err := json.Marshal(summarise(r))
 	if err != nil {
 		return Saved{}, fmt.Errorf("pgstore: the summary could not be encoded: %w", err)
+	}
+	dig, err := digest(r)
+	if err != nil {
+		return Saved{}, err
 	}
 
 	// Asked only when there is a ceiling to hold the answer against, and
@@ -213,27 +231,37 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 	// nothing behind: the account row must not record a scan that was not
 	// kept. The trim carries none, because trimming to the newest
 	// KeepPerAccount is right whether or not this write added one.
+	//
+	// The second condition is the one that keeps a quiet day quiet: a scan
+	// that matched a reading already taken inside the window is not written
+	// at all. It is asked inside the same transaction as the write, behind
+	// the same lock, so two identical scans finishing together cannot both
+	// find nothing and both write.
 	const fits = `(SELECT count(*) FROM scans WHERE login = $1 AND created_at > now() - $2::interval) < $3`
+	fresh := func(at string) string {
+		return `NOT EXISTS (SELECT 1 FROM scans WHERE login = $1 AND digest = ` + at +
+			` AND created_at > now() - $2::interval)`
+	}
 	window, limit := dayInterval(), ScansPerDay
 	results, err := s.c.Batch(ctx, []statement{
 		{Query: `SELECT pg_advisory_xact_lock(hashtext(lower($1))) AS locked`, Params: []any{login}},
 		// COALESCE keeps the name already there when this scan has none,
 		// so an older scan written after a newer one cannot blank it.
 		{Query: `INSERT INTO profiles (login, display_name, avatar_url, scan_count)
-		         SELECT $1, NULLIF($4,''), NULLIF($5,''), 1 WHERE ` + fits + `
+		         SELECT $1, NULLIF($4,''), NULLIF($5,''), 1 WHERE ` + fits + ` AND ` + fresh("$6") + `
 		         ON CONFLICT (login) DO UPDATE SET
 		           display_name = COALESCE(NULLIF(EXCLUDED.display_name,''), profiles.display_name),
 		           avatar_url   = COALESCE(NULLIF(EXCLUDED.avatar_url,''),   profiles.avatar_url),
 		           scan_count   = profiles.scan_count + 1,
 		           updated_at   = now()`,
-			Params: []any{login, window, limit, name, avatar}},
+			Params: []any{login, window, limit, name, avatar, dig}},
 		{Query: `INSERT INTO scans (login, kind, schema_ver, started_at, finished_at, anonymous,
-		                            collectors, gap_count, report_gzip, report_bytes, summary)
-		         SELECT $1,'scan',$4,$5,$6,$7,$8::text[],$9,decode($10,'hex'),$11,$12::jsonb
-		         WHERE ` + fits + `
+		                            collectors, gap_count, report_gzip, report_bytes, summary, digest)
+		         SELECT $1,'scan',$4,$5,$6,$7,$8::text[],$9,decode($10,'hex'),$11,$12::jsonb,$13
+		         WHERE ` + fits + ` AND ` + fresh("$13") + `
 		         RETURNING id`,
 			Params: []any{login, window, limit, r.Schema, started.UTC().Format(time.RFC3339Nano), finished.UTC().Format(time.RFC3339Nano),
-				anonymous, pgArray(collectors), r.Gaps(), hex.EncodeToString(packed), len(plain), string(summary)}},
+				anonymous, pgArray(collectors), r.Gaps(), hex.EncodeToString(packed), len(plain), string(summary), dig}},
 		// Everything of this account but the newest KeepPerAccount. In the
 		// same transaction as the write, so the store is never over its own
 		// limit even for an instant, and a write that fails removes nothing.
@@ -248,7 +276,13 @@ func (s *Store) Save(ctx context.Context, r *model.Report) (Saved, error) {
 		return Saved{}, fmt.Errorf("pgstore: the scan was written but its id did not come back")
 	}
 	if len(results[2].Rows) == 0 {
-		// The condition both writes carry was false, so neither happened.
+		// One of the two conditions both writes carry was false, so neither
+		// happened. Which one is asked rather than assumed, and the reading
+		// this scan matched is the better answer of the two: it is what the
+		// reader was going to be shown anyway.
+		if kept, at, ok := s.sameAlready(ctx, login, dig); ok {
+			return Saved{ID: kept, Unchanged: true, KeptAt: at}, nil
+		}
 		// The numbers are read again rather than assumed: see tooSoon.
 		return Saved{}, s.tooSoon(ctx, login)
 	}

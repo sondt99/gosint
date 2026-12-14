@@ -230,7 +230,9 @@ func TestAStoreWithNoCeilingAsksNothingBeforeWriting(t *testing.T) {
 	if _, err := s.Save(context.Background(), aScan("octocat")); err != nil {
 		t.Fatalf("Save: %v", err)
 	}
-	if n := len(f.sent("EXISTS")); n != 0 {
+	// Named by the sum the ceiling is counted in, not by a word the write's
+	// own conditions also use.
+	if n := len(f.sent(heldBytes)); n != 0 {
 		t.Errorf("a store with no ceiling asked %d times what it holds", n)
 	}
 }

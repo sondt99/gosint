@@ -389,6 +389,9 @@ func TestAWriteTheCapTurnedAwaySaysSoAndLeavesNothingBehind(t *testing.T) {
 	f := newFakeDB(t)
 	f.route(
 		rule{has: "pg_advisory_xact_lock", body: savedNothing()},
+		// Asked first, to tell the two reasons a write does nothing apart.
+		// Nothing of this account matches, so the answer is the cap.
+		rule{has: "AND digest =", body: someRows()},
 		// The count Save reads back to word the refusal.
 		rule{has: "AS used", reply: func(map[string]any) string {
 			return someRows(map[string]any{

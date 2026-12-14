@@ -56,6 +56,9 @@ type fakeDB struct {
 	reads  int
 	heads  int
 	marked []string
+	// unchanged makes Save answer the way it does for a scan that found
+	// what a reading of the same day had already found.
+	unchanged bool
 }
 
 func newFakeDB() *fakeDB {
@@ -65,6 +68,11 @@ func newFakeDB() *fakeDB {
 func (f *fakeDB) Save(_ context.Context, r *model.Report) (pgstore.Saved, error) {
 	if f.saveErr != nil {
 		return pgstore.Saved{}, f.saveErr
+	}
+	if f.unchanged {
+		// The store kept nothing: this scan matched a reading it already
+		// had, and what comes back is that reading.
+		return pgstore.Saved{ID: 161, Unchanged: true, KeptAt: time.Date(2026, 12, 14, 8, 2, 0, 0, time.UTC)}, nil
 	}
 	f.saved = append(f.saved, r)
 	return pgstore.Saved{ID: 7}, nil
@@ -334,6 +342,35 @@ func TestStoringEveryScanPublishesItToo(t *testing.T) {
 	}
 	if !f.published["octocat"] || !kept.Published {
 		t.Error("a scan stored because everything is stored was not published")
+	}
+}
+
+// A reader who runs an account twice in a day, waiting for something to
+// change, is owed the answer that nothing did: the store keeps no second
+// copy, and the page they are sent to is the reading that was already there.
+func TestAScanThatChangedNothingSaysSoAndKeepsNoSecondCopy(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_HOSTED_WRITE", "1")
+	t.Setenv("GOSINT_PUBLISH_ALL", "1")
+	f := newFakeDB()
+	f.unchanged = true
+	useStore(t, f, nil)
+	report := finished("octocat")
+	kept := keepScan(context.Background(), report, false)
+	if kept.ID != 161 {
+		t.Errorf("the reader is sent to reading %d, want the 161 the scan matched", kept.ID)
+	}
+	said := ""
+	for _, w := range report.Warnings {
+		if strings.Contains(w.Message, "not kept as a second copy") {
+			said = w.Message
+		}
+	}
+	if said == "" {
+		t.Fatalf("nothing in the report says why this scan was not kept: %+v", report.Warnings)
+	}
+	if !strings.Contains(said, "08:02 UTC today") {
+		t.Errorf("it does not say when the reading it matched was taken: %q", said)
 	}
 }
 

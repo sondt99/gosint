@@ -368,6 +368,19 @@ func keepScan(ctx context.Context, report *model.Report, ownedHere bool) Kept {
 		notKept(report, err)
 		return Kept{}
 	}
+	if saved.Unchanged {
+		// Nothing was written, and nothing needed to be: the reading this
+		// scan matched is at the address the reader is about to be sent to.
+		// Said plainly, because a reader who ran an account twice waiting
+		// for something to change is owed the answer that nothing did.
+		when := "earlier today"
+		if !saved.KeptAt.IsZero() {
+			when = "at " + saved.KeptAt.UTC().Format("15:04") + " UTC today"
+		}
+		report.AddNotice(model.KindNote, "hosted",
+			"this scan found exactly what the reading taken "+when+" found, so it was not kept as a second copy of it. "+
+				"The page for this account is that reading, and nothing is missing from the report in front of you")
+	}
 	out := Kept{Stored: true, ID: saved.ID}
 	if rule.publish {
 		// A failure here leaves the scan stored and unpublished, which is the
