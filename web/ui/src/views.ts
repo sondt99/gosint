@@ -8,7 +8,18 @@ import {
   subject,
   uniq,
 } from "./format";
-import { calendar, calendarDay, calendarGrid, calendarGrids, calendarPoint, languages, rhythm, starTimeline, yearly } from "./charts";
+import {
+  calendar,
+  calendarDay,
+  calendarGrid,
+  calendarGrids,
+  calendarPoint,
+  languages,
+  rhythm,
+  starTimeline,
+  weekdays,
+  yearly,
+} from "./charts";
 import { REPO_NAME } from "./scan";
 import type {
   Access,
@@ -1717,6 +1728,9 @@ function calendarSection(r: Report, layout: Layout): string {
       "GitHub's own day by day count of this account's contributions, a square for every day, one grid for each year. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them.",
     ) +
     calendarYearGrids(r) +
+    // Before the month by month chart: a reader who came here from the hours
+    // chart came for the week, and this is the only chart that holds it.
+    weekdays(r) +
     calendar(r) +
     (rows.length
       ? ledger(

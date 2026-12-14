@@ -20,6 +20,12 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 /** GitHub opened in 2008. A date before that was never read, whatever it says. */
 const FIRST_YEAR = 2008;
 const DAY_MS = 86_400_000;
+
+/** A day in words, from a UTC timestamp: "11 Dec 2026". */
+function dateLabel(ms: number): string {
+  const at = new Date(ms);
+  return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+}
 /** The most months the star timeline draws: twenty years. */
 const MAX_MONTHS = 240;
 
@@ -134,10 +140,6 @@ export function rhythm(report: Report): string {
   const anyEmptyDay = dayTotals.some((n) => n === 0);
 
   const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
-  const dateLabel = (ms: number) => {
-    const at = new Date(ms);
-    return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
-  };
   const windowLabel =
     windowDays <= 1 ? `one day, ${dateLabel(first)}` : `${num(windowDays)} days, ${dateLabel(first)} to ${dateLabel(last)}`;
   const cells = grid
@@ -198,7 +200,7 @@ export function rhythm(report: Report): string {
     // "When this account commits", which a reader twice took for a calendar
     // and looked for dates and a year in: there are none here, because every
     // Monday in the account's history is the same column.
-    `Not a timeline and not dated: all ${num(total)} commits are stacked onto one week, so a square is every Monday at that hour and not one particular Monday. For dates, and a grid for each year, see the Calendar section. Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search, which cover ${windowLabel}.${
+    `Not a timeline and not dated: all ${num(total)} commits are stacked onto one week, so a square is every Monday at that hour and not one particular Monday. For dates, a grid for each year, and which weekdays this account is actually active on, see the Calendar section. Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search, which cover ${windowLabel}.${
       !wide && anyEmptyDay
         ? " A weekday with no squares is one this window does not reach, not one this account is quiet on: an account that commits often spends the whole sample in a few days."
         : ""
@@ -522,6 +524,80 @@ export function calendar(report: Report): string {
     "Contributions, month by month",
     `The ${num(drawn)} ${drawn === 1 ? "day" : "days"} GitHub records for this account, from ${shown[0] ?? ""} to ${shown.at(-1) ?? ""}, added up by the month each falls in: ${num(total)} in all. A day's count is GitHub's own and includes private contributions where the account shows them, so it is a day's activity and not a number of public commits.${left}`,
     columns(cols, [{ name: "Contributions", paint: "paint-a" }], { one: "contribution", many: "contributions" }, false),
+  );
+}
+
+/**
+ * Which weekdays the account is active on, from GitHub's own daily counts.
+ *
+ * The hours chart cannot answer this and should not be asked to. Its sample
+ * is the newest few hundred commits, which for an account that commits often
+ * is a few days, and a few days say nothing about a week: see rhythm. The
+ * calendar is the other way round, a count for every day across years with no
+ * hour anywhere in it. Each chart holds exactly what the other is missing.
+ *
+ * A row is an average and not a total. A span of years holds a few more
+ * Mondays than Sundays, or the other way about, and a total quietly turns
+ * that into a busier weekday.
+ *
+ * Nothing is drawn until every weekday has been read at least four times.
+ * Under that the rows are not comparable, which is the whole point of them.
+ */
+export function weekdays(report: Report): string {
+  const read = new Array<number>(7).fill(0);
+  const sums = new Array<number>(7).fill(0);
+  const active = new Array<number>(7).fill(0);
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
+  let days = 0;
+  for (const entry of report.calendar ?? []) {
+    const at = calendarPoint(entry);
+    if (!at) continue;
+    const ms = Date.UTC(at.year, at.month - 1, at.day);
+    const d = (new Date(ms).getUTCDay() + 6) % 7;
+    read[d] = (read[d] ?? 0) + 1;
+    sums[d] = (sums[d] ?? 0) + at.count;
+    if (at.count > 0) active[d] = (active[d] ?? 0) + 1;
+    if (ms < first) first = ms;
+    if (ms > last) last = ms;
+    days++;
+  }
+  if (read.some((n) => n < 4)) return "";
+  const total = sums.reduce((a, b) => a + b, 0);
+  // Every day read and nothing on any of them. The rows would all be zero and
+  // the busiest day would be whichever one came first.
+  if (total <= 0) return "";
+
+  const mean = (d: number) => (sums[d] ?? 0) / Math.max(1, read[d] ?? 0);
+  const peak = Math.max(...DAY_NAMES.map((_, d) => mean(d)));
+  const order = DAY_NAMES.map((_, d) => d).sort((a, b) => mean(b) - mean(a));
+  const busiest = order[0] ?? 0;
+  const quietest = order.at(-1) ?? 0;
+  const weekend = (sums[5] ?? 0) + (sums[6] ?? 0);
+
+  const rows = DAY_NAMES.map((name, d) => {
+    const avg = mean(d);
+    const n = sums[d] ?? 0;
+    return `<div class="rank-name">${name}</div>
+        <div class="rank-track" tabindex="0"${tip(
+          `${avg.toFixed(1)} a day`,
+          `${name}, ${num(n)} ${n === 1 ? "contribution" : "contributions"} over ${num(read[d] ?? 0)} ${name}s, active on ${num(active[d] ?? 0)} of them`,
+        )}>
+          <span class="rank-bar paint-a" style="width:${Math.max(1.5, peak > 0 ? (avg / peak) * 100 : 0)}%"></span>
+        </div>
+        <div class="rank-value">${avg.toFixed(1)}</div>`;
+  }).join("");
+
+  const legend = `<div class="mt-3 flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-ink-soft">
+      <span>Busiest day: ${DAY_NAMES[busiest]}</span>
+      <span>Quietest: ${DAY_NAMES[quietest]}</span>
+      <span>${Math.round((weekend / total) * 100)}% at weekends</span>
+    </div>`;
+
+  return figure(
+    "Which days of the week this account is active on",
+    `GitHub's own count for every day it records: ${num(days)} days, ${dateLabel(first)} to ${dateLabel(last)}, ${num(total)} contributions in all. A row is the average on that weekday across every one of them, not a total, so a weekday the span happens to hold more of is not drawn busier for it. This is the chart a week can be read from: the hours chart is built from the newest few hundred commits, which for an account that commits often is a handful of days. A day's count is GitHub's own and includes private contributions where the account shows them, so it is activity and not public commits.`,
+    `<div class="rank">${rows}</div>${legend}`,
   );
 }
 

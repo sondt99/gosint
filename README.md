@@ -104,7 +104,7 @@ Two more sections ride along on collectors that were already running, so they co
 
 Five of those reach outside GitHub: `elsewhere`, `packages` and `web` ask package registries, Keybase, the Wayback Machine and Hacker News. That tells each service which account is being looked up, so `--no-external` turns every such request off and the collectors record what they then left undone.
 
-The web report also draws four charts from that data: when the account commits by weekday and hour, public and private activity by year, the languages it writes in, and stars given month by month.
+The web report also draws five charts from that data: what hours of the week the newest few hundred commits fall in, which weekdays the account is active on across every day the calendar holds, public and private activity by year, the languages it writes in, and stars given month by month. The first two answer different questions on purpose. The hours chart has the hour in it but only as long a window as a few hundred commits reach, which for an account that commits often is days; the weekday chart has years in it and no hour at all, so the week is read from that one.
 
 ### The time zone is in the commits
 

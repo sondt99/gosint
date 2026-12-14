@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { calendar, languages, rhythm, starTimeline, yearly } from "./charts";
+import { calendar, languages, rhythm, starTimeline, weekdays, yearly } from "./charts";
 import type { CalendarDay, Commit, ContribYear, Provenance, Repo, Report, Star } from "./types";
 
 // The page's tsconfig asks for no Node types, so the one Node global this
@@ -107,6 +107,16 @@ function marks(html: string): Mark[] {
     value: m[1] ?? "",
     label: m[2] ?? "",
   }));
+}
+
+/** The names down the left of a ranked chart, top row first. */
+function rankNames(html: string): string[] {
+  return [...html.matchAll(/class="rank-name">([^<]*)</g)].map((m) => m[1] ?? "");
+}
+
+/** The figures down the right of a ranked chart, top row first. */
+function rankValues(html: string): string[] {
+  return [...html.matchAll(/class="rank-value">([^<]*)</g)].map((m) => m[1] ?? "");
 }
 
 function leadingCount(value: string): number {
@@ -1026,5 +1036,85 @@ describe("calendar", () => {
     expect(html).not.toContain("<img");
     expect(html).not.toContain("onerror");
     expect(html).toContain("The 2 days GitHub records for this account, from 2024-01-16 to 2024-03-16");
+  });
+});
+
+/* ----------------------------------------------------------- weekdays --- */
+
+/** Consecutive days from a date, the shape the contribution calendar has. */
+function calendarRun(from: string, days: number, count: (i: number, at: Date) => number): CalendarDay[] {
+  const [y = 0, m = 0, d = 0] = from.split("-").map(Number);
+  const start = Date.UTC(y, m - 1, d);
+  return times(days, (i) => {
+    const at = new Date(start + i * 86_400_000);
+    return { date: at.toISOString().slice(0, 10), count: count(i, at) };
+  });
+}
+
+// The chart the hours chart cannot be: the calendar holds every day GitHub
+// records, across years, which is the only thing a week can be read from.
+// 2024-03-04 is a Monday, so a run of 28 days from it is four whole weeks.
+describe("weekdays", () => {
+  it("draws nothing without a calendar", () => {
+    expect(weekdays(report())).toBe("");
+    expect(weekdays(report({ calendar: [] }))).toBe("");
+  });
+
+  it("draws nothing until every weekday has been read four times", () => {
+    expect(weekdays(report({ calendar: calendarRun("2024-03-04", 21, () => 2) }))).toBe("");
+    expect(weekdays(report({ calendar: calendarRun("2024-03-04", 28, () => 2) }))).not.toBe("");
+  });
+
+  it("draws nothing when every day it read is empty", () => {
+    expect(weekdays(report({ calendar: calendarRun("2024-03-04", 28, () => 0) }))).toBe("");
+  });
+
+  it("averages a weekday rather than totalling it", () => {
+    // Twenty nine days holds five Mondays and four of every other weekday,
+    // with the same two contributions on each. A total would crown Monday.
+    const html = weekdays(report({ calendar: calendarRun("2024-03-04", 29, () => 2) }));
+    expect(rankValues(html)).toEqual(["2.0", "2.0", "2.0", "2.0", "2.0", "2.0", "2.0"]);
+  });
+
+  it("keeps the week in its own order, Monday first", () => {
+    const html = weekdays(report({ calendar: calendarRun("2024-03-04", 28, (_, at) => at.getUTCDay()) }));
+    expect(rankNames(html)).toEqual(["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"]);
+  });
+
+  it("names the busiest and quietest weekdays and the weekend share", () => {
+    // Thursday ten a day, Sunday nothing, every other weekday one.
+    const html = weekdays(
+      report({
+        calendar: calendarRun("2024-03-04", 28, (_, at) => (at.getUTCDay() === 4 ? 10 : at.getUTCDay() === 0 ? 0 : 1)),
+      }),
+    );
+    expect(html).toContain("Busiest day: Thursday");
+    expect(html).toContain("Quietest: Sunday");
+    // Four Saturdays of one, and nothing on any Sunday, out of sixty.
+    expect(html).toContain("7% at weekends");
+  });
+
+  it("says how many days it read and the span they cover", () => {
+    const html = weekdays(report({ calendar: calendarRun("2024-03-04", 28, () => 1) }));
+    expect(html).toContain("28 days, 4 Mar 2024 to 31 Mar 2024");
+    expect(html).toContain("28 contributions in all");
+  });
+
+  it("counts every day of a weekday, not only the ones with something on them", () => {
+    const html = weekdays(
+      report({
+        calendar: calendarRun("2024-03-04", 28, (i, at) => (at.getUTCDay() !== 1 ? 1 : i === 0 ? 8 : 0)),
+      }),
+    );
+    const monday = marks(html).find((mark) => mark.label.startsWith("Monday"));
+    expect(monday?.label).toBe("Monday, 8 contributions over 4 Mondays, active on 1 of them");
+    expect(monday?.value).toBe("2.0 a day");
+  });
+
+  it("leaves out a day whose date is not a date", () => {
+    const html = weekdays(
+      report({ calendar: [...calendarRun("2024-03-04", 28, () => 1), { date: "2024-02-30", count: 99 }] }),
+    );
+    expect(html).toContain("28 contributions in all");
   });
 });
