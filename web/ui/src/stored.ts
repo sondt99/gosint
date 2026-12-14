@@ -144,7 +144,7 @@ export function earlierScans(login: string, current: number, held: StoredScanLis
   if (kept < 2) return cap ? `<p class="text-sm leading-relaxed text-ink-soft">${cap}</p>` : "";
 
   const href = profileHref(login);
-  return `<h2 id="earlier-title" class="text-sm font-medium">Readings kept of this account</h2>
+  return `<h2 id="earlier-title" class="display text-[1.0625rem]">Readings kept of this account</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
       ${num(kept)} readings are kept here, a square to the day each was taken. Each is the account as
       it stood on its own date, so opening two of them is how this deployment shows what changed.
@@ -390,7 +390,7 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
   // say how many people this deployment holds, which is the one thing the
   // listing withholds; see publishedShown. "The most recently scanned" is
   // also true when fewer than the cap are held, which a number would not be.
-  return `<h2 id="published-title" class="text-sm font-medium">Pages on this deployment</h2>
+  return `<h2 id="published-title" class="display text-[1.0625rem]">Pages on this deployment</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
       The accounts read most recently, each kept at an address of its own and
       each the account as it stood on its own date. Times are UTC.

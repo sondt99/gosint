@@ -296,7 +296,7 @@ function mountCover(): void {
   // account has left in public, but what one repository's commits say.
   const repoBlock = state.meta.repo_history
     ? `<section class="mt-11 max-w-[40rem] border-t border-rule-soft pt-7" aria-labelledby="repo-title">
-        <h2 id="repo-title" class="text-[1.0625rem] font-semibold tracking-[-0.01em]">Or read one repository, instead of one account</h2>
+        <h2 id="repo-title" class="display text-[1.0625rem]">Or read one repository, instead of one account</h2>
         <p class="mt-2 text-sm leading-relaxed text-ink-soft">
           The scan above follows one account across its repositories. This reads one repository's
           commit log far deeper than a scan ever goes. Leave <span class="font-medium">Account</span>
@@ -668,7 +668,7 @@ async function showStored(): Promise<void> {
   if (!box || runs.length === 0) return;
 
   const shown = runs.slice(0, STORED_SHOWN);
-  box.innerHTML = `<h2 id="stored-title" class="text-sm font-medium">Stored scans</h2>
+  box.innerHTML = `<h2 id="stored-title" class="display text-[1.0625rem]">Stored scans</h2>
     <ul class="mt-2 border-t border-rule-soft">${shown
       .map(
         (r) => `<li class="border-b border-rule-soft">
