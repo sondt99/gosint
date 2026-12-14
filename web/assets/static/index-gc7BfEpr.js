@@ -132,7 +132,7 @@
     ${Go(s)}
   </div>`}function Go(e){const n=(e??"").trim();return n?`<p class="mt-2 text-sm leading-relaxed text-ink-soft">${h(n)}</p>`:""}function tn(e){const n=e.split("/").filter(a=>a!=="");if(n.length===0||n.length>2)return null;const s=n[0];if(!re(s))return null;if(n.length===1)return{login:s,id:0};const t=n[1];if(!/^[0-9]+$/.test(t))return null;const o=Number(t);return!Number.isSafeInteger(o)||o<=0?null:{login:s,id:o}}function Ne(e){return re(e)?`/${encodeURIComponent(e)}`:null}function it(e){const n=document.querySelector('meta[name="robots"]');n&&(n.content=e?"index, follow":"noindex, nofollow")}function Po(e){return`<p class="mark mark-inferred mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
     <span class="font-medium">Nothing was run to show this page.</span>
-    It is the scan as it stood on the date beside it, kept since, and not the account as it is now.
+    It is the scan as it stood on the date recorded with it, kept since, and not the account as it is now.
     ${e.published?"":'<span class="text-ink-soft"> Not published: this page is not listed and asks not to be indexed.</span>'}
   </p>`}function jo(e){return z(e.scanned_at)||"at an unrecorded time"}function Uo(e){return`<div class="mark mark-blocked mt-9 py-0.5" role="alert">
     <p class="text-[0.9375rem] font-medium">Nothing is stored for

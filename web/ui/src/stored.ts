@@ -85,7 +85,7 @@ export function storedNote(scan: StoredScan): string {
     : `<span class="text-ink-soft"> Not published: this page is not listed and asks not to be indexed.</span>`;
   return `<p class="mark mark-inferred mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
     <span class="font-medium">Nothing was run to show this page.</span>
-    It is the scan as it stood on the date beside it, kept since, and not the account as it is now.
+    It is the scan as it stood on the date recorded with it, kept since, and not the account as it is now.
     ${unpublished}
   </p>`;
 }
