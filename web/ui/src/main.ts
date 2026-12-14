@@ -35,7 +35,7 @@ import { wireCharts } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { earlierScans, missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import { earlierScans, missingNote, profileHref, publishedList, scannedAt, setRobots, storedAddress, storedNote } from "./stored";
 import {
   applyTheme,
   nextTheme,
@@ -1045,7 +1045,7 @@ function changesPane(): string {
  */
 function recordRows(report: Report, took: string, gaps: number): string {
   const rows: [string, string][] = [];
-  const at = when(state.stored?.scanned_at ?? report.finished_at);
+  const at = state.stored ? scannedAt(state.stored) : when(report.finished_at);
   if (at) rows.push(["Scanned", escapeHtml(at)]);
   if (took) rows.push(["Took", escapeHtml(took)]);
   rows.push([

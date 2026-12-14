@@ -80,15 +80,26 @@ export function setRobots(published: boolean): void {
  * the date is the only thing that stops that.
  */
 export function storedNote(scan: StoredScan): string {
-  const date = when(scan.scanned_at);
   const unpublished = scan.published
     ? ""
     : `<span class="text-ink-soft"> Not published: this page is not listed and asks not to be indexed.</span>`;
   return `<p class="mark mark-inferred mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
-    <span class="font-medium">Scanned ${escapeHtml(date || "at an unrecorded time")}, and kept since.</span>
-    Nothing was run to show this page: it is the scan as it stood then, not the account as it is now.
+    <span class="font-medium">Nothing was run to show this page.</span>
+    It is the scan as it stood on the date beside it, kept since, and not the account as it is now.
     ${unpublished}
   </p>`;
+}
+
+/**
+ * The date a kept reading was taken, for the record beside it.
+ *
+ * It used to be said in the warning above the report, which made the warning
+ * open on a date and the record repeat it. The record is where a date
+ * belongs, and this is the one place that decides what to write when the
+ * stored row carries a time nothing can be read from.
+ */
+export function scannedAt(scan: StoredScan): string {
+  return when(scan.scanned_at) || "at an unrecorded time";
 }
 
 /**

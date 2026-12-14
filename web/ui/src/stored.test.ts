@@ -1,7 +1,16 @@
 // @vitest-environment happy-dom
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { StoredMissing, fetchPublished, fetchStored } from "./api";
-import { earlierScans, missingNote, profileHref, publishedList, setRobots, storedAddress, storedNote } from "./stored";
+import {
+  earlierScans,
+  missingNote,
+  profileHref,
+  publishedList,
+  scannedAt,
+  setRobots,
+  storedAddress,
+  storedNote,
+} from "./stored";
 import type { PublishedProfile, Report, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 
 const HOSTILE = '"><img src=x onerror=alert(1)><script>alert(1)</script>';
@@ -131,17 +140,20 @@ describe("the address a stored scan is served at", () => {
 /* ------------------------------------------------------ what it shows --- */
 
 describe("a stored scan on the page", () => {
-  it("says when it was scanned, because it is a photograph and not the present", () => {
+  it("warns that it is a photograph and not the present", () => {
     const html = storedNote(storedScan());
-    // The date as the reader's own clock writes it, and the warning in words.
-    expect(html).toContain("2026");
-    expect(html).toContain("Scanned");
     expect(html).toMatch(/not the account as it is now/);
+    // The date is the record's beside the report now, so the warning is not
+    // where it is written any more.
+    expect(html).not.toContain("2026");
+  });
+
+  it("writes the date for that record, as the reader's own clock has it", () => {
+    expect(scannedAt(storedScan())).toContain("2026");
   });
 
   it("says so when the date was never recorded, rather than showing nothing", () => {
-    const html = storedNote(storedScan({ scanned_at: "0001-01-01T00:00:00Z" }));
-    expect(html).toContain("unrecorded");
+    expect(scannedAt(storedScan({ scanned_at: "0001-01-01T00:00:00Z" }))).toContain("unrecorded");
   });
 
   it("says when a page was not published", () => {
