@@ -230,6 +230,69 @@
     color: var(--color-paper);
   }
 
+  /* A control that is there when wanted and not competing when it is not.
+     The report's header carries five of them: three that take a copy of what
+     is already on the screen, and two that go and read GitHub again. Drawn
+     alike, the row read as five equal decisions. These three keep the
+     button's shape and give up its border, so the two that spend somebody's
+     allowance are the only ones outlined. */
+  .btn-quiet {
+    border-color: transparent;
+    background: transparent;
+    color: var(--color-ink-soft);
+    padding-inline: 0.35rem;
+  }
+  .btn-quiet:hover:not(:disabled) {
+    border-color: transparent;
+    color: var(--color-ink);
+    text-decoration: underline;
+    text-underline-offset: 3px;
+  }
+
+  /* ---- the masthead of a reading ---- */
+
+  /* Who was read on one side, what the reading itself is on the other.
+     Before this they were one column down the left of a page twice as wide,
+     and the record of the scan was a sentence inside the account's name.
+     The scan's own facts are not decoration here: when it ran, how long it
+     took, how much is missing and whose allowance paid for it are the
+     difference between a report and a claim. */
+  .masthead {
+    display: grid;
+    gap: 1.75rem 4rem;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+  @media (min-width: 64rem) {
+    .masthead {
+      grid-template-columns: minmax(0, 1fr) minmax(18rem, auto);
+    }
+  }
+  /* Label and value, the shape the report itself uses everywhere. */
+  .record {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: 0.35rem 1.5rem;
+    font-size: 0.8125rem;
+    line-height: 1.45;
+    border-top: 1px solid var(--color-rule-soft);
+    padding-top: 0.85rem;
+  }
+  .record dt {
+    color: var(--color-ink-soft);
+  }
+  .record dd {
+    color: var(--color-ink);
+    overflow-wrap: anywhere;
+  }
+
+  /* The one sentence that says what this page is for, set as the only thing
+     on the cover that is neither a control nor a record. */
+  .lede {
+    font-size: 1.125rem;
+    line-height: 1.6;
+  }
+
   .field {
     background: transparent;
     border: 0;

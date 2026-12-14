@@ -217,6 +217,27 @@ function goHome(event: Event): void {
   window.location.reload();
 }
 
+/**
+ * The bottom edge of the cover.
+ *
+ * A page that asks a stranger for a GitHub token, and that keeps readings of
+ * accounts at addresses of its own, ends by saying what it is and where its
+ * source is. The top bar carries the same link as a control; this carries it
+ * as a sentence, which is what somebody deciding whether to trust the page is
+ * reading for.
+ */
+function pageFoot(width: "74rem" | "104rem" = "74rem"): string {
+  return `<footer class="border-t border-rule-soft py-6 text-sm text-ink-soft">
+    <div class="gutter mx-auto w-full ${width === "104rem" ? "max-w-[104rem]" : "max-w-[74rem]"}">
+      <p class="max-w-[46rem] leading-relaxed">
+        gosint reads what GitHub already publishes, says where every fact came from, and records what
+        it could not read. Nothing is sent anywhere but GitHub.
+        <a class="link" href="${SOURCE_URL}" target="_blank" rel="noreferrer noopener">Read the source</a>.
+      </p>
+    </div>
+  </footer>`;
+}
+
 /* ---------------------------------------------------------------- cover --- */
 
 function mountCover(): void {
@@ -325,11 +346,11 @@ function mountCover(): void {
   //     date, which in 21rem is four things truncated to nothing, and it is
   //     not part of the public furniture beside it either.
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
-    <header class="gutter pt-4">${topBar(false)}</header>
-    <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-20 pt-12 sm:justify-center sm:pt-10">
+    <header class="gutter border-b border-rule pb-4 pt-4">${topBar(false)}</header>
+    <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-16 pt-12 sm:justify-center sm:pt-10">
       <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
       <div class="min-w-0 flex-1">
-      <p class="text-[0.9375rem] leading-relaxed text-ink-soft sm:text-base">
+      <p class="lede">
         Name a GitHub account and read what it has left in public: its repositories, the
         organizations it quietly works inside, the advisories that credit it, the addresses in its
         commits, and the people it actually builds with.
@@ -379,6 +400,7 @@ function mountCover(): void {
       </div>
 
     </main>
+    ${pageFoot()}
   </div>`;
 
   drawClaim();
@@ -1009,6 +1031,34 @@ function changesPane(): string {
     <div class="changes">${renderMarkdown(changes.markdown, { dropTitle: true })}</div>`;
 }
 
+/**
+ * The facts about the reading itself, beside the account it is of.
+ *
+ * These four were either said in passing inside the account's name, or not
+ * said at all: whether a token paid for the scan was only ever visible in the
+ * list of readings kept of an account, and never on the reading itself. They
+ * are what separates a report from a claim, so they are set as a record and
+ * not as a sentence.
+ *
+ * The gap count keeps its button and its id: it is the one row that is a way
+ * into the report rather than a fact about it.
+ */
+function recordRows(report: Report, took: string, gaps: number): string {
+  const rows: [string, string][] = [];
+  const at = when(state.stored?.scanned_at ?? report.finished_at);
+  if (at) rows.push(["Scanned", escapeHtml(at)]);
+  if (took) rows.push(["Took", escapeHtml(took)]);
+  rows.push([
+    "Gaps",
+    gaps
+      ? `<button id="go-gaps" type="button" class="link">${num(gaps)} recorded</button>`
+      : "none recorded",
+  ]);
+  const anonymous = state.stored ? state.stored.anonymous : report.plan?.anonymous;
+  if (anonymous !== undefined) rows.push(["Read", anonymous ? "without a token" : "with a token"]);
+  return rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
+}
+
 function mountDossier(report: Report): void {
   window.clearInterval(ticker);
   document.title = `${report.target} | gosint`;
@@ -1048,33 +1098,32 @@ function mountDossier(report: Report): void {
   root.innerHTML = `<div class="lift flex min-h-dvh flex-col">
     <header class="gutter border-b border-rule pb-5 pt-4">
       ${topBar(true)}
-      <div class="mt-6 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
+      <div class="masthead mt-6">
         <div class="flex min-w-0 items-start gap-4">
           ${avatarImage(report)}
           <div class="min-w-0">
-          <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
-            <span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(report.target)}
-          </h1>
-          <p class="mt-2.5 text-sm leading-relaxed text-ink-soft">
-            ${name ? `${escapeHtml(name)}. ` : ""}Scanned${took ? ` in ${escapeHtml(took)}` : ""}${
-              gaps
-                ? `, with <button id="go-gaps" type="button" class="link">${num(gaps)} recorded ${gaps === 1 ? "gap" : "gaps"}</button>`
-                : ", with no gaps"
-            }.
-          </p>
-          ${state.stored ? storedNote(state.stored) : ""}
-          <div id="ran-out" hidden></div>
-          ${state.stored ? `<section id="earlier" class="mt-6 max-w-[36rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
+            <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
+              <span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(report.target)}
+            </h1>
+            ${name ? `<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${escapeHtml(name)}</p>` : ""}
+            ${state.stored ? storedNote(state.stored) : ""}
+            <div id="ran-out" hidden></div>
           </div>
         </div>
-        <div class="grid w-full grid-cols-2 gap-2 sm:flex sm:w-auto">
-          <button id="copy-link" type="button" class="btn">Copy link</button>
-          <button id="dl-report" type="button" class="btn">Download report</button>
-          <button id="dl-data" type="button" class="btn">Download data</button>
-          <button id="scan-again" type="button" class="btn" title="${escapeHtml(againSays)}">Scan again</button>
-          <button id="restart" type="button" class="btn btn-primary hidden sm:inline-flex">New scan</button>
+        <div>
+          <dl class="record">${recordRows(report, took, gaps)}</dl>
+          <div class="mt-4 flex flex-wrap items-center gap-x-1 gap-y-2">
+            <button id="copy-link" type="button" class="btn btn-quiet">Copy link</button>
+            <button id="dl-report" type="button" class="btn btn-quiet">Download report</button>
+            <button id="dl-data" type="button" class="btn btn-quiet">Download data</button>
+            <span class="flex gap-2 sm:ml-auto">
+              <button id="scan-again" type="button" class="btn" title="${escapeHtml(againSays)}">Scan again</button>
+              <button id="restart" type="button" class="btn btn-primary hidden sm:inline-flex">New scan</button>
+            </span>
+          </div>
         </div>
       </div>
+      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[44rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
       <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </header>
 
@@ -1097,6 +1146,7 @@ function mountDossier(report: Report): void {
       </aside>
       <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></section>
     </div>
+    ${pageFoot("104rem")}
   </div>`;
 
   const paneEl = byId("pane");
