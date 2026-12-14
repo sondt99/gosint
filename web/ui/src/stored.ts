@@ -10,7 +10,7 @@
 // so in its name.
 
 import { DAY_BOX, longDay, yearOfWeeks, yearPicker } from "./charts";
-import { escapeHtml, instant, num, timeOfDay, when } from "./format";
+import { briefWhen, escapeHtml, instant, num, timeOfDay, when } from "./format";
 import { isUsername } from "./scan";
 import type { PublishedProfile, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 
@@ -71,24 +71,6 @@ export function setRobots(published: boolean): void {
   const meta = document.querySelector<HTMLMetaElement>('meta[name="robots"]');
   if (!meta) return;
   meta.content = published ? "index, follow" : "noindex, nofollow";
-}
-
-/**
- * The line that says this is a photograph and not the present.
- *
- * It sits in the report's own header, above everything the scan found. A
- * reader who takes a stored report for the present is being misled by it, and
- * the date is the only thing that stops that.
- */
-export function storedNote(scan: StoredScan): string {
-  const unpublished = scan.published
-    ? ""
-    : `<span class="text-ink-soft"> Not published: this page is not listed and asks not to be indexed.</span>`;
-  return `<p class="mark mark-inferred mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
-    <span class="font-medium">Nothing was run to show this page.</span>
-    It is the scan as it stood on the date recorded with it, kept since, and not the account as it is now.
-    ${unpublished}
-  </p>`;
 }
 
 /**
@@ -372,7 +354,7 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
       // The name truncates and the date does not: a long display name must
       // not push the date off the row.
       const name = p.display_name
-        ? `<span class="min-w-0 truncate">${escapeHtml(p.display_name)}</span>`
+        ? `<span class="min-w-0 truncate text-ink-soft">${escapeHtml(p.display_name)}</span>`
         : "";
       // Stacked, because this list lives in the cover's narrow sidebar. The
       // login is on its own line and is never shortened: see
@@ -380,7 +362,7 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
       return `<li class="border-b border-rule-soft">
         <a class="stored-run stored-run-stack" href="${escapeHtml(href)}">
           <span class="data min-w-0 max-w-full truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
-          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-sm text-ink-soft">${name}<span class="shrink-0">${escapeHtml(when(p.last_scanned) || when(p.updated_at))}</span></span>
+          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-[0.8125rem] text-ink-faint">${name}<span class="shrink-0">${escapeHtml(briefWhen(p.last_scanned) || briefWhen(p.updated_at))}</span></span>
         </a>
       </li>`;
     })
@@ -392,9 +374,8 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
   // also true when fewer than the cap are held, which a number would not be.
   return `<h2 id="published-title" class="text-sm font-medium">Pages on this deployment</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      The most recently scanned accounts that have a scan kept here and
-      published at an address of its own. Each one is a scan as it stood on its date,
-      not the account as it is now.
+      The accounts read most recently, each kept at an address of its own and
+      each the account as it stood on its own date. Times are UTC.
     </p>
-    <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
+    <ul class="mt-3 border-t border-rule-soft">${rows}</ul>`;
 }

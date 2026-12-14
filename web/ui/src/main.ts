@@ -35,7 +35,7 @@ import { wireCharts, wireYearPicker } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
-import { earlierScans, missingNote, profileHref, publishedList, scannedAt, setRobots, storedAddress, storedNote } from "./stored";
+import { earlierScans, missingNote, profileHref, publishedList, scannedAt, setRobots, storedAddress } from "./stored";
 import {
   applyTheme,
   nextTheme,
@@ -292,31 +292,29 @@ function mountCover(): void {
   // A second question this tool answers, and a different one: not what an
   // account has left in public, but what one repository's commits say.
   const repoBlock = state.meta.repo_history
-    ? `<section class="mt-12 max-w-[36rem] border-t border-rule-soft pt-8" aria-labelledby="repo-title">
-        <h2 id="repo-title" class="text-sm font-medium">Or read one repository, instead of one account</h2>
-        <p class="mt-1.5 text-sm leading-relaxed text-ink-soft">
-          The scan above follows one account across its repositories. This asks the opposite question
-          and reads one repository's commit log far deeper than a scan ever goes.
+    ? `<section class="mt-11 max-w-[40rem] border-t border-rule-soft pt-7" aria-labelledby="repo-title">
+        <h2 id="repo-title" class="text-[1.0625rem] font-semibold tracking-[-0.01em]">Or read one repository, instead of one account</h2>
+        <p class="mt-2 text-sm leading-relaxed text-ink-soft">
+          The scan above follows one account across its repositories. This reads one repository's
+          commit log far deeper than a scan ever goes. Leave <span class="font-medium">Account</span>
+          empty and the answer is who commits there and how much, counted by account, with nobody's
+          address. Fill it in and the answer is that account's commits in that repository, with the
+          names and addresses it committed under over the years.
         </p>
-        <p class="mt-1.5 text-sm leading-relaxed text-ink-soft">
-          Type a repository as <span class="data">owner/name</span>, for example
-          <span class="data">torvalds/linux</span>, and press Read history. Leave
-          <span class="font-medium">Account</span> empty and the answer is who commits there and how
-          much, counted by account, with nobody's address. Fill it in and the answer is that account's
-          commits in that repository, with the names and addresses it committed under over the years.
-        </p>
-        <form id="repo-form" class="mt-4 grid gap-3" novalidate>
-          <div class="grid gap-1.5">
-            <label for="repo" class="text-sm font-medium">Repository</label>
-            <input id="repo" name="repo" type="text" inputmode="text" enterkeyhint="go"
-              autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="140"
-              class="field data w-full" placeholder="owner/name" value="${escapeHtml(state.repo)}">
-          </div>
-          <div class="grid gap-1.5">
-            <label for="repo-author" class="text-sm font-medium">Account <span class="font-normal text-ink-soft">optional</span></label>
-            <input id="repo-author" name="author" type="text" inputmode="text" enterkeyhint="go"
-              autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="39"
-              class="field data w-full" placeholder="username" value="${escapeHtml(state.repoAuthor)}">
+        <form id="repo-form" class="mt-5 grid gap-4" novalidate>
+          <div class="grid gap-4 sm:grid-cols-2">
+            <div class="grid gap-1.5">
+              <label for="repo" class="text-sm font-medium">Repository</label>
+              <input id="repo" name="repo" type="text" inputmode="text" enterkeyhint="go"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="140"
+                class="field data w-full" placeholder="owner/name" value="${escapeHtml(state.repo)}">
+            </div>
+            <div class="grid gap-1.5">
+              <label for="repo-author" class="text-sm font-medium">Account <span class="font-normal text-ink-soft">optional</span></label>
+              <input id="repo-author" name="author" type="text" inputmode="text" enterkeyhint="go"
+                autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="39"
+                class="field data w-full" placeholder="username" value="${escapeHtml(state.repoAuthor)}">
+            </div>
           </div>
           <p id="repo-help" class="min-h-5 text-sm text-alert" role="alert"></p>
           <button type="submit" class="btn justify-self-start px-5">Read history</button>
@@ -1075,6 +1073,9 @@ function recordRows(report: Report, took: string, gaps: number): string {
   ]);
   const anonymous = state.stored ? state.stored.anonymous : report.plan?.anonymous;
   if (anonymous !== undefined) rows.push(["Read", anonymous ? "without a token" : "with a token"]);
+  // Said only when it is the answer nobody expects. A page that is published
+  // is at an address anybody can open, which the address bar already says.
+  if (state.stored && !state.stored.published) rows.push(["Page", "not listed, and asks not to be indexed"]);
   return rows.map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("");
 }
 
@@ -1125,7 +1126,6 @@ function mountDossier(report: Report): void {
               ${subjectName(report.target)}
             </h1>
             ${name ? `<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${escapeHtml(name)}</p>` : ""}
-            ${state.stored ? storedNote(state.stored) : ""}
             <div id="ran-out" hidden></div>
           </div>
         </div>
@@ -1163,7 +1163,7 @@ function mountDossier(report: Report): void {
         <div class="mt-7 border-t border-rule-soft pt-4">${legend()}</div>
         ${quotaBlock}
       </aside>
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></section>
+      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="sheet min-w-0 scroll-mt-16 outline-none"></section>
     </div>
     ${pageFoot("104rem")}
   </div>`;

@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { StoredMissing, fetchPublished, fetchStored } from "./api";
 import {
   earlierScans,
@@ -9,7 +9,6 @@ import {
   scannedAt,
   setRobots,
   storedAddress,
-  storedNote,
 } from "./stored";
 import type { PublishedProfile, Report, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 
@@ -140,25 +139,12 @@ describe("the address a stored scan is served at", () => {
 /* ------------------------------------------------------ what it shows --- */
 
 describe("a stored scan on the page", () => {
-  it("warns that it is a photograph and not the present", () => {
-    const html = storedNote(storedScan());
-    expect(html).toMatch(/not the account as it is now/);
-    // The date is the record's beside the report now, so the warning is not
-    // where it is written any more.
-    expect(html).not.toContain("2026");
-  });
-
   it("writes the date for that record, as the reader's own clock has it", () => {
     expect(scannedAt(storedScan())).toContain("2026");
   });
 
   it("says so when the date was never recorded, rather than showing nothing", () => {
     expect(scannedAt(storedScan({ scanned_at: "0001-01-01T00:00:00Z" }))).toContain("unrecorded");
-  });
-
-  it("says when a page was not published", () => {
-    expect(storedNote(storedScan({ published: false }))).toContain("Not published");
-    expect(storedNote(storedScan({ published: true }))).not.toContain("Not published");
   });
 
   it("explains an account nothing is stored for, and never renders an empty report", () => {
@@ -205,13 +191,19 @@ describe("whether a crawler may index the page", () => {
 /* -------------------------------------------------- the published list --- */
 
 describe("the accounts this deployment publishes", () => {
+  // The list drops the year from a date of the year being read in, so the
+  // clock is held still: read in another year these dates would be written
+  // differently and this file would say so only then.
+  beforeAll(() => vi.useFakeTimers({ toFake: ["Date"], now: new Date("2026-06-01T09:00:00Z") }));
+  afterAll(() => vi.useRealTimers());
+
   it("lists each one at its own address", () => {
     const html = publishedList([profile(), profile({ login: "a-friend", display_name: "A Friend" })]);
     expect(html).toContain('href="/octocat"');
     expect(html).toContain('href="/a-friend"');
     expect(html).toContain("A Friend");
     // Said as pages on this deployment, not as scans in this browser.
-    expect(html).toMatch(/published at an address of its own/);
+    expect(html).toMatch(/at an address of its own/);
   });
 
   it("is nothing at all when nothing is published", () => {
@@ -228,7 +220,7 @@ describe("the accounts this deployment publishes", () => {
       const html = publishedList(
         Array.from({ length: n }, (_, i) => profile({ login: `account-${i}` })),
       );
-      expect(html).toMatch(/most recently scanned/);
+      expect(html).toMatch(/read most recently/);
       // No number in the words that introduce the list, which is the part
       // that used to carry the total. The tag's own classes are not words.
       const intro = html.slice(html.indexOf("<p"), html.indexOf("</p>"));
@@ -252,14 +244,23 @@ describe("the accounts this deployment publishes", () => {
     const html = publishedList([
       profile({ last_scanned: "2026-03-04T10:02:00Z", updated_at: "2026-03-09T19:06:00Z" }),
     ]);
-    expect(html).toContain("04 Mar 2026, 10:02 UTC");
-    expect(html).not.toContain("09 Mar 2026");
+    expect(html).toContain("04 Mar, 10:02");
+    expect(html).not.toContain("09 Mar");
   });
 
   // A deployment answering from a build that predates the field.
   it("falls back to the row's date when the scan's is missing", () => {
     const html = publishedList([profile({ last_scanned: "", updated_at: "2026-03-09T19:06:00Z" })]);
-    expect(html).toContain("09 Mar 2026, 19:06 UTC");
+    expect(html).toContain("09 Mar, 19:06");
+  });
+
+  // The zone is said once, over the list. Inside it the year is said only
+  // when it is not the year the reader is in, which is when it is the thing
+  // that tells one row from another.
+  it("keeps the year of a scan taken in another one", () => {
+    const html = publishedList([profile({ last_scanned: "2024-03-04T10:02:00Z" })]);
+    expect(html).toContain("04 Mar 2024, 10:02");
+    expect(html).not.toContain("10:02 UTC");
   });
 
   it("escapes a display name the account chose", () => {

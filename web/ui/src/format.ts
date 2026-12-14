@@ -221,6 +221,32 @@ export function when(value: string | undefined): string {
 }
 
 /**
+ * A moment as a short date and time in UTC, for a list that says so itself.
+ *
+ * `when` spells every moment in full, which is right where one of them is
+ * being read. In a column of them the year and the zone are the same string
+ * written over and over, and the thing that differs, the day and the hour, is
+ * buried in it. The year comes back as soon as a moment is not of this one,
+ * because then it is what tells the two apart.
+ */
+export function briefWhen(value: string | undefined, asOf: number = Date.now()): string {
+  const ms = instant(value);
+  if (ms === null) return "";
+  const at = new Date(ms);
+  const here = new Date(Number.isFinite(asOf) ? asOf : Date.now());
+  const sameYear = at.getUTCFullYear() === here.getUTCFullYear();
+  return at.toLocaleString("en-GB", {
+    day: "2-digit",
+    month: "short",
+    ...(sameYear ? {} : { year: "numeric" }),
+    hour: "2-digit",
+    minute: "2-digit",
+    hourCycle: "h23",
+    timeZone: "UTC",
+  });
+}
+
+/**
  * The hour and minute of a moment in UTC, written the way `when` writes them.
  * For a moment near enough that its date goes without saying. Empty for a
  * number that is not a moment.

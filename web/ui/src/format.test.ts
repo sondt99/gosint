@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it } from "vitest";
-import { avatarSrc, clock, confidenceOf, day, duration, escapeHtml, num, repoPath, safeUrl, subject, uniq, when } from "./format";
+import { avatarSrc, briefWhen, clock, confidenceOf, day, duration, escapeHtml, num, repoPath, safeUrl, subject, uniq, when } from "./format";
 import type { Provenance } from "./types";
 
 // The page's tsconfig asks for no Node types, so the one Node global this
@@ -718,5 +718,26 @@ describe("avatarSrc", () => {
     ]) {
       expect(avatarSrc(bad), String(bad)).toBeNull();
     }
+  });
+});
+
+describe("a moment written short, for a column of them", () => {
+  const JUNE = Date.parse("2026-06-01T09:00:00Z");
+
+  it("drops the year and the zone when the list says them itself", () => {
+    expect(briefWhen("2026-03-04T10:02:00Z", JUNE)).toBe("04 Mar, 10:02");
+  });
+
+  it("keeps the year of a moment from another one", () => {
+    expect(briefWhen("2024-03-04T10:02:00Z", JUNE)).toBe("04 Mar 2024, 10:02");
+  });
+
+  it("is midnight at 00 and not at 24 or 12", () => {
+    expect(briefWhen("2026-01-09T00:05:00Z", JUNE)).toBe("09 Jan, 00:05");
+  });
+
+  it("is nothing for what is not a moment", () => {
+    expect(briefWhen(undefined, JUNE)).toBe("");
+    expect(briefWhen("not a date", JUNE)).toBe("");
   });
 });

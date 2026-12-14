@@ -182,6 +182,10 @@
     font-family: var(--font-mono);
     font-size: 0.8125em;
     letter-spacing: -0.01em;
+    /* Figures of one width, so a column of counts lines up on its digits
+       whatever they are. The face is monospaced already; this is for the
+       numerals it draws proportionally inside it. */
+    font-variant-numeric: tabular-nums;
   }
 
   .link {
@@ -285,6 +289,25 @@
     }
   }
 
+  /* The report itself, as a sheet laid on the page.
+     The three surfaces have been in the palette from the start and only the
+     palest of them was ever used. The chrome around the report, its header,
+     the section list beside it and the foot, stays on the page's own paper;
+     what the scan found sits on the raised one inside a hairline. No shadow
+     and no rounded corner: it is a document and not a card, and the only
+     thing separating it from the page is the thing that separates two sheets
+     of paper, which is an edge. */
+  .sheet {
+    background: var(--color-paper-raised);
+    border: 1px solid var(--color-rule-soft);
+    padding: 1.25rem 1.125rem 2rem;
+  }
+  @media (min-width: 40rem) {
+    .sheet {
+      padding: 1.75rem 2rem 2.5rem;
+    }
+  }
+
   /* A control that is there when wanted and not competing when it is not.
      The report's header carries five of them: three that take a copy of what
      is already on the screen, and two that go and read GitHub again. Drawn
@@ -344,8 +367,12 @@
   /* The one sentence that says what this page is for, set as the only thing
      on the cover that is neither a control nor a record. */
   .lede {
-    font-size: 1.125rem;
-    line-height: 1.6;
+    /* The sentence that says what this is, and the only voice on the cover
+       besides the field itself. At body size it was one more grey paragraph
+       on a page made of them. */
+    font-size: 1.3125rem;
+    line-height: 1.5;
+    letter-spacing: -0.011em;
   }
 
   .field {
