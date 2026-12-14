@@ -28,6 +28,29 @@ func commitSearchQuery(login string) string {
 	return "author:" + login + " is:public"
 }
 
+// commitSearchFloor is how many pages are read whatever their dates say.
+//
+// The sample is not only the chart's: it is where the addresses in commits
+// come from, the co-authors, and the repositories the account works in that
+// it does not own. Stopping at one page because that page happened to reach
+// back a year would give up all of those, so three pages are always read.
+const commitSearchFloor = 3
+
+// commitSearchSpan is how far back the sample tries to reach before it stops
+// asking for more pages.
+//
+// The newest three hundred commits are a few days of an account that commits
+// often, and a few days cannot be read as a habit: the hours chart drew four
+// empty weekday rows for an account that works every day of the week.
+// Measured on it: 300 commits covered 3 days, 600 covered five months and
+// 1,000 covered twenty one. Search itself stops at 1,000 results, so ten
+// pages is as deep as this can ever go.
+//
+// Half a year is the point where the chart's own rule is satisfied, which
+// asks for a fortnight before it will say anything about a week, with room
+// over for an account that works in bursts.
+const commitSearchSpan = 180 * 24 * time.Hour
+
 // commitSearchItem mirrors one result of GET /search/commits. It carries the
 // repository with its fork flag, which the per repository endpoint does not,
 // and that flag is what keeps fork pollution out of the sample.
@@ -109,6 +132,9 @@ func (c Commits) sampleBySearch(ctx context.Context, t *Task, alongsideWalk bool
 	perRepo := make(map[repoYear]int)
 	// zones counts commits by the UTC offset written into them.
 	zones := make(map[int]int)
+	// The ends of the stretch of time the sample covers, which is what says
+	// whether another page is worth asking for.
+	var newest, oldest time.Time
 	repoFork := make(map[string]bool)
 	repoID := make(map[string]int64)
 	ownerType := make(map[string]string)
@@ -180,8 +206,21 @@ func (c Commits) sampleBySearch(ctx context.Context, t *Task, alongsideWalk bool
 			repoID[it.Repository.FullName] = it.Repository.ID
 			ownerType[it.Repository.FullName] = it.Repository.Owner.Type
 			perRepo[repoYear{it.Repository.FullName, it.Commit.Author.Date.Year()}]++
+			if at := it.Commit.Author.Date; !at.IsZero() {
+				if newest.IsZero() || at.After(newest) {
+					newest = at
+				}
+				if oldest.IsZero() || at.Before(oldest) {
+					oldest = at
+				}
+			}
 		}
 		if len(res.Items) < 100 {
+			break
+		}
+		// Deep enough. Every page past this one spends the search allowance
+		// on a picture that is already drawn.
+		if page >= commitSearchFloor && !oldest.IsZero() && newest.Sub(oldest) >= commitSearchSpan {
 			break
 		}
 	}

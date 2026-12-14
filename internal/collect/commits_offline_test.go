@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"reflect"
 	"sort"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -924,5 +925,91 @@ func TestCommitFullScanKeepsTheSignatureVerdict(t *testing.T) {
 	}
 	if !report.Commits[0].Signed() {
 		t.Error("the commits endpoint reported verified=true for a1 and the report says gpg_verified=false")
+	}
+}
+
+// datedPage is a full page of 100 commits, all on one day.
+func datedPage(prefix, repo, day string) []commitHit {
+	hits := make([]commitHit, 0, 100)
+	for i := 0; i < 100; i++ {
+		hits = append(hits, commitHit{
+			SHA:  fmt.Sprintf("%s%03d", prefix, i),
+			Repo: repo,
+			Date: fmt.Sprintf("%sT%02d:00:00Z", day, i%24),
+		})
+	}
+	return hits
+}
+
+// The sample is the newest commits, and for an account that commits often
+// that is a few days. Three pages of them say nothing about a week, which is
+// what the hours chart is drawn from, so the sample keeps asking for pages
+// until it reaches back half a year or runs out of ceiling.
+func TestCommitSampleReadsOnPastThreePagesWhenTheyCoverDays(t *testing.T) {
+	gh := newFakeGitHub(t)
+	days := []string{"2026-12-13", "2026-12-12", "2026-12-11", "2026-12-10", "2026-12-09", "2026-12-08"}
+	for i, day := range days {
+		gh.rest(commitSearchPath).where("page", strconv.Itoa(i+1)).
+			reply(http.StatusOK, commitSearchPage(t, 2000, datedPage(string(rune('a'+i)), "target/app", day)...))
+	}
+
+	opts := sampleOptions()
+	opts.CommitSearchPages = 6
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if n := len(gh.requestsTo(commitSearchPath)); n != 6 {
+		t.Errorf("pages read = %d, want all 6: six days of commits cannot be read as a week", n)
+	}
+	if n := len(task.Report().Commits); n != 600 {
+		t.Errorf("commits = %d, want 600", n)
+	}
+}
+
+func TestCommitSampleStopsOnceItReachesBackFarEnough(t *testing.T) {
+	gh := newFakeGitHub(t)
+	days := []string{"2026-12-13", "2026-12-12", "2026-12-11", "2026-01-05"}
+	for i, day := range days {
+		gh.rest(commitSearchPath).where("page", strconv.Itoa(i+1)).
+			reply(http.StatusOK, commitSearchPage(t, 2000, datedPage(string(rune('a'+i)), "target/app", day)...))
+	}
+	// No route for page 5: the fourth page reaches back eleven months, and
+	// the ceiling of ten is not a reason to spend six more searches.
+
+	opts := sampleOptions()
+	opts.CommitSearchPages = 10
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if n := len(gh.requestsTo(commitSearchPath)); n != 4 {
+		t.Errorf("pages read = %d, want 4: the sample already covers eleven months", n)
+	}
+}
+
+// The addresses, the co-authors and the repositories the account does not own
+// all come out of this sample too, so a page that happens to reach back a
+// year does not end it early.
+func TestCommitSampleAlwaysReadsThreePages(t *testing.T) {
+	gh := newFakeGitHub(t)
+	days := []string{"2026-12-13", "2025-01-05", "2024-01-05"}
+	for i, day := range days {
+		gh.rest(commitSearchPath).where("page", strconv.Itoa(i+1)).
+			reply(http.StatusOK, commitSearchPage(t, 2000, datedPage(string(rune('a'+i)), "target/app", day)...))
+	}
+	// No route for page 4.
+
+	opts := sampleOptions()
+	opts.CommitSearchPages = 10
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if n := len(gh.requestsTo(commitSearchPath)); n != 3 {
+		t.Errorf("pages read = %d, want exactly the three that are always read", n)
+	}
+	if n := len(task.Report().Commits); n != 300 {
+		t.Errorf("commits = %d, want 300", n)
 	}
 }

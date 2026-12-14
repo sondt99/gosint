@@ -63,9 +63,13 @@ type Options struct {
 	// record fetched, at one core call each. 0 means no cap. The rest are
 	// still listed by id, marked inferred, so the count is never lost.
 	AdvisoryDetailCap int `json:"advisory_detail_cap"`
-	// CommitSearchPages is how many pages of 100 the commit search sample
+	// CommitSearchPages is the most pages of 100 the commit search sample
 	// reads when the full per repository walk is not running (Deep off, or
 	// no token). 0 turns the sample off.
+	//
+	// It is a ceiling and not a count: the sample stops early once the
+	// commits it holds reach back far enough to say something, which for
+	// most accounts is the first page or two. See commitSearchSpan.
 	CommitSearchPages int `json:"commit_search_pages"`
 	// PRSearchPages is the same for pull requests.
 	PRSearchPages int `json:"pr_search_pages"`
@@ -167,7 +171,7 @@ func (o Options) Anonymous() Options {
 	clamp(&o.FollowPages, 2)
 	clamp(&o.AdvisoryDetailCap, 10)
 	clamp(&o.RelationTop, 60)
-	clamp(&o.CommitSearchPages, 3)
+	clamp(&o.CommitSearchPages, 6)
 	clamp(&o.PRSearchPages, 1)
 	clamp(&o.StarPages, 1)
 	clamp(&o.ActivityPages, 1)
@@ -217,7 +221,7 @@ func DefaultOptions() Options {
 		StargazerPages:   3,
 		RelationTop:      150,
 
-		CommitSearchPages: 3,
+		CommitSearchPages: 10,
 		PRSearchPages:     2,
 
 		StarPages:       5,

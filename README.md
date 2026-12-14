@@ -47,7 +47,7 @@ gosint publish octocat                    # push the newest stored scan to a sha
 
 ### Looking into one repository
 
-A scan spreads over an account and takes a little from each repository: the account's own commits, the newest 300, in 25 repositories. `gosint repo` reads one repository to the end.
+A scan spreads over an account and takes a little from each repository: the account's own commits, the newest several hundred, in 25 repositories. `gosint repo` reads one repository to the end.
 
 With `--author` it is one account's commits there, every one of them, with the names and addresses it committed under and when each was in use. That is where an address from years ago, before the account switched to a privacy address, is still written. Without `--author` it is the repository's own picture: who committed, how much, over what period, and how much of it is signed. Other people are counted by the account GitHub links their commits to, and their addresses are not listed.
 
@@ -74,7 +74,7 @@ Only gaps are counted in the summary. `gosint scan --format csv --section warnin
 | `repos` | Every owned public repository including forks and archived, with full metadata. Repositories the account was only added to are listed apart, as a collaborator, and are not counted as its own |
 | `contribs` | Yearly commit, pull request, review and issue volume, including repositories the account does not own |
 | `releases` | Tags and releases the account personally cut |
-| `commits` | Commit detail across repositories, counted once per hash |
+| `commits` | Commit detail across repositories, counted once per hash. The search sample reads three pages of a hundred and then keeps going, to six without a token and ten with one, until the commits it holds reach back half a year: three hundred of an account that commits daily can be three days, and three days say nothing about how it works. Search itself stops at a thousand results |
 | `prs` | Pull requests authored anywhere public, with merge state and exact totals |
 | `advisories` | Security advisories that credit the account, with the affected repository and the credit role |
 | `emails` | Addresses read from commits, GPG keys and the profile, plus leads to possible other accounts |
