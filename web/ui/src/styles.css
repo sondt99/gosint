@@ -5,6 +5,8 @@
 @import "@fontsource/ibm-plex-sans/600.css";
 @import "@fontsource/ibm-plex-mono/400.css";
 @import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-serif/500.css";
+@import "@fontsource/ibm-plex-serif/600.css";
 
 /* Cold archival palette: grey paper, blue-black ink, one pen-blue signal.
    Deliberately not warm cream, and deliberately not a black screen with one
@@ -59,6 +61,19 @@
 
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
   --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* The third face, and the one that gives the page its voice.
+
+     Three faces, three jobs, and no overlap: the serif names the parts of
+     the record, the sans says everything in sentences, and the mono holds
+     anything a machine would match on. A login is the last of those, so the
+     account at the top of a report is in the mono face and not in the serif
+     one, however large it is drawn: it is the string somebody typed, not a
+     title somebody wrote.
+
+     The same superfamily as the other two, drawn for the same x height, so
+     a serif heading sits over a sans paragraph without either of them
+     looking borrowed. */
+  --font-display: "IBM Plex Serif", ui-serif, Georgia, serif;
 }
 
 @media (prefers-color-scheme: dark) {
@@ -433,13 +448,24 @@
 
   /* The one sentence that says what this page is for, set as the only thing
      on the cover that is neither a control nor a record. */
+  /* A title: the serif face, set tight, with the optical weight a serif
+     needs at display sizes. For the name of a part of the record, never for
+     the account itself. */
+  .display {
+    font-family: var(--font-display);
+    font-weight: 600;
+    letter-spacing: -0.015em;
+  }
+
   .lede {
     /* The sentence that says what this is, and the only voice on the cover
        besides the field itself. At body size it was one more grey paragraph
        on a page made of them. */
-    font-size: 1.3125rem;
-    line-height: 1.5;
-    letter-spacing: -0.011em;
+    font-family: var(--font-display);
+    font-weight: 500;
+    font-size: 1.375rem;
+    line-height: 1.45;
+    letter-spacing: -0.006em;
   }
 
   .field {
@@ -481,6 +507,9 @@
     }
   }
 
+  /* The list of a report's parts is its table of contents, and is set like
+     one: the part on the left, how much of it there is on the right, in
+     figures of one width so the column reads down. */
   .nav-item {
     display: flex;
     align-items: baseline;
@@ -493,6 +522,9 @@
     color: var(--color-ink);
     border-left: 2px solid transparent;
     cursor: pointer;
+  }
+  .nav-item > :last-child {
+    font-variant-numeric: tabular-nums;
   }
   .nav-item[data-empty="true"] {
     color: var(--color-ink-soft);

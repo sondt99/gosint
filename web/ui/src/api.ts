@@ -377,8 +377,17 @@ export async function fetchChanges(runId: number): Promise<Changes | null> {
  * not a failure, and must never be shown as an empty report.
  */
 export class StoredMissing extends Error {
-  constructor(readonly login: string) {
-    super(`nothing is stored for ${login}`);
+  /**
+   * gone marks the one case that is not "nobody has read this account": a
+   * reading named by its own address that the store does not keep any more.
+   * The account's page is still there, so the page must not tell its reader
+   * that nothing is stored.
+   */
+  constructor(
+    readonly login: string,
+    readonly gone = false,
+  ) {
+    super(gone ? `that reading of ${login} is not kept any more` : `nothing is stored for ${login}`);
     this.name = "StoredMissing";
   }
 }
@@ -465,7 +474,7 @@ export async function fetchStored(login: string, id = 0): Promise<StoredScan> {
     if (res.status === 404) throw new StoredMissing(login);
     throw new Error(`The server answered ${res.status} without a readable body.`);
   }
-  if (res.status === 404) throw new StoredMissing(login);
+  if (res.status === 404) throw new StoredMissing(login, body.code === "reading_gone");
   if (!res.ok) throw new Error(body.error ?? `The server answered ${res.status}.`);
   if (!body.report) throw new Error("The server returned no report.");
   return body as StoredScan;

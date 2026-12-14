@@ -559,6 +559,16 @@ func storedRead(w http.ResponseWriter, r *http.Request) {
 	err = err2
 	switch {
 	case errors.Is(err, pgstore.ErrNoRow):
+		// A reading named by id and not there is not the same thing as an
+		// account nobody has read. The store keeps a limited number of
+		// readings and the oldest go, so a link to one that has gone is an
+		// ordinary thing to follow, and telling its reader the account has
+		// never been scanned here would be false whenever the account's own
+		// page is one click away.
+		if id > 0 && stillKept(ctx, s, login) {
+			readingGone(w, login)
+			return
+		}
 		notStored(w, login)
 		return
 	case err != nil:
@@ -658,6 +668,34 @@ func matchesETag(header, want string) bool {
 		}
 	}
 	return false
+}
+
+// stillKept says whether this deployment holds any reading of the account at
+// all. It asks the head of the newest, which is three small columns and not
+// the report behind it, and it is asked only on the way to a 404, where one
+// more small query costs a reader nothing.
+//
+// A store that cannot answer says no, and the reader is told the plain thing
+// rather than a guess.
+func stillKept(ctx context.Context, s scanStore, login string) bool {
+	_, err := s.Head(ctx, login, 0)
+	return err == nil
+}
+
+// readingGone is the answer for a reading that was named, is not kept any
+// more, and whose account still has one. It is a 404 like notStored, and
+// carries its own code so the page can say the true thing: that reading is
+// gone, this account's page is here.
+func readingGone(w http.ResponseWriter, login string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(http.StatusNotFound)
+	_ = json.NewEncoder(w).Encode(map[string]string{
+		"code":  "reading_gone",
+		"login": login,
+		"error": "that reading of " + login + " is not kept here any more. This deployment keeps a limited " +
+			"number of readings of an account and the oldest go as newer ones arrive. The readings it does " +
+			"keep are on that account's own page",
+	})
 }
 
 // notStored is the answer for a login this deployment holds nothing for. It

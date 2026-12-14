@@ -642,6 +642,52 @@ func TestAnUnknownLoginIsSaidInWords(t *testing.T) {
 	}
 }
 
+// A link to a reading the store no longer keeps is an ordinary thing to
+// follow: this deployment keeps a limited number of them and the oldest go.
+// Answering that the account has never been scanned here is false whenever
+// its own page is one click away, and twenty links started saying exactly
+// that the day twenty readings were removed at once.
+func TestAReadingThatHasGoneIsNotAnAccountNobodyRead(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	// The account is kept, as its newest reading: the one asked for by id
+	// is not that one.
+	f.report = finished("octocat")
+	f.info = pgstore.ScanInfo{ID: 161, Login: "octocat", Published: true}
+	useStore(t, f, nil)
+
+	rec := askStored(http.MethodGet, "/api/stored?login=octocat&id=159")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
+	}
+	got := storedBody(t, rec)
+	if got["code"] != "reading_gone" {
+		t.Errorf("the page branches on this: %v", got)
+	}
+	msg, _ := got["error"].(string)
+	if strings.Contains(msg, "has not been scanned here") {
+		t.Errorf("it says the account was never read, with its page one click away: %q", msg)
+	}
+	if !strings.Contains(msg, "not kept here any more") {
+		t.Errorf("it does not say what happened to the reading: %q", msg)
+	}
+}
+
+// The other half of the same question: an account with nothing kept at all
+// still gets the plain answer, whatever id was asked for.
+func TestAnIdForAnAccountNobodyReadIsStillSaidPlainly(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	f.readErr = pgstore.ErrNoRow
+	useStore(t, f, nil)
+
+	rec := askStored(http.MethodGet, "/api/stored?login=octocat&id=159")
+	got := storedBody(t, rec)
+	if got["code"] != "not_scanned" {
+		t.Errorf("an account nothing is kept for came back as %v", got)
+	}
+}
+
 func TestADeploymentThatKeepsNothingSaysSoRatherThanFailing(t *testing.T) {
 	quiet(t)
 	useStore(t, nil, pgstore.ErrNotConfigured)

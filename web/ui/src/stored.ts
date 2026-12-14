@@ -91,10 +91,28 @@ export function scannedAt(scan: StoredScan): string {
  * It says so in words. An empty report would be read as an account with
  * nothing to find, which is a different claim and a false one.
  */
-export function missingNote(login: string): string {
+export function missingNote(login: string, gone = false): string {
+  const at = `<span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(login)}</span>`;
+  // A reading that has gone is not an account nobody has read. This
+  // deployment keeps a limited number of readings and the oldest go, so a
+  // link to one that has gone is an ordinary thing to follow, and its reader
+  // is one click from the readings that are kept.
+  if (gone) {
+    const href = profileHref(login);
+    return `<div class="mark mark-inferred mt-9 py-0.5" role="alert">
+      <p class="text-[0.9375rem] font-medium">That reading of ${at} is not kept any more</p>
+      <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
+        This deployment keeps a limited number of readings of an account, and the oldest go as newer
+        ones arrive.${
+          href
+            ? ` The readings it does keep are on <a class="link" href="${escapeHtml(href)}">that account's own page</a>.`
+            : ""
+        } Scanning the account again reads it as it stands now.
+      </p>
+    </div>`;
+  }
   return `<div class="mark mark-blocked mt-9 py-0.5" role="alert">
-    <p class="text-[0.9375rem] font-medium">Nothing is stored for
-      <span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(login)}</span></p>
+    <p class="text-[0.9375rem] font-medium">Nothing is stored for ${at}</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
       This address serves scans this deployment kept, and there is none for that account. That is not
       a report of an account with nothing to find: nobody has scanned it here. Run one below and read

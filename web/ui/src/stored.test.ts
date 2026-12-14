@@ -147,6 +147,16 @@ describe("a stored scan on the page", () => {
     expect(scannedAt(storedScan({ scanned_at: "0001-01-01T00:00:00Z" }))).toContain("unrecorded");
   });
 
+  // Twenty readings were removed from the deployment at once, and every
+  // link to one of them said the account had never been scanned, with that
+  // account's own page one click away.
+  it("says a reading has gone rather than that the account was never read", () => {
+    const html = missingNote("octocat", true);
+    expect(html).toContain("not kept any more");
+    expect(html).not.toContain("Nothing is stored");
+    expect(html).toContain('href="/octocat"');
+  });
+
   it("explains an account nothing is stored for, and never renders an empty report", () => {
     const html = missingNote("octocat");
     expect(html).toContain("Nothing is stored for");

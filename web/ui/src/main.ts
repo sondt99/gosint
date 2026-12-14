@@ -76,6 +76,8 @@ interface State {
   stored: StoredScan | null;
   /** The account asked for at /{login} that this deployment holds nothing for. */
   missing: string;
+  /** The address named a reading this deployment does not keep any more. */
+  readingGone: boolean;
   /**
    * True when the report on screen was scanned in this browser, just now,
    * with no token of the visitor's own. That scan spent the deployment's
@@ -100,6 +102,7 @@ const state: State = {
   changes: null,
   stored: null,
   missing: "",
+  readingGone: false,
   ranHere: false,
 };
 
@@ -160,7 +163,7 @@ function modeLine(): string {
  * it goes and picked up when the page comes back: see resumeScan.
  */
 function wordmark(): string {
-  return `<a id="home" href="/" class="-my-2 py-2 font-semibold tracking-tight">gosint</a>`;
+  return `<a id="home" href="/" class="display -my-2 py-2 text-[1.0625rem] leading-none">gosint</a>`;
 }
 
 /** Where this page comes from. */
@@ -361,7 +364,7 @@ function mountCover(): void {
           <input id="target" name="target" type="text" inputmode="text" enterkeyhint="go"
             autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="39"
             aria-describedby="target-help"
-            class="w-full min-w-0 border-0 bg-transparent p-0 text-5xl font-semibold leading-none tracking-[-0.035em] outline-none placeholder:font-medium placeholder:text-ink-faint sm:text-7xl"
+            class="w-full min-w-0 border-0 bg-transparent p-0 font-mono text-4xl font-medium leading-none tracking-[-0.05em] outline-none placeholder:text-ink-faint sm:text-6xl"
             placeholder="username" value="${escapeHtml(state.target || state.missing || state.meta.target || "")}">
         </div>
         <p id="target-help" class="mt-2.5 min-h-5 text-sm text-alert" role="alert"></p>
@@ -386,7 +389,7 @@ function mountCover(): void {
              </div>`
           : ""
       }
-      ${state.missing ? missingNote(state.missing) : ""}
+      ${state.missing ? missingNote(state.missing, state.readingGone) : ""}
       <section id="claim" class="max-w-[64rem]"></section>
       ${repoBlock}
       </div>
@@ -1015,7 +1018,7 @@ function changesPane(): string {
   if (!changes || !previous || !changes.markdown) return "";
   const n = changedParts();
   return `<header class="mb-5">
-      <h2 id="pane-title" class="text-2xl font-semibold tracking-tight">Changes</h2>
+      <h2 id="pane-title" class="display text-[1.75rem] leading-tight">Changes</h2>
       <p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">
         Compared with the scan of ${escapeHtml(when(previous.started_at))}.
         ${
@@ -1122,7 +1125,7 @@ function mountDossier(report: Report): void {
         <div class="flex min-w-0 items-start gap-4">
           ${avatarImage(report)}
           <div class="min-w-0">
-            <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
+            <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">
               ${subjectName(report.target)}
             </h1>
             ${name ? `<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${escapeHtml(name)}</p>` : ""}
@@ -1437,7 +1440,7 @@ function mountHistory(read: RepoHistory): void {
       ${topBar(true)}
       <div class="mt-6 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div class="min-w-0">
-          <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">${escapeHtml(read.repo)}</h1>
+          <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">${escapeHtml(read.repo)}</h1>
           <p class="mt-2.5 text-sm leading-relaxed text-ink-soft">
             ${num(read.commits_read)} ${read.commits_read === 1 ? "commit" : "commits"} read${took ? ` in ${escapeHtml(took)}` : ""}${
               gaps
@@ -1707,6 +1710,7 @@ async function openStoredPage(login: string, id = 0): Promise<void> {
     state.stored = null;
     if (error instanceof StoredMissing) {
       state.missing = login;
+      state.readingGone = error.gone;
     } else {
       state.error = error instanceof Error ? error.message : String(error);
       state.errorFrom = "scan";

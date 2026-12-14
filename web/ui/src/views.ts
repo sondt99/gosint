@@ -292,7 +292,7 @@ function heading(title: string, note?: string): string {
   // is a table or a chart with a sentence over it, and without a line to
   // close the heading off they read as one run of text and figures.
   return `<header class="mb-6 border-b border-rule-soft pb-4">
-    <h2 id="pane-title" class="text-[1.75rem] font-semibold leading-tight tracking-[-0.02em]">${escapeHtml(title)}</h2>
+    <h2 id="pane-title" class="display text-[1.75rem] leading-tight">${escapeHtml(title)}</h2>
     ${note ? `<p class="mt-2.5 text-[0.9375rem] leading-relaxed text-ink-soft">${note}</p>` : ""}
   </header>`;
 }
@@ -553,7 +553,7 @@ function summary(r: Report, layout: Layout): string {
     ${rhythm(r)}
     ${
       statRows.length
-        ? `<div class="max-w-[60rem]"><h3 class="mb-3 text-base font-semibold">What the scan counted</h3>${ledger(
+        ? `<div class="max-w-[60rem]"><h3 class="mb-3 display text-[1.0625rem]">What the scan counted</h3>${ledger(
             [
               { label: "Measure", role: "title" },
               { label: "Count", role: "aside", num: true, width: "7rem" },
@@ -1192,7 +1192,7 @@ function issues(r: Report, layout: Layout): string {
       ? groups
           .map(
             (group) => `<section class="mb-9">
-              <h3 class="mb-3 text-base font-semibold">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
+              <h3 class="mb-3 display text-[1.0625rem]">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
               ${ledger(
                 [
                   { label: "Issue", role: "title" },
@@ -1884,7 +1884,7 @@ function circle(r: Report, layout: Layout): string {
       ? groups
           .map(
             (group) => `<section class="mb-9">
-              <h3 class="mb-2 text-base font-semibold">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
+              <h3 class="mb-2 display text-[1.0625rem]">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
               ${circleRead(group.read(c), group.total(c), group.what)}
               ${ledger(
                 [
@@ -2023,7 +2023,7 @@ function codeMentions(r: Report, layout: Layout): string {
       ? groups
           .map(
             (group) => `<section class="mb-9">
-              <h3 class="mb-2 text-base font-semibold">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
+              <h3 class="mb-2 display text-[1.0625rem]">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
               <p class="mb-3 text-sm leading-relaxed text-ink-soft">${escapeHtml(group.note)}</p>
               ${ledger(
                 [
@@ -2080,7 +2080,7 @@ function remarkGroups(warnings: readonly Warning[]): string {
     .filter((group) => group.items.length > 0)
     .map(
       (group) => `<section class="mb-9">
-          <h3 class="text-base font-semibold">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.items.length)}</span></h3>
+          <h3 class="display text-[1.0625rem]">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.items.length)}</span></h3>
           <p class="mt-1 mb-4 text-sm leading-relaxed text-ink-soft">${group.meaning}</p>
           <ul class="space-y-4">${group.items
             .map(
@@ -2165,7 +2165,7 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
   }));
   if (addresses.length) {
     parts.push(
-      `<h3 class="mb-3 text-base font-semibold">Addresses committed under</h3>`,
+      `<h3 class="mb-3 display text-[1.0625rem]">Addresses committed under</h3>`,
       ledger(
         [
           { label: "Address", role: "title" },
@@ -2198,7 +2198,7 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
       }));
   if (authors.length) {
     parts.push(
-      `<h3 class="mb-2 text-base font-semibold">Who committed</h3>
+      `<h3 class="mb-2 display text-[1.0625rem]">Who committed</h3>
        <p class="mb-3 text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
       ledger(
         [
@@ -2227,7 +2227,7 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
   }));
   if (commitRows.length) {
     parts.push(
-      `<h3 class="mb-3 text-base font-semibold">Commits, newest first</h3>`,
+      `<h3 class="mb-3 display text-[1.0625rem]">Commits, newest first</h3>`,
       ledger(
         [
           { label: "Commit", role: "aside", short: "commit" },
