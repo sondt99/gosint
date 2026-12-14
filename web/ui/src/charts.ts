@@ -51,7 +51,7 @@ function figure(title: string, note: string, body: string, legend = ""): string 
   return `<figure class="chart mb-9">
     <figcaption class="mb-3">
       <div class="text-base font-semibold">${escapeHtml(title)}</div>
-      <p class="mt-1 max-w-[64ch] text-sm leading-relaxed text-ink-soft">${note}</p>
+      <p class="mt-1 text-sm leading-relaxed text-ink-soft">${note}</p>
     </figcaption>
     ${legend}
     ${body}

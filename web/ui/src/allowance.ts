@@ -559,7 +559,7 @@ export function ranOutNote(
         : "scan again once it has refilled, which GitHub does every hour, or with a token of your own, which works right now";
   }
 
-  return `<p class="mark mark-blocked mt-3 max-w-[72ch] py-0.5 text-[0.9375rem] leading-relaxed">
+  return `<p class="mark mark-blocked mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
     <span class="font-medium">${lead}</span> because ${why}, not for lack of anything to find: ${wayOut}.
   </p>`;
 }

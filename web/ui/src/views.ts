@@ -275,7 +275,7 @@ function asEntries(cols: Column[], rows: Row[], options: LedgerOptions): string 
  * first screen instead of eight lines of method.
  */
 function heading(title: string, note?: string): string {
-  return `<header class="mb-5 max-w-[64ch]">
+  return `<header class="mb-5">
     <h2 id="pane-title" class="text-2xl font-semibold tracking-tight">${escapeHtml(title)}</h2>
     ${note ? `<p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">${note}</p>` : ""}
   </header>`;
@@ -288,7 +288,7 @@ function heading(title: string, note?: string): string {
  * holds nothing at all.
  */
 function nothing(message: string): string {
-  return `<p data-nothing class="mark mark-blocked max-w-[60ch] py-0.5 text-[0.9375rem] leading-relaxed text-ink-soft">${message}</p>`;
+  return `<p data-nothing class="mark mark-blocked py-0.5 text-[0.9375rem] leading-relaxed text-ink-soft">${message}</p>`;
 }
 
 function bar(percent: number, tone: "signal" | "ink"): string {
@@ -517,10 +517,10 @@ function summary(r: Report, layout: Layout): string {
   }
 
   return `<h2 id="pane-title" class="sr-only">Summary</h2>
-    ${p?.bio ? `<p class="mb-7 max-w-[56ch] text-lg leading-relaxed">${escapeHtml(p.bio)}</p>` : ""}
+    ${p?.bio ? `<p class="mb-7 text-lg leading-relaxed">${escapeHtml(p.bio)}</p>` : ""}
     ${
       facts.length
-        ? `<dl class="mb-10 grid max-w-[64ch] grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)] gap-x-6 text-[0.9375rem]">
+        ? `<dl class="mb-10 grid grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)] gap-x-6 text-[0.9375rem]">
             ${facts
               .map(
                 ([k, v]) =>
@@ -1786,7 +1786,7 @@ function circleRead(read: number, total: number, what: string): string {
   const whole = Math.max(read, total);
   const words = `read ${num(read)} of ${num(whole)} ${escapeHtml(what)}`;
   return read < whole
-    ? `<p class="mark mark-blocked mb-3 max-w-[60ch] py-0.5 text-sm text-ink-soft">${words}, so these counts cover part of that list and not all of it</p>`
+    ? `<p class="mark mark-blocked mb-3 py-0.5 text-sm text-ink-soft">${words}, so these counts cover part of that list and not all of it</p>`
     : `<p class="mb-3 text-sm text-ink-soft">${words}</p>`;
 }
 
@@ -1953,7 +1953,7 @@ function codeMentions(r: Report, layout: Layout): string {
           .map(
             (group) => `<section class="mb-9">
               <h3 class="mb-2 text-base font-semibold">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
-              <p class="mb-3 max-w-[64ch] text-sm leading-relaxed text-ink-soft">${escapeHtml(group.note)}</p>
+              <p class="mb-3 text-sm leading-relaxed text-ink-soft">${escapeHtml(group.note)}</p>
               ${ledger(
                 [
                   { label: "File", role: "title" },
@@ -2008,7 +2008,7 @@ function remarkGroups(warnings: readonly Warning[]): string {
   return REMARKS.map((group) => ({ ...group, items: warnings.filter((w) => kindOf(w) === group.kind) }))
     .filter((group) => group.items.length > 0)
     .map(
-      (group) => `<section class="mb-9 max-w-[70ch]">
+      (group) => `<section class="mb-9">
           <h3 class="text-base font-semibold">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.items.length)}</span></h3>
           <p class="mt-1 mb-4 text-sm leading-relaxed text-ink-soft">${group.meaning}</p>
           <ul class="space-y-4">${group.items
@@ -2026,7 +2026,7 @@ function remarkGroups(warnings: readonly Warning[]): string {
 
 function gaps(r: Report): string {
   const warnings = r.warnings ?? [];
-  const clean = `<p class="mark mark-verified max-w-[60ch] py-0.5 text-[0.9375rem] leading-relaxed">Every collector finished without being cut short. Nothing was skipped, capped or blocked.</p>`;
+  const clean = `<p class="mark mark-verified py-0.5 text-[0.9375rem] leading-relaxed">Every collector finished without being cut short. Nothing was skipped, capped or blocked.</p>`;
   if (warnings.length === 0) return heading("Gaps") + clean;
 
   return (
@@ -2128,7 +2128,7 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
   if (authors.length) {
     parts.push(
       `<h3 class="mb-2 text-base font-semibold">Who committed</h3>
-       <p class="mb-3 max-w-[64ch] text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
+       <p class="mb-3 text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
       ledger(
         [
           { label: "Author", role: "title" },

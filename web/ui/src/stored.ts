@@ -84,7 +84,7 @@ export function storedNote(scan: StoredScan): string {
   const unpublished = scan.published
     ? ""
     : `<span class="text-ink-soft"> Not published: this page is not listed and asks not to be indexed.</span>`;
-  return `<p class="mark mark-inferred mt-3 max-w-[72ch] py-0.5 text-[0.9375rem] leading-relaxed">
+  return `<p class="mark mark-inferred mt-3 py-0.5 text-[0.9375rem] leading-relaxed">
     <span class="font-medium">Scanned ${escapeHtml(date || "at an unrecorded time")}, and kept since.</span>
     Nothing was run to show this page: it is the scan as it stood then, not the account as it is now.
     ${unpublished}
@@ -98,7 +98,7 @@ export function storedNote(scan: StoredScan): string {
  * nothing to find, which is a different claim and a false one.
  */
 export function missingNote(login: string): string {
-  return `<div class="mark mark-blocked mt-9 max-w-[60ch] py-0.5" role="alert">
+  return `<div class="mark mark-blocked mt-9 py-0.5" role="alert">
     <p class="text-[0.9375rem] font-medium">Nothing is stored for
       <span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(login)}</span></p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">

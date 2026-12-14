@@ -302,7 +302,7 @@ function mountCover(): void {
     <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-20 pt-12 sm:justify-center sm:pt-10">
       <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
       <div class="min-w-0 flex-1">
-      <p class="max-w-[44ch] text-[0.9375rem] leading-relaxed text-ink-soft sm:text-base">
+      <p class="text-[0.9375rem] leading-relaxed text-ink-soft sm:text-base">
         Name a GitHub account and read what it has left in public: its repositories, the
         organizations it quietly works inside, the advisories that credit it, the addresses in its
         commits, and the people it actually builds with.
@@ -328,7 +328,7 @@ function mountCover(): void {
 
       ${
         state.error
-          ? `<div class="mark mark-blocked mt-9 max-w-[60ch] py-0.5" role="alert">
+          ? `<div class="mark mark-blocked mt-9 py-0.5" role="alert">
                <p class="text-[0.9375rem] font-medium">${
                  state.errorFrom === "repo"
                    ? "The read stopped"
@@ -820,7 +820,7 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
         aria-valuemin="0" aria-valuemax="100" id="bar-track">
         <div id="bar" class="h-full bg-signal ${sweep ? "sweep w-1/4" : "transition-[width] duration-300"}"${sweep ? "" : ' style="width:0%"'}></div>
       </div>
-      <p id="scan-status" class="mt-4 max-w-[60ch] text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
+      <p id="scan-status" class="mt-4 text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
       <ol id="scan-log" class="mt-5 space-y-1.5 text-sm"></ol>
       <button id="cancel" type="button" class="btn mt-8">Cancel scan</button>
     </main>
@@ -967,7 +967,7 @@ function changesPane(): string {
   const previous = changes?.previous;
   if (!changes || !previous || !changes.markdown) return "";
   const n = changedParts();
-  return `<header class="mb-5 max-w-[64ch]">
+  return `<header class="mb-5">
       <h2 id="pane-title" class="text-2xl font-semibold tracking-tight">Changes</h2>
       <p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">
         Compared with the scan of ${escapeHtml(when(previous.started_at))}.
@@ -979,7 +979,7 @@ function changesPane(): string {
         A difference between two scans is not always a change in the account, and what follows says where it may not be.
       </p>
     </header>
-    <div class="changes max-w-[80ch]">${renderMarkdown(changes.markdown, { dropTitle: true })}</div>`;
+    <div class="changes">${renderMarkdown(changes.markdown, { dropTitle: true })}</div>`;
 }
 
 function mountDossier(report: Report): void {
