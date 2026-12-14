@@ -862,8 +862,9 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
   const { heading, note, sweep } = opts;
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
     <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
-    <main class="gutter mx-auto w-full max-w-[74rem] flex-1 pb-16 pt-10">
-      <h1 class="text-4xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-5xl">
+    <main class="gutter mx-auto w-full max-w-[56rem] flex-1 pb-16 pt-9">
+      <div class="sheet">
+      <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">
         ${heading}
       </h1>
       <div class="mt-7 h-0.5 w-full overflow-hidden bg-rule-soft" role="progressbar" aria-label="Progress"
@@ -873,6 +874,7 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
       <p id="scan-status" class="mt-4 text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
       <ol id="scan-log" class="mt-5 space-y-1.5 text-sm"></ol>
       <button id="cancel" type="button" class="btn mt-8">Cancel scan</button>
+      </div>
     </main>
   </div>`;
   byId("cancel")?.addEventListener("click", () => cancelScan?.());
@@ -1155,12 +1157,12 @@ function mountDossier(report: Report): void {
       <!-- The same measure as a paragraph inside the report, which is as
            wide as text on this page is ever set. Across a desktop window it
            would otherwise run the whole 1400px as one line. -->
-      <div id="ran-out" class="max-w-[64rem]" hidden></div>
-      ${state.stored ? `<section id="earlier" class="mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
+      <div id="ran-out" class="sheet max-w-[64rem]" hidden></div>
+      ${state.stored ? `<section id="earlier" class="sheet mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
       <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </div>
 
-    <details id="index" class="index gutter sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
+    <details id="index" class="index band gutter sticky top-0 z-20 border-b border-rule lg:hidden">
       <summary>
         <span><span id="index-title"></span> <span id="index-count" class="data ml-1 font-normal text-ink-soft"></span></span>
         <svg class="chevron size-4 shrink-0" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.75" aria-hidden="true"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg>
@@ -1457,7 +1459,7 @@ function mountHistory(read: RepoHistory): void {
     </header>
 
     <div class="gutter mx-auto w-full max-w-[104rem] flex-1 pb-16 pt-7 lg:pt-9">
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
+      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="sheet min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
     </div>
   </div>`;
 
