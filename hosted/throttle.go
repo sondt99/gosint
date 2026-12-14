@@ -160,13 +160,23 @@ func (c *counter) spend(ctx context.Context, who string, cost int) (spent int, l
 // admit decides whether a request may run cost collectors. It writes the
 // refusal itself and reports false when the request must not go on.
 func admit(w http.ResponseWriter, r *http.Request, cost int) bool {
+	ok, _ := admitWhy(w, r, cost)
+	return ok
+}
+
+// admitWhy is admit, and also the sentence it wrote when it refused, empty
+// when it did not. A step of a scan the server is keeping the state of
+// records that sentence on the run, because the refusal is answered to the
+// page and the page's copy of the report does not survive the scan: see
+// noteStop.
+func admitWhy(w http.ResponseWriter, r *http.Request, cost int) (bool, string) {
 	limit := visitorLimit()
 	if limit <= 0 || bringsOwnToken(r) {
-		return true
+		return true, ""
 	}
 	spent, left := visitors.spend(r.Context(), visitor(r), cost)
 	if spent <= limit {
-		return true
+		return true, ""
 	}
 	minutes := int(left.Minutes()) + 1
 	// Said in whole scans when the limit allows at least one. An owner who
@@ -175,19 +185,20 @@ func admit(w http.ResponseWriter, r *http.Request, cost int) bool {
 	if scans := limit / len(scan.Names()); scans >= 1 {
 		allowance = fmt.Sprintf("about %d scan(s)", scans)
 	}
+	said := fmt.Sprintf("This server lets each visitor make %s an hour on its own GitHub allowance, "+
+		"which everyone using it shares, and this address has used that up. It starts again in %d minute(s). "+
+		"A scan made with your own GitHub token spends your own allowance and is not limited here.",
+		allowance, minutes)
 	w.Header().Set("Retry-After", strconv.Itoa(int(left.Seconds())+1))
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusTooManyRequests)
 	_ = json.NewEncoder(w).Encode(map[string]string{
 		// The page tells this refusal from GitHub's own rate limit by the
 		// code: after this one, every further step would be refused too.
-		"code": "visitor_limit",
-		"error": fmt.Sprintf("This server lets each visitor make %s an hour on its own GitHub allowance, "+
-			"which everyone using it shares, and this address has used that up. It starts again in %d minute(s). "+
-			"A scan made with your own GitHub token spends your own allowance and is not limited here.",
-			allowance, minutes),
+		"code":  "visitor_limit",
+		"error": said,
 	})
-	return false
+	return false, said
 }
 
 // kvStore is a key value store reached over the REST interface that Upstash

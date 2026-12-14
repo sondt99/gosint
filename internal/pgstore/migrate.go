@@ -208,6 +208,34 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS runs_expiry ON runs (expires_at)`,
 		},
 	},
+	{
+		// Why a scan that stopped short stopped.
+		//
+		// A hosted scan is driven from the page, so when a step is refused
+		// the page is the only one told why: the refusal is the answer to
+		// its request, and with run state the report never leaves this
+		// server, so the gap the page writes with the reason in it is thrown
+		// away with the browser's copy at the end. A reading that got
+		// through one collector of twenty seven was kept with twenty six
+		// gaps saying a part is missing and nothing at all about what
+		// stopped it, which reads exactly like an account with nothing to
+		// find. Measured on this deployment: four such readings in one
+		// minute, all four unexplainable afterwards.
+		//
+		// The column holds this server's own words for the step it refused.
+		// finishRun turns them into the one gap that says why the rest is
+		// missing. Every advance clears it, so what it holds always belongs
+		// to the step the run is sitting at now.
+		//
+		// Nullable with no default, like last_read_at: a change to the
+		// catalogue alone, no row rewritten, and null is the true value for
+		// every run that was there before.
+		version: 5,
+		note:    "why a run stopped",
+		stmts: []string{
+			`ALTER TABLE runs ADD COLUMN IF NOT EXISTS stopped text`,
+		},
+	},
 }
 
 // migrateLock is the advisory lock two instances contend for. Two serverless

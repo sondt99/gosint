@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sondt99/gosint/internal/model"
@@ -128,18 +129,24 @@ type Run struct {
 	StartedAt time.Time `json:"started_at"`
 	UpdatedAt time.Time `json:"updated_at"`
 	ExpiresAt time.Time `json:"expires_at"`
+	// Stopped is this server's own words for the step the run is waiting at,
+	// when that step was refused or failed, and empty otherwise. StopRun
+	// writes it and AdvanceRun clears it, so it always belongs to the step
+	// the run is at now and never to one it went on past.
+	Stopped string `json:"stopped,omitempty"`
 }
 
 // runColumns is every column a Run is read from, in one place so the queries
 // that return one cannot drift apart. The report is never among them: it is
 // asked for by name, only by the one read that needs it.
-const runColumns = `id, login::text AS login, step, anonymous, started_at, updated_at, expires_at`
+const runColumns = `id, login::text AS login, step, anonymous, started_at, updated_at, expires_at, stopped`
 
 func readRun(r row) Run {
 	return Run{
 		ID: r.text("id"), Login: r.text("login"), Step: r.num("step"),
 		Anonymous: r.boolean("anonymous"), StartedAt: r.stamp("started_at"),
 		UpdatedAt: r.stamp("updated_at"), ExpiresAt: r.stamp("expires_at"),
+		Stopped: r.text("stopped"),
 	}
 }
 
@@ -263,6 +270,7 @@ func (s *Store) AdvanceRun(ctx context.Context, id string, from, to int, r *mode
 	defer cancel()
 	out, err := s.c.QueryOne(ctx, `UPDATE runs
 		SET step = $3, report_gzip = decode($4,'hex'), report_bytes = $5,
+		    stopped = NULL,
 		    updated_at = now(), expires_at = now() + ($6::double precision * interval '1 second')
 		WHERE id = $1 AND step = $2 AND expires_at > now()
 		  AND started_at > now() - ($7::double precision * interval '1 second')
@@ -272,6 +280,46 @@ func (s *Store) AdvanceRun(ctx context.Context, id string, from, to int, r *mode
 		return Run{}, err
 	}
 	return readRun(out), nil
+}
+
+// maxStopReason bounds what one refusal may write into the row. The sentences
+// this server writes are two lines at the very most; the bound is there
+// because one of them can carry text GitHub wrote, and a column holding a
+// report must not be the place a stranger's error message is stored whole.
+const maxStopReason = 400
+
+// StopRun records this server's own words for a step it would not run, so the
+// scan can say why the rest of it is missing.
+//
+// Only the first reason at a step is kept. A page whose step was refused asks
+// for the next collector and is refused the same way, so the later reasons are
+// the first one again; and the first is the one that actually ended the scan.
+// An advance clears the column, so a reason that was recorded and then run
+// past does not outlive the step it belongs to.
+//
+// A run that is gone or expired is not an error: nothing is being recovered
+// here but an explanation, and a scan nobody will finish needs none.
+func (s *Store) StopRun(ctx context.Context, id, reason string) error {
+	if !s.ready() {
+		return ErrNotConfigured
+	}
+	if !ValidRunID(id) {
+		return ErrNoRow
+	}
+	reason = strings.TrimSpace(reason)
+	if reason == "" {
+		return nil
+	}
+	if len(reason) > maxStopReason {
+		// Cut on a rune boundary: the text may be GitHub's own, and half a
+		// character stored is a column that will not render.
+		reason = strings.ToValidUTF8(reason[:maxStopReason], "") + "..."
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	_, err := s.c.Exec(ctx, `UPDATE runs SET stopped = $2
+		WHERE id = $1 AND stopped IS NULL AND expires_at > now()`, id, reason)
+	return err
 }
 
 // DropRun removes a run. It is called when a scan finishes, so a run that

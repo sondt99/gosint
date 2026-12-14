@@ -459,7 +459,13 @@ func Step(w http.ResponseWriter, r *http.Request) {
 
 	// Counted only now, once the request is known to be one that will run a
 	// collector: a malformed request costs the visitor nothing.
-	if !admit(w, r, 1) {
+	//
+	// The refusal is written down on the run as well as answered to the page.
+	// Every later step is refused the same way, so this sentence is the whole
+	// story of a scan that stops here, and nothing else would carry it into
+	// the report that is kept.
+	if ok, said := admitWhy(w, r, 1); !ok {
+		noteStop(r.Context(), rs, said)
 		return
 	}
 
@@ -470,6 +476,11 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	report, err := (&scan.Runner{Client: client}).Run(ctx, target, opts)
 	if err != nil {
 		code, msg := explain(err, target, anonymous)
+		// Written down for the same reason the refusal above is: with run
+		// state the page's own record of this goes when the page does. A
+		// later step that returns clears it, so what the run holds is only
+		// ever the reason it is still where it is.
+		noteStop(r.Context(), rs, msg)
 		fail(w, code, msg)
 		return
 	}

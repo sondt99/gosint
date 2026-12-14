@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -62,6 +63,7 @@ type runStore interface {
 	StartRun(ctx context.Context, id, login string, anonymous bool) (pgstore.Run, error)
 	LoadRun(ctx context.Context, id, login string) (pgstore.Run, *model.Report, error)
 	AdvanceRun(ctx context.Context, id string, from, to int, r *model.Report) (pgstore.Run, error)
+	StopRun(ctx context.Context, id, reason string) error
 	DropRun(ctx context.Context, id string) error
 }
 
@@ -242,17 +244,48 @@ func (rs *runState) seed(w http.ResponseWriter, r *http.Request, target string, 
 }
 
 // skippedGap is what the server writes for a collector the page moved past.
-// It says less than the page's own gap, which carries the reason the step
-// failed, and it says the same thing: this part did not run, so what it would
-// have added is missing. The wording is a constant so a reader meets one
-// sentence and not two spellings of it.
-const skippedGap = "this part of the scan did not return, so anything it would have added is missing"
+//
+// It says what is true of every one of them and no more: this part never ran,
+// so what it would have added is missing. It used to say "did not return",
+// which reads as a part that was tried, and most of these were never asked
+// for at all. Why the scan got no further is said once, by stoppedGap, out of
+// what this server itself refused. The wording is a constant so a reader
+// meets one sentence and not two spellings of it.
+const skippedGap = "this part of the scan never ran, so anything it would have added is missing"
 
 func noteSkipped(report *model.Report, from, to int) {
 	names := scan.Names()
 	for i := from; i < to && i < len(names); i++ {
 		report.AddNotice(model.KindGap, names[i], skippedGap)
 	}
+}
+
+// stoppedGap is the one sentence that says why a scan has parts it never ran.
+//
+// It is the server's half of a sentence the page also writes, word for word:
+// scan.ts builds the same line when it gives up on a run it is carrying
+// itself, and allowance.ts reads both back with one regular expression to put
+// the count at the top of a report. So the three move together or a test
+// here notices. The reason is appended whole, because it is already a
+// sentence written for a reader: see explain and admit.
+//
+// It is worth its own line rather than being folded into every skipped part
+// because a reader meets it once and not twenty six times, and because a
+// reading that was kept has nothing else left of the stop: the page's own
+// copy of the report, and every gap it wrote into it, goes when the page does.
+func stoppedGap(done, total int, reason string) string {
+	return fmt.Sprintf("the scan stopped after %d of %d parts, so the rest is missing. %s", done, total, reason)
+}
+
+// noteStopped writes that sentence into the report, when the run was sitting
+// at a step this server had refused. A run that simply stopped being asked
+// for, which is a page that went away, records nothing and says nothing: the
+// gaps alone are the truth there.
+func noteStopped(report *model.Report, run pgstore.Run, total int) {
+	if run.Stopped == "" || run.Step >= total {
+		return
+	}
+	report.AddNotice(model.KindGap, "hosted", stoppedGap(run.Step, total, run.Stopped))
 }
 
 // keepRun writes the report a step produced back to the run.
@@ -273,6 +306,29 @@ func keepRun(ctx context.Context, rs *runState, report *model.Report, at int) {
 			"this scan's progress could not be written down, so it is being carried by the browser from here and will not be kept: "+pgstore.Safe(err))
 		rs.id = ""
 	}
+}
+
+// noteStop writes down why this server would not run the step that was asked
+// for, so the scan can say it at the end.
+//
+// It is needed because of where the two halves of a hosted scan stand. The
+// refusal is the answer to the page's request, so the page is the only one
+// who ever sees the reason; and with run state the report is the server's and
+// the page's copy of it is thrown away when the scan is finished. So a
+// reading kept at /{login} carried the gaps and never the reason, and a scan
+// that was refused everything after its first collector read exactly like an
+// account with nothing to find.
+//
+// A failure here loses the explanation and nothing else. The refusal has
+// already been written to the caller, and the scan ends no worse off than it
+// did before the column existed.
+func noteStop(ctx context.Context, rs *runState, reason string) {
+	if rs == nil || rs.id == "" || strings.TrimSpace(reason) == "" {
+		return
+	}
+	ctx, cancel := context.WithTimeout(ctx, runTimeout)
+	defer cancel()
+	_ = rs.store.StopRun(ctx, rs.id, reason)
 }
 
 // FinishedRun is the answer to the request that ends a run.
@@ -340,6 +396,11 @@ func finishRun(w http.ResponseWriter, r *http.Request, target string) {
 	// Every collector from where the run stopped to the end never ran: a step
 	// that failed, or the visitor's allowance ending the scan. The report says
 	// which, in the same words a step that was moved past is given.
+	//
+	// Why it got no further comes first, where a reader meets it before the
+	// list of what is missing, and only when this server is the one that
+	// refused: see noteStopped.
+	noteStopped(report, run, len(scan.Names()))
 	noteSkipped(report, run.Step, len(scan.Names()))
 	addBoundedNotice(report)
 	if report.FinishedAt.IsZero() {

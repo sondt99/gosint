@@ -6,6 +6,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -36,10 +38,12 @@ type fakeRuns struct {
 	startErr   error
 	loadErr    error
 	advanceErr error
+	stopErr    error
 
 	started  []string
 	dropped  []string
 	advances []int
+	stops    []string
 }
 
 func (f *fakeRuns) StartRun(_ context.Context, id, login string, anonymous bool) (pgstore.Run, error) {
@@ -71,7 +75,26 @@ func (f *fakeRuns) AdvanceRun(_ context.Context, id string, from, to int, r *mod
 	f.advances = append(f.advances, to)
 	f.run.Step = to
 	f.report = r
+	// The real store clears the column in the same statement: a reason
+	// recorded at a step the run has now gone past is not about this run any
+	// more. A fake that kept it would let a test pass that the database would
+	// fail.
+	f.run.Stopped = ""
 	return f.run, nil
+}
+
+func (f *fakeRuns) StopRun(_ context.Context, id, reason string) error {
+	if f.stopErr != nil {
+		return f.stopErr
+	}
+	// First reason at a step wins, as the real statement's "stopped IS NULL"
+	// does.
+	if f.run.ID != id || f.run.Stopped != "" {
+		return nil
+	}
+	f.stops = append(f.stops, reason)
+	f.run.Stopped = reason
+	return nil
 }
 
 func (f *fakeRuns) DropRun(_ context.Context, id string) error {
@@ -538,5 +561,157 @@ func TestARunIsGivenUpOnLongBeforeItCouldHoldStorage(t *testing.T) {
 	}
 	if pgstore.MaxLiveRuns <= 0 {
 		t.Error("there is no bound on how many runs may be live at once")
+	}
+}
+
+/* ----------------------------------------------- why a scan stopped short -- */
+
+// These cover one hole, found by reading a kept scan back: a reading of an
+// account that got through one collector of twenty seven, with twenty six
+// gaps that said a part was missing and nothing anywhere about what stopped
+// it. The refusal is answered to the page, and with run state the page's copy
+// of the report is thrown away at the end, so the reason was never written
+// down by the only party whose report survives.
+
+// stoppedShape is the regular expression allowance.ts reads a stop gap back
+// with, written out here character for character. Two parties write this
+// sentence, the server and the page, and one reads both. Neither spelling may
+// drift without this failing.
+var stoppedShape = regexp.MustCompile(`^the scan stopped after (\d+) of (\d+) parts, so the rest is missing\.`)
+
+func TestTheStopSentenceIsTheOneThePageReadsBack(t *testing.T) {
+	got := stoppedGap(1, 27, "This server lets each visitor make about 6 scan(s) an hour.")
+	m := stoppedShape.FindStringSubmatch(got)
+	if m == nil {
+		t.Fatalf("the page could not read this back: %q", got)
+	}
+	if m[1] != "1" || m[2] != "27" {
+		t.Errorf("read back as %s of %s parts, want 1 of 27", m[1], m[2])
+	}
+	if !strings.HasSuffix(got, "This server lets each visitor make about 6 scan(s) an hour.") {
+		t.Errorf("the reason was not carried whole: %q", got)
+	}
+}
+
+// TestAStepThisServerRefusesIsWrittenDownOnTheRun. The visitor limit is the
+// refusal that ends a scan outright: every later step meets the same answer.
+func TestAStepThisServerRefusesIsWrittenDownOnTheRun(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH_ALL", "1")
+	t.Setenv("GOSINT_VISITOR_RUNS", "1")
+	freshCounter(t, nil)
+	// Spent without touching the network, for the address postTo asks from.
+	visitors.spend(context.Background(), "192.0.2.1", 1)
+
+	r := &fakeRuns{run: pgstore.Run{ID: aRunID, Login: "octocat", Step: 1}, report: finished("octocat")}
+	useRuns(t, r, nil)
+
+	rec := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[1]+"&run="+aRunID, nil)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if len(r.stops) != 1 {
+		t.Fatalf("%d reason(s) written down, want 1: %v", len(r.stops), r.stops)
+	}
+	if !strings.Contains(r.stops[0], "each visitor") {
+		t.Errorf("what was written down is not the refusal the visitor was given: %q", r.stops[0])
+	}
+}
+
+// TestAFinishedRunSaysWhyItStopped, once, and says what is missing beside it.
+func TestAFinishedRunSaysWhyItStopped(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH", "octocat")
+	names := scan.Names()
+	const why = "GitHub's anonymous allowance for this server is used up."
+	r := &fakeRuns{
+		run:    pgstore.Run{ID: aRunID, Login: "octocat", Step: 1, Stopped: why},
+		report: finished("octocat"),
+	}
+	db := newFakeDB()
+	useBoth(t, r, db)
+
+	rec := postTo(t, "/api/step?target=octocat&run="+aRunID+"&finish=1", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if len(db.saved) != 1 {
+		t.Fatalf("%d scan(s) stored, want 1", len(db.saved))
+	}
+	stored := db.saved[0]
+
+	var stops []string
+	for _, w := range stored.Warnings {
+		if w.Kind == model.KindGap && stoppedShape.MatchString(w.Message) {
+			if w.Collector != "hosted" {
+				t.Errorf("the stop was filed under %q, which the page will not read", w.Collector)
+			}
+			stops = append(stops, w.Message)
+		}
+	}
+	if len(stops) != 1 {
+		t.Fatalf("%d sentence(s) say why the scan stopped, want exactly 1: %v", len(stops), stops)
+	}
+	if !strings.Contains(stops[0], why) {
+		t.Errorf("the reason was not carried into the report: %q", stops[0])
+	}
+	if m := stoppedShape.FindStringSubmatch(stops[0]); m[1] != "1" || m[2] != strconv.Itoa(len(names)) {
+		t.Errorf("the count reads %s of %s, want 1 of %d", m[1], m[2], len(names))
+	}
+	// The parts themselves are still listed, each saying it never ran.
+	gaps := 0
+	for _, w := range stored.Warnings {
+		if w.Kind == model.KindGap && w.Message == skippedGap {
+			gaps++
+		}
+	}
+	if want := len(names) - 1; gaps != want {
+		t.Errorf("%d part(s) listed as never run, want %d", gaps, want)
+	}
+}
+
+// TestARunNobodyRefusedSaysNothingAboutStopping. A page that went away owes
+// the reader no explanation this server does not have: the gaps are the whole
+// truth there, and a sentence invented to fill the space would be a claim
+// nobody measured.
+func TestARunNobodyRefusedSaysNothingAboutStopping(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH", "octocat")
+	r := &fakeRuns{run: pgstore.Run{ID: aRunID, Login: "octocat", Step: 1}, report: finished("octocat")}
+	db := newFakeDB()
+	useBoth(t, r, db)
+
+	if rec := postTo(t, "/api/step?target=octocat&run="+aRunID+"&finish=1", nil); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
+	}
+	if len(db.saved) != 1 {
+		t.Fatalf("%d scan(s) stored, want 1", len(db.saved))
+	}
+	for _, w := range db.saved[0].Warnings {
+		if stoppedShape.MatchString(w.Message) {
+			t.Errorf("a scan nobody refused claims it was stopped: %q", w.Message)
+		}
+	}
+}
+
+// TestAReasonIsNotKeptPastTheStepItBelongsTo. A step that was refused and
+// then returned is not a scan that stopped there, and the column that holds
+// the reason is cleared by the advance that proves it.
+func TestAReasonIsNotKeptPastTheStepItBelongsTo(t *testing.T) {
+	f := &fakeRuns{run: pgstore.Run{ID: aRunID, Login: "octocat", Step: 1}}
+	if err := f.StopRun(context.Background(), aRunID, "refused once"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.StopRun(context.Background(), aRunID, "and again"); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.stops) != 1 || f.run.Stopped != "refused once" {
+		t.Errorf("the first reason did not win: %v, run holds %q", f.stops, f.run.Stopped)
+	}
+	if _, err := f.AdvanceRun(context.Background(), aRunID, 1, 2, finished("octocat")); err != nil {
+		t.Fatal(err)
+	}
+	if f.run.Stopped != "" {
+		t.Errorf("a run that moved on still holds %q", f.run.Stopped)
 	}
 }

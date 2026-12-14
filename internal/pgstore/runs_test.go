@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/sondt99/gosint/internal/model"
 )
@@ -294,5 +295,114 @@ func TestARunsReportIsStoredTheWayAScanIs(t *testing.T) {
 	huge := &model.Report{Target: "octocat", Tool: strings.Repeat("x", maxReportPlain+1)}
 	if _, _, err := deflate(huge); !errors.Is(err, ErrTooLarge) {
 		t.Errorf("a report past the cap gave %v, want ErrTooLarge", err)
+	}
+}
+
+/* ---------------------------------------------- why a run stopped where it did -- */
+
+// TestAReasonIsWrittenOnceAndOnlyWhileItIsTrue.
+//
+// The column answers one question: why is this run still at the step it is
+// at. So the first reason wins, and the statement says so itself rather than
+// leaving it to the caller to ask first, because two instances can refuse the
+// same run in the same instant.
+func TestAReasonIsWrittenOnceAndOnlyWhileItIsTrue(t *testing.T) {
+	f := newFakeDB(t)
+	f.route(rule{has: "SET stopped", body: touched(1)})
+	s := f.store(madeUp)
+
+	if err := s.StopRun(context.Background(), aRun, "the allowance is used up"); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	sent := f.sent("SET stopped")
+	if len(sent) != 1 {
+		t.Fatalf("%d request(s) made, want 1", len(sent))
+	}
+	q := statements(sent[0])[0]
+	for _, want := range []string{"stopped IS NULL", "expires_at > now()", "WHERE id = $1"} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the write does not hold %q: %s", want, q)
+		}
+	}
+	if got := paramsOf(sent[0], 0); len(got) != 2 || got[1] != "the allowance is used up" {
+		t.Errorf("the reason was not sent as a parameter: %v", got)
+	}
+
+	// Nothing to say, and nothing that could name a row: neither is a
+	// failure, and neither makes a request.
+	if err := s.StopRun(context.Background(), aRun, "   "); err != nil {
+		t.Errorf("an empty reason: %v", err)
+	}
+	if err := s.StopRun(context.Background(), "not-an-id", "something"); !errors.Is(err, ErrNoRow) {
+		t.Errorf("StopRun on a bad id = %v, want ErrNoRow", err)
+	}
+	if n := len(f.sent("SET stopped")); n != 1 {
+		t.Errorf("%d request(s) made in all, want 1", n)
+	}
+}
+
+// TestALongReasonIsCutWhereACharacterEnds. The text can be GitHub's own, and
+// half a character stored is a column that will not render.
+func TestALongReasonIsCutWhereACharacterEnds(t *testing.T) {
+	f := newFakeDB(t)
+	f.route(rule{has: "SET stopped", body: touched(1)})
+	s := f.store(madeUp)
+
+	// Three bytes a character, so the bound falls inside one.
+	long := strings.Repeat("好", 300)
+	if err := s.StopRun(context.Background(), aRun, long); err != nil {
+		t.Fatalf("StopRun: %v", err)
+	}
+	got, _ := paramsOf(f.sent("SET stopped")[0], 0)[1].(string)
+	if len(got) > maxStopReason+3 {
+		t.Errorf("the reason went in at %d bytes, want at most %d", len(got), maxStopReason+3)
+	}
+	if !utf8.ValidString(got) {
+		t.Errorf("the reason was cut through a character: %q", got)
+	}
+	if !strings.HasSuffix(got, "...") {
+		t.Errorf("a reason that was cut does not say so: %q", got[len(got)-10:])
+	}
+}
+
+// TestAnAdvanceClearsTheReason: a step that returned is not a step this
+// server refused, and the reason must not outlive the step it was about.
+func TestAnAdvanceClearsTheReason(t *testing.T) {
+	f := newFakeDB(t)
+	f.route(rule{has: "UPDATE runs", body: someRows(aRunRow("octocat", 4, ""))})
+	s := f.store(madeUp)
+	if _, err := s.AdvanceRun(context.Background(), aRun, 3, 4, aScan("octocat")); err != nil {
+		t.Fatalf("AdvanceRun: %v", err)
+	}
+	if q := statements(f.sent("UPDATE runs")[0])[0]; !strings.Contains(q, "stopped = NULL") {
+		t.Errorf("an advance leaves the reason behind: %s", q)
+	}
+}
+
+// TestARunCarriesWhatStoppedItBack, so finishing one can say it.
+func TestARunCarriesWhatStoppedItBack(t *testing.T) {
+	f := newFakeDB(t)
+	row := aRunRow("octocat", 1, "")
+	row["stopped"] = "GitHub's anonymous allowance for this server is used up."
+	f.route(rule{has: "FROM runs WHERE id", body: someRows(row)})
+	s := f.store(madeUp)
+	run, _, err := s.LoadRun(context.Background(), aRun, "octocat")
+	if err != nil {
+		t.Fatalf("LoadRun: %v", err)
+	}
+	if run.Stopped != row["stopped"] {
+		t.Errorf("the run came back holding %q", run.Stopped)
+	}
+	// A run nobody refused reads as empty and not as the word null.
+	plain := aRunRow("octocat", 1, "")
+	plain["stopped"] = nil
+	f2 := newFakeDB(t)
+	f2.route(rule{has: "FROM runs WHERE id", body: someRows(plain)})
+	quiet, _, err := f2.store(madeUp).LoadRun(context.Background(), aRun, "octocat")
+	if err != nil {
+		t.Fatalf("LoadRun: %v", err)
+	}
+	if quiet.Stopped != "" {
+		t.Errorf("a run nobody refused holds %q", quiet.Stopped)
 	}
 }
