@@ -366,10 +366,53 @@ describe("the readings kept of an account", () => {
     expect(html).toContain("the one shown");
   });
 
-  it("shows each reading's own date, in UTC", () => {
+  it("writes the day on the screen by the hour, and names every other day in words", () => {
     const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-01T07:30:00Z" })]));
-    expect(html).toContain("04 Mar 2026, 10:02 UTC");
-    expect(html).toContain("01 Mar 2026, 07:30 UTC");
+    // The readings of the day being read, by their time of day, in UTC.
+    expect(html).toContain("10:02 UTC");
+    expect(html).toContain("the one shown");
+    // Another day is a square: its date is what the square is called, and
+    // the square is the way to it.
+    expect(html).toContain("1 reading on Sunday, 1 Mar 2026");
+    expect(html).toContain('href="/octocat/8"');
+  });
+
+  it("draws the readings as a year of days and marks the day on the screen", () => {
+    const html = earlierScans(
+      "octocat",
+      9,
+      held([reading(), reading({ id: 8 }), reading({ id: 7, finished_at: "2026-01-02T09:00:00Z" })]),
+    );
+    expect(html).toContain('aria-current="page"');
+    // Two readings on one day: a step darker than the day that holds one.
+    expect(html).toContain('aria-label="2 readings on Wednesday, 4 Mar 2026, the day on the screen"');
+    expect(html).toMatch(/cal-here" data-l="3"/);
+    expect(html).toContain('aria-label="1 reading on Friday, 2 Jan 2026"');
+    expect(html).toMatch(/data-l="2"/);
+  });
+
+  it("draws one calendar, over the weeks the readings themselves fall in", () => {
+    // Two readings nine weeks apart, so the window is the span and not the
+    // eight weeks a closer pair would be widened to.
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2025-12-30T09:00:00Z" })]));
+    expect((html.match(/<svg/g) ?? []).length).toBe(1);
+    // It reaches back to the older reading's month and forward to the newer.
+    expect(html).toContain(">Dec<");
+    expect(html).toContain(">Mar<");
+    expect(html).toContain('aria-label="1 reading on Tuesday, 30 Dec 2025"');
+  });
+
+  it("widens a window shorter than eight weeks, so a day is a square in a calendar", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-02T09:00:00Z" })]));
+    // Two days apart, drawn over the eight weeks ending on the newest.
+    expect(html).toContain(">Jan<");
+    expect(html).toContain(">Feb<");
+    expect(html).toContain(">Mar<");
+  });
+
+  it("names a day by how many readings it holds, so the calendar can be read without colour", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-02-10T09:00:00Z" })]));
+    expect(html).toContain('title="1 reading on Tuesday, 10 Feb 2026"');
   });
 
   // One reading is not a history, and a list of one is noise on the page.

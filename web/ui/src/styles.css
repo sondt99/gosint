@@ -230,6 +230,61 @@
     color: var(--color-paper);
   }
 
+  /* The account's name as the way to the account. A heading that is also a
+     link, so the underline is a rule under the name and not the browser's
+     default through its descenders, and the colour stays the ink of a
+     heading until the reader is on it. */
+  .subject {
+    color: inherit;
+    text-decoration: underline;
+    text-decoration-color: var(--color-rule);
+    text-decoration-thickness: 1px;
+    text-underline-offset: 7px;
+  }
+  .subject:hover,
+  .subject:focus-visible {
+    text-decoration-color: var(--color-signal);
+  }
+
+  /* A part of a section that is kept but not put in front of a reader: the
+     privacy addresses under the addresses they are not. Closed it is one
+     quiet line, open it is the rest of the section. The marker is the page's
+     own, because the browser's sits in the text's colour at the text's size
+     and reads as a bullet rather than as a control. */
+  .fold > summary {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    cursor: pointer;
+    font-size: 0.9375rem;
+    color: var(--color-ink-soft);
+    list-style: none;
+    width: fit-content;
+  }
+  .fold > summary::-webkit-details-marker {
+    display: none;
+  }
+  .fold > summary:hover {
+    color: var(--color-ink);
+  }
+  .fold > summary::before {
+    content: "";
+    width: 0.4rem;
+    height: 0.4rem;
+    border-right: 1.5px solid currentColor;
+    border-bottom: 1.5px solid currentColor;
+    transform: rotate(-45deg);
+    transition: transform 0.12s ease;
+  }
+  .fold[open] > summary::before {
+    transform: rotate(45deg);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .fold > summary::before {
+      transition: none;
+    }
+  }
+
   /* A control that is there when wanted and not competing when it is not.
      The report's header carries five of them: three that take a copy of what
      is already on the screen, and two that go and read GitHub again. Drawn
@@ -709,6 +764,13 @@
   }
   .cal-day[data-l="4"] {
     fill: var(--color-heat-4);
+  }
+  /* The day a reader is already on, in the calendar of readings kept. It is
+     the one square that is not a way somewhere else, so it is marked rather
+     than linked: a ring in the ink of the page, which both themes carry. */
+  .cal-here {
+    stroke: var(--color-ink);
+    stroke-width: 1.5;
   }
   /* A day the scan never read: an outline and no fill, so it reads as a
      question rather than as a quiet day. */

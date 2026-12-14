@@ -1319,39 +1319,63 @@ function snapshots(r: Report, layout: Layout): string {
   );
 }
 
+/**
+ * The addresses an account has committed under.
+ *
+ * GitHub's own privacy addresses are kept apart and folded away. They are
+ * addresses in form only: 143018247+name@users.noreply.github.com reaches
+ * nobody, and an account that commits through the web interface collects a
+ * new one every time it changes its username. Left in the one table they
+ * outnumbered the addresses a reader came for, four rows to one on the scan
+ * that prompted this, and the table answered a question nobody asked.
+ *
+ * Folded is not dropped. The permanent account number in front of the plus
+ * sign survives a change of username, which is how an account that renamed
+ * itself is followed, so the rows are a disclosure away and not gone.
+ */
 function emails(r: Report, layout: Layout): string {
-  const rows: Row[] = (r.emails ?? []).map((e) => ({
+  const all = r.emails ?? [];
+  const row = (e: (typeof all)[number]): Row => ({
     prov: e._prov,
     cells: [
-      raw(
-        `${code(e.address).html}${e.github_noreply ? ` <span class="text-ink-soft">privacy address</span>` : ""}`,
-      ),
+      raw(code(e.address).html),
       count(e.count),
       text((e.names ?? []).join(", ")),
       text(uniq((e.sources ?? []).map((s) => s.kind)).join(", ")),
       code(day(e.first_seen)),
       code(day(e.last_seen)),
     ],
-  }));
+  });
+  const columns: Column[] = [
+    { label: "Address", role: "title" },
+    { label: "Sightings", role: "aside", num: true, short: "seen" },
+    { label: "Names used", role: "fact", short: "as" },
+    { label: "Found in", role: "fact", short: "from" },
+    { label: "First seen", role: "fact", short: "first" },
+    { label: "Last seen", role: "fact", short: "last" },
+  ];
+  const own = all.filter((e) => !e.github_noreply).map(row);
+  const privacy = all.filter((e) => e.github_noreply).map(row);
+  const held = privacy.length
+    ? `<details class="fold mt-6">
+        <summary>${num(privacy.length)} ${privacy.length === 1 ? "privacy address" : "privacy addresses"}</summary>
+        <p class="mt-3 text-[0.9375rem] leading-relaxed text-ink-soft">
+          GitHub's own, and they reach nobody. Each carries the account's permanent number, which is
+          what follows an account through a change of username.
+        </p>
+        ${ledger(columns, privacy, layout)}
+      </details>`
+    : "";
   return (
-    heading(
-      "Email addresses",
-      "Read from commit metadata, published GPG keys and the profile. A privacy address carries the account's permanent number, which survives a change of username.",
-    ) +
-    (rows.length
-      ? ledger(
-          [
-            { label: "Address", role: "title" },
-            { label: "Sightings", role: "aside", num: true, short: "seen" },
-            { label: "Names used", role: "fact", short: "as" },
-            { label: "Found in", role: "fact", short: "from" },
-            { label: "First seen", role: "fact", short: "first" },
-            { label: "Last seen", role: "fact", short: "last" },
-          ],
-          rows,
-          layout,
-        )
-      : nothing("No addresses surfaced. Commit metadata is the main source, so this fills in once commit detail is collected."))
+    heading("Email addresses", "Read from commit metadata, published GPG keys and the profile.") +
+    (own.length
+      ? ledger(columns, own, layout)
+      : nothing(
+          privacy.length
+            ? "No address of the account's own surfaced. Every one read is a GitHub privacy address, below."
+            : "No addresses surfaced. Commit metadata is the main source, so this fills in once commit detail is collected.",
+        )) +
+    held
   );
 }
 

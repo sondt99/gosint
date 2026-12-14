@@ -827,7 +827,7 @@ export function wireCharts(root: HTMLElement): void {
  */
 
 /** The width of one week column and the size of a day square, in pixels. */
-const DAY_BOX = 11;
+export const DAY_BOX = 11;
 const DAY_GAP = 3;
 const DAY_STEP = DAY_BOX + DAY_GAP;
 
@@ -875,26 +875,40 @@ const MONTH_SHORT = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Se
 const DAY_LONG = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** A day as a reader says it: "Wednesday, 12 Nov 2026". */
-function longDay(at: Date): string {
+export function longDay(at: Date): string {
   return `${DAY_LONG[at.getUTCDay()]}, ${at.getUTCDate()} ${MONTH_SHORT[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
 }
 
-/** Draws one year as the grid of squares. */
-export function calendarGrid(grid: CalendarGrid): string {
-  // The Sunday on or before 1 January, so every column is a whole week.
-  const first = new Date(Date.UTC(grid.year, 0, 1));
-  const start = new Date(first);
+/**
+ * One year as the grid of weeks, with the month and weekday labels around
+ * it. `square` is handed every day of the year and returns its markup.
+ *
+ * The walk is shared because the page draws two of these: an account's
+ * contributions, and the readings this deployment has kept of the account.
+ * Walked twice they drift a column apart the moment one of them is touched,
+ * and a reader comparing a date in one with a date in the other would be
+ * reading the drift.
+ */
+export function spanOfWeeks(
+  from: Date,
+  to: Date,
+  label: string,
+  square: (date: string, at: Date, x: number, y: number) => string,
+): string {
+  // The Sunday on or before the first day drawn, so every column is a whole
+  // week. The days in that column before the window are counted and not
+  // drawn, which is what leaves the first column short.
+  const start = new Date(from);
   start.setUTCDate(start.getUTCDate() - start.getUTCDay());
-  const last = new Date(Date.UTC(grid.year, 11, 31));
 
   const squares: string[] = [];
   const monthLabels: string[] = [];
   let seenMonth = -1;
   let column = 0;
-  for (const at = new Date(start); at <= last; at.setUTCDate(at.getUTCDate() + 1)) {
+  for (const at = new Date(start); at <= to; at.setUTCDate(at.getUTCDate() + 1)) {
     const row = at.getUTCDay();
     if (row === 0 && at > start) column++;
-    if (at.getUTCFullYear() !== grid.year) continue;
+    if (at < from) continue;
 
     // A month's label sits over the column its first drawn day falls in.
     if (at.getUTCMonth() !== seenMonth) {
@@ -904,24 +918,9 @@ export function calendarGrid(grid: CalendarGrid): string {
       );
     }
 
-    const date = `${grid.year}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-${String(at.getUTCDate()).padStart(2, "0")}`;
-    const read = grid.days.has(date);
-    const count = grid.days.get(date) ?? 0;
-    const step = dayStep(count, grid.most);
-    // A day the scan never read is drawn as an outline and not as a zero:
-    // "nothing was read" and "nothing happened" are different claims.
-    // The same four step ramp the rhythm grid uses, by the same data-l
-    // convention, so the page has one heat scale and not two that drift.
-    const fill = read ? `class="cal-day" data-l="${step}"` : `class="cal-day cal-unread"`;
-    // The page's own tooltip and not an SVG <title>: a title is a native
-    // tooltip a second late and unstyled, and this grid is the one place a
-    // reader needs the exact number of a day they are pointing at.
-    const value = read
-      ? `${num(count)} ${count === 1 ? "contribution" : "contributions"}`
-      : "not read by this scan";
-    squares.push(
-      `<rect x="${column * DAY_STEP}" y="${row * DAY_STEP}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2" ${fill}${tip(value, longDay(at))}></rect>`,
-    );
+    const date = `${at.getUTCFullYear()}-${String(at.getUTCMonth() + 1).padStart(2, "0")}-${String(at.getUTCDate()).padStart(2, "0")}`;
+    // A copy: the walker's own date keeps moving after the square is drawn.
+    squares.push(square(date, new Date(at), column * DAY_STEP, row * DAY_STEP));
   }
 
   // Monday, Wednesday and Friday only, as GitHub labels them: seven labels
@@ -937,9 +936,40 @@ export function calendarGrid(grid: CalendarGrid): string {
   const width = LEFT + (column + 1) * DAY_STEP;
   const height = WEEK * DAY_STEP;
   return `<svg viewBox="0 0 ${width} ${height + 14}" width="${width}" height="${height + 14}"
-      role="img" aria-label="${num(grid.total)} contributions in ${grid.year}, one square per day">
+      role="img" aria-label="${escapeHtml(label)}">
     <g transform="translate(${LEFT},14)">${squares.join("")}</g>
     <g transform="translate(0,14)">${dayLabels}</g>
     <g transform="translate(${LEFT},0)">${monthLabels.join("")}</g>
   </svg>`;
+}
+
+/** One whole year of the grid, from 1 January to 31 December. */
+export function yearOfWeeks(
+  year: number,
+  label: string,
+  square: (date: string, at: Date, x: number, y: number) => string,
+): string {
+  return spanOfWeeks(new Date(Date.UTC(year, 0, 1)), new Date(Date.UTC(year, 11, 31)), label, square);
+}
+
+/** Draws one year as the grid of squares. */
+export function calendarGrid(grid: CalendarGrid): string {
+  const label = `${num(grid.total)} contributions in ${grid.year}, one square per day`;
+  return yearOfWeeks(grid.year, label, (date, at, x, y) => {
+    const read = grid.days.has(date);
+    const count = grid.days.get(date) ?? 0;
+    const step = dayStep(count, grid.most);
+    // A day the scan never read is drawn as an outline and not as a zero:
+    // "nothing was read" and "nothing happened" are different claims.
+    // The same four step ramp the rhythm grid uses, by the same data-l
+    // convention, so the page has one heat scale and not two that drift.
+    const fill = read ? `class="cal-day" data-l="${step}"` : `class="cal-day cal-unread"`;
+    // The page's own tooltip and not an SVG <title>: a title is a native
+    // tooltip a second late and unstyled, and this grid is the one place a
+    // reader needs the exact number of a day they are pointing at.
+    const value = read
+      ? `${num(count)} ${count === 1 ? "contribution" : "contributions"}`
+      : "not read by this scan";
+    return `<rect x="${x}" y="${y}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2" ${fill}${tip(value, longDay(at))}></rect>`;
+  });
 }

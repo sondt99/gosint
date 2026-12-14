@@ -9,7 +9,8 @@
 // module needs from the page it is handed, and what touches the document says
 // so in its name.
 
-import { escapeHtml, num, when } from "./format";
+import { DAY_BOX, longDay, spanOfWeeks } from "./charts";
+import { escapeHtml, instant, num, timeOfDay, when } from "./format";
 import { isUsername } from "./scan";
 import type { PublishedProfile, StoredScan, StoredScanInfo, StoredScanList } from "./types";
 
@@ -134,44 +135,163 @@ export function missingNote(login: string): string {
  * account was read, not when a row was written.
  */
 export function earlierScans(login: string, current: number, held: StoredScanList): string {
-  const scans: readonly StoredScanInfo[] = held?.scans ?? [];
-  const rows = scans
-    .filter((s) => s && Number.isFinite(s.id) && s.id > 0)
-    .map((s) => {
-      const date = when(s.finished_at || s.created_at) || "at an unrecorded time";
-      const gaps = typeof s.gaps === "number" && s.gaps > 0 ? `${num(s.gaps)} gap${s.gaps === 1 ? "" : "s"}` : "";
-      const marks = [gaps, s.anonymous ? "no token" : ""].filter(Boolean).join(", ");
+  const days = readingDays(held?.scans ?? []);
+  const kept = [...days.values()].reduce((n, day) => n + day.length, 0);
+  const cap = capLine(held);
+  // One reading is not a history, and a calendar of one adds nothing. The cap
+  // line can still be worth saying on its own: a reader who has just been
+  // refused a scan is owed the reason and the time.
+  if (kept < 2) return cap ? `<p class="text-sm leading-relaxed text-ink-soft">${cap}</p>` : "";
+
+  const href = profileHref(login);
+  return `<h2 id="earlier-title" class="text-sm font-medium">Readings kept of this account</h2>
+    <p class="mt-1 text-sm leading-relaxed text-ink-soft">
+      ${num(kept)} readings are kept here, a square to the day each was taken. Each is the account as
+      it stood on its own date, so opening two of them is how this deployment shows what changed.
+      A square opens the newest reading of its day. ${cap}
+    </p>
+    <div class="mt-3 overflow-x-auto pb-1">${readingSpan(days, current, href)}</div>
+    ${readingsOfDay(days, current, href)}`;
+}
+
+/* ------------------------------- the readings kept, drawn as a year --- */
+
+/**
+ * The readings of each day, newest first, keyed by that day in UTC.
+ *
+ * UTC because every date this page writes is in UTC, and a calendar whose
+ * squares disagreed with the dates printed under it would be worse than no
+ * calendar. A reading with a time nothing can be read from has no day to be
+ * drawn on and is left out, as is one whose id could not be an address.
+ */
+function readingDays(scans: readonly StoredScanInfo[]): Map<string, StoredScanInfo[]> {
+  const days = new Map<string, StoredScanInfo[]>();
+  for (const scan of scans) {
+    if (!scan || !Number.isFinite(scan.id) || scan.id <= 0) continue;
+    const ms = takenAt(scan);
+    if (ms === null) continue;
+    const date = new Date(ms).toISOString().slice(0, 10);
+    const day = days.get(date);
+    if (day) day.push(scan);
+    else days.set(date, [scan]);
+  }
+  for (const day of days.values()) day.sort((a, b) => (takenAt(b) ?? 0) - (takenAt(a) ?? 0));
+  return days;
+}
+
+/** When a reading was taken, in milliseconds, or null when nothing says. */
+function takenAt(scan: StoredScanInfo): number | null {
+  return instant(scan.finished_at || scan.created_at);
+}
+
+/**
+ * The window the calendar draws: the weeks the readings fall in.
+ *
+ * Not a calendar year. The store keeps thirty readings of an account and
+ * three a day, so a year of squares would be a year of empty ones with a
+ * fortnight of readings at the end of it, and the end is the part that was
+ * off the screen. The window is the readings' own span, widened to eight
+ * weeks when they are closer together than that, so a day is still a square
+ * in a calendar and not a lone mark on a line.
+ */
+const MIN_WEEKS = 8;
+
+function readingWindow(days: Map<string, StoredScanInfo[]>): { from: Date; to: Date } {
+  const dates = [...days.keys()].sort();
+  const first = dates[0] ?? "";
+  const last = dates[dates.length - 1] ?? first;
+  const to = new Date(`${last}T00:00:00Z`);
+  const from = new Date(`${first}T00:00:00Z`);
+  const least = new Date(to);
+  least.setUTCDate(least.getUTCDate() - (MIN_WEEKS * 7 - 1));
+  return { from: from < least ? from : least, to };
+}
+
+/**
+ * The readings kept, a square to the day.
+ *
+ * This was a list, and a list is the wrong shape for it: thirty readings are
+ * thirty rows of a date and nothing else, a column of dates taller than the
+ * report it belongs to. The same thirty readings are a calendar the height
+ * of a paragraph, and it says the thing a list never did, which is how often
+ * this account is read and how far apart the readings are.
+ *
+ * A day with readings is a link to the newest of them. The rest of that day
+ * are a list under the calendar once a reader is on one of them, which is
+ * the only moment they are worth the room.
+ */
+function readingSpan(days: Map<string, StoredScanInfo[]>, current: number, href: string | null): string {
+  const kept = [...days.values()].reduce((n, day) => n + day.length, 0);
+  const { from, to } = readingWindow(days);
+  const label = `${num(kept)} ${kept === 1 ? "reading" : "readings"} kept, one square per day`;
+  return spanOfWeeks(from, to, label, (date, at, x, y) => {
+    const box = `x="${x}" y="${y}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2"`;
+    const day = days.get(date);
+    const newest = day?.[0];
+    // A day with no reading is the quiet square the contribution calendar
+    // draws for a day with nothing on it. Not the outline that calendar uses
+    // for a day it could not read: every day here was one this deployment
+    // could have read the account on, and did not.
+    if (!day?.length || !newest) return `<rect ${box} class="cal-day"></rect>`;
+    // One, two or three readings in a day, which is all the store takes: a
+    // darker square is a day it was read more often, on the page's one ramp.
+    const step = Math.min(day.length + 1, 4);
+    const says = `${num(day.length)} ${day.length === 1 ? "reading" : "readings"} on ${longDay(at)}`;
+    const shown = day.some((scan) => scan.id === current);
+    if (shown || !href) {
+      const mark = shown ? ` aria-current="page"` : "";
+      const name = shown ? `${says}, the day on the screen` : says;
+      return `<rect ${box} class="cal-day cal-here" data-l="${step}" role="img"${mark} aria-label="${escapeHtml(name)}"></rect>`;
+    }
+    return `<a href="${escapeHtml(href)}/${newest.id}" aria-label="${escapeHtml(says)}" title="${escapeHtml(says)}">
+      <rect ${box} class="cal-day" data-l="${step}"></rect></a>`;
+  });
+}
+
+/**
+ * The readings of the day on the screen, by the hour each was taken.
+ *
+ * The calendar can only send a reader to one reading a day, so a day read
+ * twice would hide its earlier reading behind its later one. This is where
+ * that reading is: beneath the calendar, for the one day a reader is already
+ * looking at, and nothing for every other day.
+ */
+function readingsOfDay(days: Map<string, StoredScanInfo[]>, current: number, href: string | null): string {
+  const here = [...days].find(([, day]) => day.some((scan) => scan.id === current));
+  if (!here) return "";
+  const [date, day] = here;
+  const ms = instant(`${date}T00:00:00Z`);
+  const title = ms === null ? "that day" : longDay(new Date(ms));
+  const rows = day
+    .map((scan) => {
+      const at = takenAt(scan);
+      const time = at === null ? "at an unrecorded time" : timeOfDay(at);
+      const marks = [
+        typeof scan.gaps === "number" && scan.gaps > 0 ? `${num(scan.gaps)} gap${scan.gaps === 1 ? "" : "s"}` : "",
+        scan.anonymous ? "no token" : "",
+      ]
+        .filter(Boolean)
+        .join(", ");
       const detail = marks ? `<span class="shrink-0 text-ink-soft">${escapeHtml(marks)}</span>` : "";
-      if (s.id === current) {
+      if (scan.id === current) {
         return `<li class="border-b border-rule-soft">
           <span class="stored-run" aria-current="page">
-            <span class="min-w-0 truncate font-medium">${escapeHtml(date)}<span class="text-ink-soft">, the one shown</span></span>
+            <span class="min-w-0 truncate font-medium">${escapeHtml(time)}<span class="text-ink-soft">, the one shown</span></span>
             ${detail}
           </span>
         </li>`;
       }
-      const href = profileHref(login);
       if (!href) return "";
       return `<li class="border-b border-rule-soft">
-        <a class="stored-run" href="${escapeHtml(href)}/${s.id}">
-          <span class="min-w-0 truncate">${escapeHtml(date)}</span>
+        <a class="stored-run" href="${escapeHtml(href)}/${scan.id}">
+          <span class="min-w-0 truncate">${escapeHtml(time)}</span>
           ${detail}
         </a>
       </li>`;
     })
     .join("");
-
-  const cap = capLine(held);
-  // One reading is not a history, and a list of one adds nothing. The cap
-  // line can still be worth saying on its own: a reader who has just been
-  // refused a scan is owed the reason and the time.
-  if (!rows || scans.length < 2) return cap ? `<p class="text-sm leading-relaxed text-ink-soft">${cap}</p>` : "";
-  return `<h2 id="earlier-title" class="text-sm font-medium">Readings kept of this account</h2>
-    <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      ${num(scans.length)} readings are kept here, newest first. Each is the account as it stood on its own
-      date, so opening two of them is how this deployment shows what changed. ${cap}
-    </p>
-    <ul class="mt-2 border-t border-rule-soft">${rows}</ul>`;
+  return `<p class="mt-4 text-sm text-ink-soft">Readings on ${escapeHtml(title)}</p>
+    <ul class="mt-1 border-t border-rule-soft">${rows}</ul>`;
 }
 
 /**

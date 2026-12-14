@@ -1043,6 +1043,25 @@ function changesPane(): string {
  * The gap count keeps its button and its id: it is the one row that is a way
  * into the report rather than a fact about it.
  */
+/**
+ * The account's name, and the way back to the account.
+ *
+ * A page of everything an account has left in public had nowhere on it to
+ * open the account itself. The name is where a reader looks for that, so the
+ * name is the link, kept in the ink of a heading with a rule under it rather
+ * than turned blue: the loudest thing on the page should not also be the
+ * brightest. A name that could not be a GitHub login is text, as it is
+ * everywhere else here.
+ */
+function subjectName(target: string): string {
+  const at = `<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>`;
+  const name = escapeHtml(target);
+  if (!isUsername(target)) return `${at}${name}`;
+  const says = `Open @${target} on GitHub`;
+  return `<a class="subject" href="https://github.com/${encodeURIComponent(target)}" target="_blank"
+    rel="noreferrer noopener" aria-label="${escapeHtml(says)}" title="${escapeHtml(says)}">${at}${name}</a>`;
+}
+
 function recordRows(report: Report, took: string, gaps: number): string {
   const rows: [string, string][] = [];
   const at = state.stored ? scannedAt(state.stored) : when(report.finished_at);
@@ -1103,7 +1122,7 @@ function mountDossier(report: Report): void {
           ${avatarImage(report)}
           <div class="min-w-0">
             <h1 class="text-3xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-4xl">
-              <span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${escapeHtml(report.target)}
+              ${subjectName(report.target)}
             </h1>
             ${name ? `<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${escapeHtml(name)}</p>` : ""}
             ${state.stored ? storedNote(state.stored) : ""}

@@ -1999,6 +1999,41 @@ describe("archived copies of the profile", () => {
   });
 });
 
+describe("email addresses", () => {
+  const report = build(PLAIN);
+
+  it("keeps GitHub's privacy addresses out of the table and folds them under it", () => {
+    for (const layout of LAYOUTS) {
+      const pane = render("emails", report, layout);
+      const fold = pane.querySelector("details.fold");
+      expect(fold).not.toBeNull();
+      // The address a reader came for is in the section itself, and the one
+      // that reaches nobody is behind the disclosure.
+      expect(shownText(pane).startsWith("Email addresses")).toBe(true);
+      expect(fold?.textContent).toContain("users.noreply.github.com");
+      expect(fold?.querySelector("summary")?.textContent?.trim()).toBe("1 privacy address");
+      const open = pane.cloneNode(true) as HTMLElement;
+      open.querySelector("details.fold")?.remove();
+      expect(open.textContent).toContain("user@example.com");
+      expect(open.textContent).not.toContain("users.noreply.github.com");
+    }
+  });
+
+  it("says so when every address read was a privacy address", () => {
+    const privacy = (report.emails ?? []).filter((e) => e.github_noreply);
+    const pane = render("emails", { ...EMPTY, emails: privacy }, "table");
+    expect(pane.querySelector("[data-nothing]")?.textContent).toMatch(/No address of the account's own/);
+    expect(pane.querySelector("details.fold")).not.toBeNull();
+  });
+
+  it("folds nothing when there is no privacy address to fold", () => {
+    const own = (report.emails ?? []).filter((e) => !e.github_noreply);
+    const pane = render("emails", { ...EMPTY, emails: own }, "table");
+    expect(pane.querySelector("details.fold")).toBeNull();
+    expect(pane.textContent).toContain("user@example.com");
+  });
+});
+
 describe("pages on the web", () => {
   const report = build(PLAIN);
 
