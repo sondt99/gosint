@@ -280,6 +280,34 @@ interface Unit {
   many: string;
 }
 
+/**
+ * Names the year a run of months opens in, where there is room to say it.
+ *
+ * Every January carries its year already. A span that starts in the middle
+ * of one would otherwise open unnamed, so the first column takes the year
+ * too. Started in November, that puts two years two columns apart and they
+ * are drawn on top of each other: at this density a column is a few pixels
+ * and a year is thirty of them.
+ *
+ * The room is measured as a share of the chart and not as a number of
+ * columns, because that is what decides it: two columns of a four month
+ * chart are half its width, and two columns of a thirteen year one are three
+ * pixels. A twelfth of the chart is about seventy pixels on a desktop and
+ * twenty eight on a phone, which is the width of a year in the type this
+ * draws it in. Closer than that and the January coming is left to say it,
+ * which it does, two or three columns along and in the same place a reader
+ * is already looking.
+ */
+const TICK_SHARE = 12;
+
+function nameTheOpening(cols: Column[]): void {
+  const opening = cols[0];
+  if (!opening || opening.tick) return;
+  const next = cols.findIndex((c) => c.tick);
+  if (next >= 0 && next * TICK_SHARE < cols.length) return;
+  opening.tick = opening.label.slice(-4);
+}
+
 function columns(cols: Column[], series: Series[], unit: Unit, focusable: boolean): string {
   const totals = cols.map((c) => c.values.reduce((a, b) => a + b, 0));
   const top = niceMax(Math.max(1, ...totals));
@@ -419,8 +447,7 @@ export function starTimeline(report: Report): string {
   // to keep the oldest and drop the newest without a word.
   const cut = cols.length > MAX_MONTHS;
   if (cut) cols = cols.slice(-MAX_MONTHS);
-  const opening = cols[0];
-  if (opening && !opening.tick) opening.tick = opening.label.slice(-4);
+  nameTheOpening(cols);
   if (cols.length < 3) return "";
 
   // The caption counts the stars that are drawn, not the stars that were
@@ -525,8 +552,7 @@ export function calendar(report: Report): string {
   if (cut) cols = cols.slice(-MAX_MONTHS);
   // One month is not a timeline. The section lists the year's figures anyway.
   if (cols.length < 2) return "";
-  const opening = cols[0];
-  if (opening && !opening.tick) opening.tick = opening.label.slice(-4);
+  nameTheOpening(cols);
 
   // The caption counts the days that are drawn and not the days that were
   // read: the two differ when a day falls before the months the chart keeps.

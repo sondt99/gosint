@@ -930,6 +930,22 @@ describe("calendar", () => {
     ).toBe("");
   });
 
+  // Reported on /aquynh: an account whose calendar opens in November 2013
+  // drew "2013" over "2014", two columns apart on a chart thirteen years
+  // wide.
+  it("leaves the opening year unwritten when January is right there to say it", () => {
+    const days: CalendarDay[] = [];
+    for (let year = 2013; year <= 2026; year++) {
+      for (let month = year === 2013 ? 11 : 1; month <= 12; month++) {
+        days.push({ date: `${year}-${String(month).padStart(2, "0")}-05`, count: 1 });
+      }
+    }
+    const drawn = ticks(calendar(report({ calendar: days })));
+    expect(drawn[0]).toBe("");
+    // Every January still names itself, which is what the reader reads.
+    expect(drawn.filter(Boolean).slice(0, 2)).toEqual(["2014", "2015"]);
+  });
+
   it("adds the days up by month and gives a quiet month its own empty column", () => {
     const html = calendar(
       report({
