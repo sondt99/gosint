@@ -27,7 +27,7 @@ import {
   storeToken,
 } from "./api";
 import type { ScanProgress } from "./api";
-import { allowanceView, ranOut, ranOutNote, watchAllowance } from "./allowance";
+import { allowanceView, outOfScans, ranOut, ranOutNote, watchAllowance } from "./allowance";
 import type { AllowanceState, AllowanceWatch } from "./allowance";
 import { avatarSrc, clock, duration, escapeHtml, num, when } from "./format";
 import { renderMarkdown } from "./markdown";
@@ -60,8 +60,8 @@ interface State {
   repo: string;
   repoAuthor: string;
   error: string | null;
-  /** Which of the two forms the error came from, so the cover names it right. */
-  errorFrom: "scan" | "repo";
+  /** Where the error came from, so the cover names it right. */
+  errorFrom: "scan" | "repo" | "allowance";
   quota: QuotaBucket[];
   /**
    * What changed since the scan before the one on screen. Null until it is
@@ -329,7 +329,13 @@ function mountCover(): void {
       ${
         state.error
           ? `<div class="mark mark-blocked mt-9 max-w-[60ch] py-0.5" role="alert">
-               <p class="text-[0.9375rem] font-medium">${state.errorFrom === "repo" ? "The read stopped" : "The scan stopped"}</p>
+               <p class="text-[0.9375rem] font-medium">${
+                 state.errorFrom === "repo"
+                   ? "The read stopped"
+                   : state.errorFrom === "allowance"
+                     ? "The scan did not start"
+                     : "The scan stopped"
+               }</p>
                <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">${escapeHtml(state.error)}</p>
              </div>`
           : ""
@@ -471,7 +477,17 @@ function drawRanOut(): void {
 /**
  * A scan or a read has just ended, whichever way it went. It may have spent
  * from the deployment's allowance, so the number from before it is not the
- * number now, and it is read again before the next screen is drawn.
+ * number now, and it is read again at once.
+ *
+ * Called from every ending that spends it, a scan here, a scan picked up
+ * after a reload, a repository history, and from nowhere else. It used to be
+ * called from one screen that spends nothing, which left the number the
+ * page holds oldest exactly after the event that moves it most: a reader who
+ * had just spent the hour's last scan was told, on the cover and in the
+ * report's header, how many scans were left before they ran it.
+ *
+ * The answer lands after the screen is drawn, so the watch redraws both the
+ * cover's line and the report's header when it does.
  */
 function allowanceMoved(): void {
   watch?.readNow();
@@ -638,8 +654,7 @@ async function openStored(id: number, button: HTMLButtonElement): Promise<void> 
     state.error = null;
     history.replaceState(null, "", "/");
     mountDossier(report);
-  drawRanOut();
-  allowanceMoved();
+    drawRanOut();
   } catch (error) {
     button.disabled = false;
     const errorEl = byId("stored-error");
@@ -1292,6 +1307,8 @@ async function startRepoHistory(): Promise<void> {
   } finally {
     window.clearInterval(ticker);
     cancelScan = null;
+    // However it ended, it may have spent from the deployment's allowance.
+    allowanceMoved();
   }
 }
 
@@ -1372,6 +1389,28 @@ async function startScan(): Promise<void> {
  * not become two implementations of one scan that drift apart.
  */
 async function scanFor(target: string, token: string, deep: boolean): Promise<void> {
+  // A scan is not started on an allowance the server has just measured at
+  // nothing left. What such a scan comes back as was read off this
+  // deployment: the profile, and twenty six parts refused one after another,
+  // kept as one of the three readings of that account this deployment holds
+  // in a day, and shown at its page as the newest. The cover has printed the
+  // number all along; this is the page acting on it.
+  const spent = hosted() ? outOfScans(watch?.current() ?? null, { token: !!token, now: Date.now() }) : "";
+  if (spent) {
+    // Said where the reader is standing. On a report that is the line the
+    // header keeps for a refusal, and the report stays where it is: nothing
+    // has gone wrong with the one they are reading.
+    const inPlace = state.report ? byId("dl-error") : null;
+    if (inPlace) {
+      inPlace.textContent = spent;
+      inPlace.classList.remove("hidden");
+      return;
+    }
+    state.error = spent;
+    state.errorFrom = "allowance";
+    mountCover();
+    return;
+  }
   state.target = target;
   state.error = null;
   state.errorFrom = "scan";
@@ -1452,6 +1491,8 @@ async function scanFor(target: string, token: string, deep: boolean): Promise<vo
   } finally {
     window.clearInterval(ticker);
     cancelScan = null;
+    // However it ended, it may have spent from the deployment's allowance.
+    allowanceMoved();
   }
 }
 
@@ -1628,6 +1669,8 @@ async function resumeScan(): Promise<boolean> {
   } finally {
     window.clearInterval(ticker);
     cancelScan = null;
+    // However it ended, it may have spent from the deployment's allowance.
+    allowanceMoved();
   }
   return true;
 }

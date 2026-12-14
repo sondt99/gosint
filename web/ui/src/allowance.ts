@@ -349,6 +349,39 @@ export function watchAllowance(opts: WatchOptions): AllowanceWatch {
   };
 }
 
+/* --------------------------------------------- a scan that cannot run --- */
+
+/**
+ * Why a scan must not be started here, in one sentence, and empty when there
+ * is no reason not to.
+ *
+ * The cover has said "no scans left this hour" since the allowance was first
+ * measured, and the Start button went on starting them. What came back was a
+ * reading of the first collector and nothing else, which is not a cheap
+ * failure: this deployment keeps three readings of an account a day, and an
+ * empty one spends a whole day's worth of them, is the newest, and is
+ * therefore what the account's page shows.
+ *
+ * Only an outright measured zero stops anything. An allowance nobody could
+ * measure, a visitor with their own token, and a deployment with scans left
+ * all start the scan: the server has the last word on all three, and a page
+ * that refuses on a number it does not have is worse than one that tries.
+ */
+export function outOfScans(allowance: Allowance | null, opts: { token: boolean; now: number }): string {
+  if (opts.token || !allowance || allowance.scans > 0) return "";
+  const reset = resetOf(allowance.reset_at, opts.now);
+  const back =
+    reset.state === "ahead"
+      ? `It comes back at ${reset.clock}, ${reset.wait}.`
+      : "GitHub refills it within the hour.";
+  return (
+    `This deployment has used up its GitHub allowance for this hour${allowance.shared ? ", which everybody using this page shares" : ""}. ` +
+    `${back} A scan started now would read the profile and be refused everything after it, ` +
+    `and this deployment would keep that as a reading of the account. ` +
+    `A token of your own works right now: a scan with one spends your own allowance of ${num(OWN_REQUESTS)} requests an hour instead.`
+  );
+}
+
 /* ------------------------------------------------ a scan that ran out --- */
 
 /**
@@ -391,6 +424,17 @@ const SAID_ELSEWHERE: readonly RegExp[] = [
   /has used up its GitHub allowance/,
 ];
 
+/**
+ * The words admit in hosted/throttle.go writes when one visitor has spent
+ * their share of the deployment's allowance. It is not GitHub's limit and
+ * does not come back when GitHub's does, so it is told apart from one.
+ *
+ * Both parties that write a stop carry this sentence whole: the page, from
+ * the refusal it was answered with, and the server, from the refusal it
+ * wrote. So one test of the words covers both.
+ */
+const VISITOR_SHARE = /lets each visitor make/;
+
 /** Whether a gap's own words say an hourly allowance was spent. */
 function saysSpent(message: string): boolean {
   if (message.includes(EXHAUSTED)) return !NOT_HOURLY.test(message);
@@ -406,6 +450,10 @@ export interface RanOut {
   /**
    * True when the server's limit for visitors ended the scan: one visitor's
    * share was spent, which is not the whole allowance running out.
+   *
+   * Read out of the stop's own words and not from the fact that there is
+   * one. The server writes a stop for whatever refused the step, so a stop
+   * is no longer evidence of which allowance was spent, or that one was.
    */
   limited: boolean;
 }
@@ -428,11 +476,24 @@ export interface RanOut {
 export function ranOut(report: Report): RanOut | null {
   const starved = new Set<string>();
   let stop: { done: number; total: number } | null = null;
+  let limited = false;
   for (const w of report?.warnings ?? []) {
     if (!w || kindOf(w) !== "gap") continue;
+    const message = typeof w.message === "string" ? w.message : "";
     const stopped = stoppedAt(w);
-    if (stopped) stop ??= stopped;
-    else if (typeof w.message === "string" && saysSpent(w.message)) starved.add(String(w.collector ?? ""));
+    if (stopped) {
+      // A stop says why in the words it was refused with, and the server
+      // writes one for anything that refused a step: a limit, a timeout,
+      // GitHub answering badly. Only an allowance is this sentence's
+      // business, so a stop that was something else is left to the gaps,
+      // which is where it reads as what it was.
+      if (stop === null && (saysSpent(message) || VISITOR_SHARE.test(message))) {
+        stop = stopped;
+        limited = VISITOR_SHARE.test(message);
+      }
+      continue;
+    }
+    if (saysSpent(message)) starved.add(String(w.collector ?? ""));
   }
   // The stop is one gap that stands for every part after it. The parts that
   // ran before it and were starved are counted with those.
@@ -442,7 +503,7 @@ export function ranOut(report: Report): RanOut | null {
   const of = stop ? stop.total : Array.isArray(planned) ? planned.length : 0;
   // A total smaller than the count would read "7 of 5 parts". An older
   // report, or one somebody edited, then gets the count without a total.
-  return { parts, of: of >= parts ? of : 0, limited: stop !== null };
+  return { parts, of: of >= parts ? of : 0, limited };
 }
 
 /**
@@ -473,12 +534,20 @@ export function ranOutNote(
 
   let why: string;
   let wayOut: string;
-  if (!opts.here) {
+  if (out.limited) {
+    // One visitor's share, which is this deployment's own rule. It is named
+    // apart from GitHub's limit because waiting for GitHub does not bring it
+    // back, and because a reading that was kept can carry it now: the server
+    // writes the stop, so a stop outlives the page that met it.
+    why = opts.here
+      ? "this address used up its share of this deployment's GitHub allowance"
+      : "the address it was run from had used up its share of this deployment's GitHub allowance";
+    wayOut = opts.here
+      ? "the share starts again within the hour, or a token of your own works right now"
+      : "a share starts again within the hour of the scan, or scan again with a token of your own";
+  } else if (!opts.here) {
     why = "the GitHub allowance it ran on was used up";
     wayOut = "scan again once it has refilled, which GitHub does every hour, or with a token that has allowance left";
-  } else if (out.limited) {
-    why = "this address used up its share of this deployment's GitHub allowance";
-    wayOut = "the share starts again within the hour, or a token of your own works right now";
   } else {
     why = `this deployment's GitHub allowance${opts.allowance?.shared ? ", which everybody using this page shares," : ""} ran out`;
     // A time is named only while the deployment is measured at nothing left.
