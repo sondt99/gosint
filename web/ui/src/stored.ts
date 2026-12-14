@@ -268,13 +268,32 @@ function readingYear(
  * twice would hide its earlier reading behind its later one. This is where
  * that reading is: beneath the calendar, for the one day a reader is already
  * looking at, and nothing for every other day.
+ *
+ * Behind a disclosure, because the list has no ceiling. Three readings a day
+ * is this deployment's setting and not a law, and the calendar exists so
+ * that what is kept cannot run away down the page: an open list underneath
+ * it would put that growth straight back. Closed it is one line whatever the
+ * day holds.
+ *
+ * A day holding one reading says nothing at all. The record beside the
+ * account already carries that reading's date and time, and a list of one is
+ * the same fact written twice.
+ *
+ * A disclosure holding links and not a select: every one of these is a
+ * different page, and a select that navigates when its value changes sends a
+ * reader working down it with the arrow keys to another reading before they
+ * have chosen one. Links can also be opened in a tab of their own, which is
+ * what two readings side by side is for.
  */
 function readingsOfDay(days: Map<string, StoredScanInfo[]>, current: number, href: string | null): string {
   const here = [...days].find(([, day]) => day.some((scan) => scan.id === current));
   if (!here) return "";
   const [date, day] = here;
+  if (day.length < 2) return "";
   const ms = instant(`${date}T00:00:00Z`);
   const title = ms === null ? "that day" : longDay(new Date(ms));
+  const open = day.find((scan) => scan.id === current) ?? day[0];
+  const shownAt = open ? takenAt(open) : null;
   const rows = day
     .map((scan) => {
       const at = takenAt(scan);
@@ -303,8 +322,12 @@ function readingsOfDay(days: Map<string, StoredScanInfo[]>, current: number, hre
       </li>`;
     })
     .join("");
-  return `<p class="mt-4 text-sm text-ink-soft">Readings on ${escapeHtml(title)}</p>
-    <ul class="mt-1 border-t border-rule-soft">${rows}</ul>`;
+  return `<details class="fold mt-4">
+      <summary>${num(day.length)} readings on ${escapeHtml(title)}${
+        shownAt === null ? "" : `, showing ${escapeHtml(timeOfDay(shownAt))}`
+      }</summary>
+      <ul class="mt-2 border-t border-rule-soft">${rows}</ul>
+    </details>`;
 }
 
 /**

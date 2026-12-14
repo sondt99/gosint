@@ -366,15 +366,36 @@ describe("the readings kept of an account", () => {
     expect(html).toContain("the one shown");
   });
 
-  it("writes the day on the screen by the hour, and names every other day in words", () => {
+  it("says nothing of a day that holds one reading, because the record already has", () => {
     const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-01T07:30:00Z" })]));
-    // The readings of the day being read, by their time of day, in UTC.
-    expect(html).toContain("10:02 UTC");
-    expect(html).toContain("the one shown");
+    expect(html).not.toContain("10:02 UTC");
     // Another day is a square: its date is what the square is called, and
     // the square is the way to it.
     expect(html).toContain("1 reading on Sunday, 1 Mar 2026");
     expect(html).toContain('href="/octocat/8"');
+  });
+
+  // The list has no ceiling: three readings a day is this deployment's
+  // setting, not a law, and the calendar exists so that what is kept cannot
+  // run away down the page.
+  it("folds the readings of a day that holds more than one, and opens closed", () => {
+    const html = earlierScans(
+      "octocat",
+      9,
+      held([
+        reading(),
+        reading({ id: 8, finished_at: "2026-03-04T07:30:00Z" }),
+        reading({ id: 7, finished_at: "2026-03-04T03:00:00Z" }),
+      ]),
+    );
+    expect(html).toContain('<details class="fold mt-4">');
+    expect(html).not.toMatch(/<details[^>]*\sopen/);
+    // One line says the day, how many it holds and which is on the screen.
+    expect(html).toContain("3 readings on Wednesday, 4 Mar 2026, showing 10:02 UTC");
+    expect(html).toContain("07:30 UTC");
+    expect(html).toContain("03:00 UTC");
+    expect(html).toContain('href="/octocat/8"');
+    expect(html).toContain('href="/octocat/7"');
   });
 
   it("draws the readings as a year of days and marks the day on the screen", () => {
