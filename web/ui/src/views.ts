@@ -536,11 +536,14 @@ function summary(r: Report, layout: Layout): string {
     ${p?.bio ? `<p class="mb-7 text-lg leading-relaxed">${escapeHtml(p.bio)}</p>` : ""}
     ${
       facts.length
-        ? `<dl class="mb-10 grid grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)] gap-x-6 text-[0.9375rem]">
+        // The gap between the two columns is padding on the label and not a
+        // grid gap: the rule is drawn on both cells, and a gap cut a notch
+        // out of it on every row of the most read table in the report.
+        ? `<dl class="mb-10 grid grid-cols-[minmax(6.5rem,auto)_minmax(0,1fr)] text-[0.9375rem]">
             ${facts
               .map(
                 ([k, v]) =>
-                  `<dt class="border-t border-rule-soft py-2 text-ink-soft">${escapeHtml(k)}</dt>
+                  `<dt class="border-t border-rule-soft py-2 pr-6 text-ink-soft">${escapeHtml(k)}</dt>
                    <dd class="border-t border-rule-soft py-2 [overflow-wrap:anywhere]">${v}</dd>`,
               )
               .join("")}
