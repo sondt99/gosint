@@ -19,6 +19,7 @@ const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "
 
 /** GitHub opened in 2008. A date before that was never read, whatever it says. */
 const FIRST_YEAR = 2008;
+const DAY_MS = 86_400_000;
 /** The most months the star timeline draws: twenty years. */
 const MAX_MONTHS = 240;
 
@@ -77,6 +78,11 @@ export function rhythm(report: Report): string {
   const grid: number[][] = Array.from({ length: 7 }, () => new Array<number>(24).fill(0));
   const zones = new Map<string, number>();
   let placed = 0;
+  // The first and last calendar dates in the sample, read off the authors'
+  // own clocks like everything else here. What the chart is allowed to say
+  // about a week depends on how far apart they are: see windowDays.
+  let first = Number.POSITIVE_INFINITY;
+  let last = Number.NEGATIVE_INFINITY;
   for (const c of local) {
     const at = wallClock(c.authored_at);
     if (!at) continue;
@@ -84,6 +90,8 @@ export function rhythm(report: Report): string {
     if (!row) continue;
     row[at.hour] = (row[at.hour] ?? 0) + 1;
     zones.set(at.zone, (zones.get(at.zone) ?? 0) + 1);
+    if (at.day < first) first = at.day;
+    if (at.day > last) last = at.day;
     placed++;
   }
   // Decided on the commits that could be placed. Decided on the commits that
@@ -106,7 +114,32 @@ export function rhythm(report: Report): string {
   const weekend = (dayTotals[5] ?? 0) + (dayTotals[6] ?? 0);
   const total = dayTotals.reduce((a, b) => a + b, 0);
 
+  // How long a stretch of days the sample covers, both ends counted.
+  //
+  // This is the chart's blind spot, and a reader found it: four weekday rows
+  // were empty for an account that commits every day of the week. The sample
+  // is the newest three hundred commits, and an account that commits often
+  // spends all three hundred in a few days. Measured on that reading: 300
+  // commits, 11 to 13 December, Friday to Sunday. Two thirds of the window
+  // was a weekend, and the chart read "66% at weekends" as if it were a habit.
+  //
+  // So nothing about a week is claimed under a fortnight, the shortest window
+  // in which every weekday has come round more than once. This is the rule
+  // the star timeline already follows, which draws nothing under three
+  // months. The window itself is always named, because an empty row cannot be
+  // read without it: it is a weekday with no commits in it only if the window
+  // reached that weekday at all.
+  const windowDays = Math.round((last - first) / DAY_MS) + 1;
+  const wide = windowDays >= 14;
+  const anyEmptyDay = dayTotals.some((n) => n === 0);
+
   const hourLabel = (h: number) => `${String(h).padStart(2, "0")}:00`;
+  const dateLabel = (ms: number) => {
+    const at = new Date(ms);
+    return `${at.getUTCDate()} ${MONTHS[at.getUTCMonth()]} ${at.getUTCFullYear()}`;
+  };
+  const windowLabel =
+    windowDays <= 1 ? `one day, ${dateLabel(first)}` : `${num(windowDays)} days, ${dateLabel(first)} to ${dateLabel(last)}`;
   const cells = grid
     .map(
       (row, d) =>
@@ -151,8 +184,12 @@ export function rhythm(report: Report): string {
         <span class="heat-key" data-l="0"></span><span class="heat-key" data-l="1"></span><span class="heat-key" data-l="2"></span><span class="heat-key" data-l="3"></span><span class="heat-key" data-l="4"></span>
       more</span>
       <span>Busiest hour: ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}</span>
-      <span>Busiest day: ${DAY_NAMES[topDay]}</span>
-      <span>${Math.round((weekend / Math.max(1, total)) * 100)}% at weekends</span>
+      ${
+        wide
+          ? `<span>Busiest day: ${DAY_NAMES[topDay]}</span>
+      <span>${Math.round((weekend / Math.max(1, total)) * 100)}% at weekends</span>`
+          : `<span>Covers ${windowLabel}</span>`
+      }
     </div>`;
 
   return figure(
@@ -161,16 +198,20 @@ export function rhythm(report: Report): string {
     // "When this account commits", which a reader twice took for a calendar
     // and looked for dates and a year in: there are none here, because every
     // Monday in the account's history is the same column.
-    `Not a timeline and not dated: all ${num(total)} commits are stacked onto one week, so a square is every Monday at that hour and not one particular Monday. For dates, and a grid for each year, see the Calendar section. Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search.`,
+    `Not a timeline and not dated: all ${num(total)} commits are stacked onto one week, so a square is every Monday at that hour and not one particular Monday. For dates, and a grid for each year, see the Calendar section. Each commit is placed at the hour on its author's own clock, read from the offset the commit itself records: ${zoneText}. Based on the ${num(total)} newest commits found by search, which cover ${windowLabel}.${
+      !wide && anyEmptyDay
+        ? " A weekday with no squares is one this window does not reach, not one this account is quiet on: an account that commits often spends the whole sample in a few days."
+        : ""
+    }`,
     // A group and not an image: what is inside an image is hidden from a
     // screen reader, and these cells can take focus.
-    `<div class="heat" role="group" aria-label="Commits by weekday and hour in the author's local time. Busiest hour ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}, busiest day ${DAY_NAMES[topDay]}. The arrow keys move between hours.">${axis}${cells}</div>${legend}${table}`,
+    `<div class="heat" role="group" aria-label="Commits by weekday and hour in the author's local time. Busiest hour ${DAY_NAMES[busiest.day]} ${hourLabel(busiest.hour)}, ${wide ? `busiest day ${DAY_NAMES[topDay]}` : `covering ${windowLabel}`}. The arrow keys move between hours.">${axis}${cells}</div>${legend}${table}`,
   );
 }
 
 /**
- * Reads a commit's moment off its author's own clock: the weekday, the hour
- * and the offset as the timestamp states them.
+ * Reads a commit's moment off its author's own clock: the weekday, the hour,
+ * the calendar date and the offset as the timestamp states them.
  *
  * The wall clock is read straight out of the text. Going through Date would
  * convert it to the viewer's time zone, the one clock that has nothing to do
@@ -181,7 +222,7 @@ export function rhythm(report: Report): string {
  * year 1 that stands for a date that was never read. Each of those used to
  * be counted, in a column that does not exist or on the wrong weekday.
  */
-function wallClock(stamp: string | undefined): { weekday: number; hour: number; zone: string } | null {
+function wallClock(stamp: string | undefined): { weekday: number; hour: number; zone: string; day: number } | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(?:\.\d+)?(Z|[+-]\d{2}:\d{2})$/.exec(stamp ?? "");
   if (!m) return null;
   const [y, mo, d, h, mi, s] = m.slice(1, 7).map(Number) as [number, number, number, number, number, number];
@@ -190,7 +231,7 @@ function wallClock(stamp: string | undefined): { weekday: number; hour: number; 
   // A date that does not exist rolls over into one that does.
   if (date.getUTCFullYear() !== y || date.getUTCMonth() !== mo - 1 || date.getUTCDate() !== d) return null;
   const zone = m[7] === "Z" ? "UTC+00:00" : `UTC${m[7]}`;
-  return { weekday: (date.getUTCDay() + 6) % 7, hour: h, zone };
+  return { weekday: (date.getUTCDay() + 6) % 7, hour: h, zone, day: date.getTime() };
 }
 
 /* ----------------------------------------------------------- columns --- */

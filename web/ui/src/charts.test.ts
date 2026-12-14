@@ -237,6 +237,65 @@ describe("rhythm: it says it is not a timeline", () => {
   });
 });
 
+// The sample is the newest few hundred commits and not a slice of time. A
+// reader who commits every weekday was shown four empty weekday rows and read
+// them as "never commits then": his three hundred newest commits had all been
+// made over one Friday to Sunday, and the chart said "66% at weekends" of a
+// window that was two thirds weekend.
+describe("rhythm: the window the sample covers", () => {
+  const burst = (): string =>
+    rhythm(
+      report({
+        commits: [
+          ...times(8, () => commit("2026-12-11T09:00:00+07:00")),
+          ...times(6, () => commit("2026-12-12T14:00:00+07:00")),
+          ...times(10, () => commit("2026-12-13T23:00:00+07:00")),
+        ],
+      }),
+    );
+
+  it("names the stretch of days the commits were made over", () => {
+    expect(burst()).toContain("which cover 3 days, 11 Dec 2026 to 13 Dec 2026");
+  });
+
+  it("says an empty weekday is one the window did not reach", () => {
+    expect(burst()).toContain("A weekday with no squares is one this window does not reach");
+  });
+
+  it("claims nothing about the week from a window under a fortnight", () => {
+    const html = burst();
+    expect(html).not.toContain("Busiest day");
+    expect(html).not.toContain("at weekends");
+    expect(html).toContain("Covers 3 days, 11 Dec 2026 to 13 Dec 2026");
+    // The hours are what the chart is about, and they are still named.
+    expect(html).toContain("Busiest hour: Sunday 23:00");
+  });
+
+  it("counts one day as one", () => {
+    const html = rhythm(report({ commits: times(5, () => commit("2024-03-05T10:00:00+07:00")) }));
+    expect(html).toContain("which cover one day, 5 Mar 2024");
+  });
+
+  it("warns about empty weekdays only when the window left some", () => {
+    const week = times(7, (i) => commit(`2024-03-${String(4 + i).padStart(2, "0")}T10:00:00+07:00`));
+    const html = rhythm(report({ commits: week }));
+    expect(html).toContain("Covers 7 days, 4 Mar 2024 to 10 Mar 2024");
+    expect(html).not.toContain("does not reach");
+    expect(html).not.toContain("Busiest day");
+  });
+
+  it("speaks of the week once the window is a fortnight", () => {
+    const html = rhythm(
+      report({
+        commits: [...times(5, () => commit("2024-03-05T10:00:00+07:00")), commit("2024-03-18T11:00:00+07:00")],
+      }),
+    );
+    expect(html).toContain("which cover 14 days, 5 Mar 2024 to 18 Mar 2024");
+    expect(html).toContain("Busiest day: Tuesday");
+    expect(html).not.toContain("does not reach");
+  });
+});
+
 describe("rhythm: each commit sits at the hour on its author's own clock", () => {
   const five = (stamp: string): string => rhythm(report({ commits: times(5, () => commit(stamp)) }));
 
@@ -303,13 +362,16 @@ describe("rhythm: each commit sits at the hour on its author's own clock", () =>
     expect(html).toContain("Based on the 8 newest commits found by search");
   });
 
+  // The Saturday is a fortnight after the Tuesday on purpose: a sample that
+  // covers less than that says nothing about the week at all, which is the
+  // next block.
   it("names the busiest hour and day and the weekend share from those counts", () => {
     const html = rhythm(
       report({
         commits: [
           ...times(3, () => commit("2024-03-05T10:00:00+07:00")),
           commit("2024-03-06T11:00:00+07:00"),
-          commit("2024-03-09T18:00:00+07:00"),
+          commit("2024-03-23T18:00:00+07:00"),
         ],
       }),
     );
