@@ -2,6 +2,7 @@ import {
   confidenceOf,
   day,
   escapeHtml,
+  instant,
   num,
   repoPath,
   safeUrl,
@@ -747,8 +748,8 @@ function contributions(r: Report, layout: Layout): string {
     ],
   }));
   const note = hidden
-    ? `${num(hidden)} contributions are private. GitHub exposes that count and nothing else: which repositories they belong to is not available at any permission level, not even to the account's owner.`
-    : "Yearly volume from the contributions calendar, which also covers repositories this account does not own.";
+    ? `${num(hidden)} contributions are private. GitHub exposes that count and nothing else: which repositories they belong to is not available at any permission level, not even to the account's owner. A year showing none of them is not a year without them: the count is there only while the account chooses to show it.`
+    : "Yearly volume from the contributions calendar, which also covers repositories this account does not own. Nothing private is counted here, which is not the same as there being none: GitHub reports that number only while an account chooses to show it, and the work itself is never named.";
   return (
     heading("Contributions by year", note) +
     yearly(r) +
@@ -1703,9 +1704,37 @@ function calendarYears(r: Report): CalendarYear[] {
  * clicked: the whole calendar is already in the report, there is nothing to
  * fetch, and a reader who saves the page keeps all of it.
  */
+/**
+ * How many days of a year had happened by the time the scan ran.
+ *
+ * A year in progress is not 365 days long yet. Counted against the whole of
+ * it, a scan that read every day there was to read reported a shortfall of
+ * the days that have not happened, and a reader took the number beside it
+ * for a count the scan had missed part of. The scan's own finish is what
+ * this is measured against and not the clock now: a reading kept for a month
+ * must not start claiming days it never had.
+ */
+function daysOfYear(year: number, asOf: number): number {
+  const start = Date.UTC(year, 0, 1);
+  const end = Date.UTC(year, 11, 31);
+  const stop = Number.isFinite(asOf) && asOf >= start && asOf < end ? asOf : end;
+  return Math.floor((stop - start) / 86_400_000) + 1;
+}
+
+/** What a year's grid says about how much of that year was read. */
+function yearRead(days: number, year: number, asOf: number): string {
+  const had = daysOfYear(year, asOf);
+  const ongoing = new Date(asOf).getUTCFullYear() === year;
+  if (days >= had) return ongoing ? "every day of the year so far was read" : "every day of the year was read";
+  return ongoing
+    ? `${num(days)} of the year's ${num(had)} days so far were read`
+    : `${num(days)} of the year's ${num(had)} days were read`;
+}
+
 export function calendarYearGrids(r: Report): string {
   const grids = calendarGrids(r);
   if (grids.length === 0) return "";
+  const asOf = instant(r.finished_at) ?? Date.now();
   const years = grids
     .map(
       (g, i) =>
@@ -1717,7 +1746,7 @@ export function calendarYearGrids(r: Report): string {
     .map(
       (g, i) => `<div class="cal-panel" data-cal-panel="${g.year}"${i === 0 ? "" : " hidden"}>
         <p class="text-[0.9375rem] font-medium">${num(g.total)} ${g.total === 1 ? "contribution" : "contributions"} in ${g.year}
-          <span class="font-normal text-ink-soft">${num(g.days.size)} of the year's days were read</span></p>
+          <span class="font-normal text-ink-soft">${yearRead(g.days.size, g.year, asOf)}</span></p>
         <div class="mt-2 overflow-x-auto pb-1">${calendarGrid(g)}</div>
       </div>`,
     )
@@ -1749,7 +1778,7 @@ function calendarSection(r: Report, layout: Layout): string {
   return (
     heading(
       "Calendar",
-      "GitHub's own day by day count of this account's contributions, a square for every day, one grid for each year. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them.",
+      "GitHub's own day by day count of this account's contributions, a square for every day, one grid for each year. A day's count is activity and not a number of public commits, because it is GitHub's own figure and includes private contributions wherever the account chooses to show them. What GitHub counts also depends on who asks: this is the answer given to a caller with no access to the account's private repositories, so somebody signed in to an organization the account works inside is shown a larger number for the same year. The difference is work in repositories no scan from outside can reach, and a small number here is a statement about what is public and not about how much an account does.",
     ) +
     calendarYearGrids(r) +
     // Before the month by month chart: a reader who came here from the hours

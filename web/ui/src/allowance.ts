@@ -436,7 +436,20 @@ const SAID_ELSEWHERE: readonly RegExp[] = [
 const VISITOR_SHARE = /lets each visitor make/;
 
 /** Whether a gap's own words say an hourly allowance was spent. */
+/**
+ * GitHub's other limit, and not an allowance at all.
+ *
+ * A secondary limit is GitHub telling a caller to go slower. It is not the
+ * hourly allowance, it does not come back when that does, and a scan has met
+ * one with thousands of requests still unspent. The words GitHub refuses
+ * with are "You have exceeded a secondary rate limit", which reads as the
+ * hourly limit to anything matching on "rate limit exceeded", so it is told
+ * apart before that test is reached.
+ */
+const PACED = /secondary rate limit/i;
+
 function saysSpent(message: string): boolean {
+  if (PACED.test(message)) return false;
   if (message.includes(EXHAUSTED)) return !NOT_HOURLY.test(message);
   return SAID_ELSEWHERE.some((words) => words.test(message));
 }
@@ -447,6 +460,16 @@ export interface RanOut {
   parts: number;
   /** How many parts the scan had. 0 when the report does not say. */
   of: number;
+  /**
+   * True when what cut the scan short was GitHub asking it to slow down.
+   *
+   * It is counted and said apart from an allowance because both ways out of
+   * an allowance are wrong for it: there is nothing to wait an hour for, and
+   * a token of the reader's own meets the same limit at the same pace. Only
+   * read when no part of the scan was lost to an allowance, which is the
+   * larger thing to say.
+   */
+  pace: boolean;
   /**
    * True when the server's limit for visitors ended the scan: one visitor's
    * share was spent, which is not the whole allowance running out.
@@ -475,11 +498,16 @@ export interface RanOut {
  */
 export function ranOut(report: Report): RanOut | null {
   const starved = new Set<string>();
+  const paced = new Set<string>();
   let stop: { done: number; total: number } | null = null;
   let limited = false;
   for (const w of report?.warnings ?? []) {
     if (!w || kindOf(w) !== "gap") continue;
     const message = typeof w.message === "string" ? w.message : "";
+    if (PACED.test(message)) {
+      paced.add(String(w.collector ?? ""));
+      continue;
+    }
     const stopped = stoppedAt(w);
     if (stopped) {
       // A stop says why in the words it was refused with, and the server
@@ -498,12 +526,18 @@ export function ranOut(report: Report): RanOut | null {
   // The stop is one gap that stands for every part after it. The parts that
   // ran before it and were starved are counted with those.
   const parts = starved.size + (stop ? stop.total - stop.done : 0);
-  if (parts === 0) return null;
   const planned = report.plan?.collectors;
-  const of = stop ? stop.total : Array.isArray(planned) ? planned.length : 0;
+  const all = Array.isArray(planned) ? planned.length : 0;
+  // Pacing is the smaller claim and is only made when there is no larger one
+  // to make: a scan that lost parts to both is a scan that ran out.
+  if (parts === 0) {
+    if (paced.size === 0) return null;
+    return { parts: paced.size, of: all >= paced.size ? all : 0, limited: false, pace: true };
+  }
+  const of = stop ? stop.total : all;
   // A total smaller than the count would read "7 of 5 parts". An older
   // report, or one somebody edited, then gets the count without a total.
-  return { parts, of: of >= parts ? of : 0, limited };
+  return { parts, of: of >= parts ? of : 0, limited, pace: false };
 }
 
 /**
@@ -534,7 +568,13 @@ export function ranOutNote(
 
   let why: string;
   let wayOut: string;
-  if (out.limited) {
+  if (out.pace) {
+    // Said the same way whoever is reading and whenever: a pace limit is
+    // about the speed of one caller's requests, so neither the allowance on
+    // this deployment nor a token of the reader's own is the answer to it.
+    why = "GitHub asked this scan to slow down, which it does to any caller whose requests come too fast";
+    wayOut = "that clears in a minute or so, and running this account again then is enough";
+  } else if (out.limited) {
     // One visitor's share, which is this deployment's own rule. It is named
     // apart from GitHub's limit because waiting for GitHub does not bring it
     // back, and because a reading that was kept can carry it now: the server

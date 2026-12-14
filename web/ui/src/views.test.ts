@@ -1748,6 +1748,34 @@ describe("the calendar", () => {
     }
   });
 
+  // A year the scan ran inside is not 365 days long yet. Counted against the
+  // whole of it, a grid that holds every day there was to hold reported a
+  // shortfall of days that have not happened, and the count beside it was
+  // read as one the scan had missed part of.
+  it("measures a year in progress against the days of it that have happened", () => {
+    // Every day from 1 January to 28 February 2026, and a scan that ran on
+    // the last of them: fifty nine days, which is the whole year so far.
+    const days = Array.from({ length: 59 }, (_, i) => ({
+      date: new Date(Date.UTC(2026, 0, 1 + i)).toISOString().slice(0, 10),
+      count: 1,
+    }));
+    const inYear: Report = { ...EMPTY, finished_at: "2026-02-28T10:00:00Z", calendar: days };
+    const panel = render("calendar", inYear, "table").querySelector(".cal-panel");
+    expect(shownText(panel as Element)).toContain("every day of the year so far was read");
+
+    // The same grid read from a later year is a year that is over, and 60 of
+    // its 365 days is a real shortfall.
+    const after: Report = { ...inYear, finished_at: "2027-03-01T10:00:00Z" };
+    const later = render("calendar", after, "table").querySelector(".cal-panel");
+    expect(shownText(later as Element)).toContain("59 of the year's 365 days were read");
+  });
+
+  it("names who the count is for, since GitHub answers it differently by who asks", () => {
+    const said = render("calendar", FULL, "table").querySelector("header p")?.textContent ?? "";
+    expect(said).toContain("depends on who asks");
+    expect(said).toMatch(/no access to the account's private repositories/);
+  });
+
   it("leaves out a day whose date is not one, rather than drawing it", () => {
     const broken: Report = {
       ...EMPTY,

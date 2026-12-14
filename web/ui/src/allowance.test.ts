@@ -54,10 +54,10 @@ function report(warnings: Warning[], collectors = 27): Report {
 describe("a scan that stopped short", () => {
   it("counts every part after the stop, and names which allowance it was", () => {
     const out = ranOut(report([stop(1, 27, GITHUB_IS_SPENT)]));
-    expect(out).toEqual({ parts: 26, of: 27, limited: false });
+    expect(out).toEqual({ parts: 26, of: 27, limited: false, pace: false });
 
     const mine = ranOut(report([stop(1, 27, SHARE_IS_SPENT)]));
-    expect(mine).toEqual({ parts: 26, of: 27, limited: true });
+    expect(mine).toEqual({ parts: 26, of: 27, limited: true, pace: false });
   });
 
   it("leaves alone a stop that was not about an allowance", () => {
@@ -75,7 +75,7 @@ describe("a scan that stopped short", () => {
         gap("stars", "read the newest 100 starred repositories and stopped there"),
       ]),
     );
-    expect(out).toEqual({ parts: 2, of: 27, limited: false });
+    expect(out).toEqual({ parts: 2, of: 27, limited: false, pace: false });
   });
 
   it("is nothing at all for a report whose gaps are the ordinary caps", () => {
@@ -88,11 +88,44 @@ describe("a scan that stopped short", () => {
     // not the scan ending: one part starved, not twenty six missing. Only
     // the server and the page file a stop, and both file it under "hosted".
     const out = ranOut(report([gap("commits", `the scan stopped after 1 of 27 parts, so the rest is missing. ${GITHUB_IS_SPENT}`)]));
-    expect(out).toEqual({ parts: 1, of: 27, limited: false });
+    expect(out).toEqual({ parts: 1, of: 27, limited: false, pace: false });
   });
 });
 
 /* --------------------------------------------------- the sentence it gets --- */
+
+/* ------------------------------------------ GitHub's other limit --- */
+
+// GitHub's own words when it asks a caller to slow down, quoted from a 403
+// a scan met with thousands of requests still unspent.
+const PACE_REFUSED =
+  'pull request search page 1 failed (ghclient: 403 from https://api.github.com/search/issues?q=author%3Aoctocat: {"documentation_url": "https://docs.github.com/rest/overview/rate-limits-for-the-rest-api#about-secondary-rate-limits", "message": "You have exceeded a secondary rate limit. Please wait a few minutes before you try again."}), so the list is shorter than planned';
+
+describe("a scan GitHub asked to slow down", () => {
+  it("is not counted as an allowance that ran out", () => {
+    const out = ranOut(report([gap("prs", PACE_REFUSED)]));
+    expect(out).toEqual({ parts: 1, of: 27, limited: false, pace: true });
+  });
+
+  it("says the one thing that works, and neither of the two that do not", () => {
+    const said = ranOutNote(report([gap("prs", PACE_REFUSED)]), {
+      allowance: { scans: 148, requests: 4453, limit: 5000, reset_at: "", shared: true },
+      here: true,
+      now: Date.parse("2026-12-14T13:50:00Z"),
+    });
+    expect(said).toContain("asked this scan to slow down");
+    expect(said).toContain("clears in a minute");
+    // The hour is for an allowance, and this was not one. A token of the
+    // reader's own meets the same limit at the same pace.
+    expect(said).not.toMatch(/every hour/);
+    expect(said).not.toMatch(/token of your own/);
+  });
+
+  it("gives way to an allowance that really did run out", () => {
+    const both = ranOut(report([gap("prs", PACE_REFUSED), stop(1, 27, GITHUB_IS_SPENT)]));
+    expect(both).toEqual({ parts: 26, of: 27, limited: false, pace: false });
+  });
+});
 
 describe("the note at the top of a thin report", () => {
   const kept = { allowance: null, here: false, now: NOW };
