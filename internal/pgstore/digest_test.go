@@ -51,9 +51,9 @@ func TestTheFingerprintMovesWhenTheAccountDoes(t *testing.T) {
 	morning := time.Date(2026, 12, 11, 8, 0, 0, 0, time.UTC)
 	before := read("octocat", morning)
 	cases := map[string]func(r *model.Report){
-		"a repository gained a star": func(r *model.Report) { r.Repos[0].Stars = 4 },
-		"the display name changed":   func(r *model.Report) { r.Profile.Name = "Another Name" },
-		"a repository appeared":      func(r *model.Report) { r.Repos = append(r.Repos, model.Repo{FullName: "octocat/two"}) },
+		"the display name changed":  func(r *model.Report) { r.Profile.Name = "Another Name" },
+		"a repository was archived": func(r *model.Report) { r.Repos[0].Archived = true },
+		"a repository appeared":     func(r *model.Report) { r.Repos = append(r.Repos, model.Repo{FullName: "octocat/two"}) },
 		"a part of the scan fell short": func(r *model.Report) {
 			r.AddWarning("repos", "GitHub answered 403")
 		},

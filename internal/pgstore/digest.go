@@ -22,6 +22,29 @@ import (
 // code that looked alive.
 const fetchedAtKey = "fetched_at"
 
+// worldly are the counters that say how other people are reacting to a
+// repository rather than anything the account did. Measured on a real pair
+// of scans two minutes apart: eight of the two hundred repositories one
+// account had starred moved their global star count in those two minutes,
+// and nothing whatever about the account had changed.
+//
+// They are left out of the fingerprint everywhere they appear, the account's
+// own repositories included. A reading that differs only in how many
+// strangers starred something is a reading of the same account in the same
+// state, which is the question this is asking.
+var worldly = map[string]bool{
+	"stargazers_count":  true,
+	"watchers_count":    true,
+	"forks_count":       true,
+	"open_issues_count": true,
+}
+
+// worldlyStats are the figures the report adds up out of those counters. A
+// stat is a label and a number and cannot be recognised by its key, so the
+// labels are named. They are the only ones: the other counts are of things
+// the account itself holds or did.
+var worldlyStats = map[string]bool{"Total stars": true}
+
 // volatile are the report's own fields that say when and how it was read
 // rather than what it found. The plan is which collectors ran and whether a
 // token was used: the same account read with a token and without it is the
@@ -61,6 +84,7 @@ func digest(r *model.Report) (string, error) {
 		delete(top, key)
 	}
 	strip(tree)
+	dropWorldlyStats(top)
 	top["gaps"] = gapShape(r)
 
 	// Go writes a map's keys in sorted order, so the same report always
@@ -81,6 +105,9 @@ func strip(node any) {
 	switch v := node.(type) {
 	case map[string]any:
 		delete(v, fetchedAtKey)
+		for key := range worldly {
+			delete(v, key)
+		}
 		for _, child := range v {
 			strip(child)
 		}
@@ -136,4 +163,24 @@ func (s *Store) sameAlready(ctx context.Context, login, dig string) (int64, time
 		return 0, time.Time{}, false
 	}
 	return id, r.stamp("finished_at"), true
+}
+
+// dropWorldlyStats takes the summed popularity counters out of the stats
+// list, which the walk above cannot reach: a stat is a label and a value,
+// and the value's key says nothing about what it counts.
+func dropWorldlyStats(top map[string]any) {
+	stats, ok := top["stats"].([]any)
+	if !ok {
+		return
+	}
+	kept := stats[:0]
+	for _, s := range stats {
+		if row, ok := s.(map[string]any); ok {
+			if label, ok := row["label"].(string); ok && worldlyStats[label] {
+				continue
+			}
+		}
+		kept = append(kept, s)
+	}
+	top["stats"] = kept
 }
