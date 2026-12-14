@@ -1770,6 +1770,24 @@ describe("the calendar", () => {
     expect(shownText(later as Element)).toContain("59 of the year's 365 days were read");
   });
 
+  it("puts the years in one picker, newest open, and draws every one of them", () => {
+    const pane = render("calendar", FULL, "table");
+    const pick = pane.querySelector<HTMLSelectElement>("select[data-cal-years]");
+    expect(Array.from(pick?.options ?? []).map((o) => o.value)).toEqual(["2024", "2023", "2022"]);
+    expect(pick?.querySelector("option[selected]")?.getAttribute("value")).toBe("2024");
+    // Every year is drawn into the page, so choosing one fetches nothing.
+    const panels = all(pane, "[data-cal-panel]");
+    expect(panels.map((p) => p.getAttribute("data-cal-panel"))).toEqual(["2024", "2023", "2022"]);
+    expect(panels.filter((p) => !p.hasAttribute("hidden"))).toHaveLength(1);
+  });
+
+  it("has nothing to pick between for an account with one year of calendar", () => {
+    const one: Report = { ...EMPTY, finished_at: "2024-12-31T10:00:00Z", calendar: [{ date: "2024-03-01", count: 4 }] };
+    const pane = render("calendar", one, "table");
+    expect(pane.querySelector("select[data-cal-years]")).toBeNull();
+    expect(all(pane, "[data-cal-panel]")).toHaveLength(1);
+  });
+
   it("names who the count is for, since GitHub answers it differently by who asks", () => {
     const said = render("calendar", FULL, "table").querySelector("header p")?.textContent ?? "";
     expect(said).toContain("depends on who asks");

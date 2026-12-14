@@ -31,7 +31,7 @@ import { allowanceView, outOfScans, ranOut, ranOutNote, watchAllowance } from ".
 import type { AllowanceState, AllowanceWatch } from "./allowance";
 import { avatarSrc, clock, duration, escapeHtml, num, when } from "./format";
 import { renderMarkdown } from "./markdown";
-import { wireCharts } from "./charts";
+import { wireCharts, wireYearPicker } from "./charts";
 import { cleanRepoName, isRepoName, isUsername, scanInSteps } from "./scan";
 import { claimDone, claimOffer, claimSteps } from "./claim";
 import type { ClaimIssued } from "./claim";
@@ -1142,7 +1142,7 @@ function mountDossier(report: Report): void {
           </div>
         </div>
       </div>
-      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[44rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
+      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
       <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </header>
 
@@ -1719,6 +1719,9 @@ async function showEarlierScans(login: string, current: number): Promise<void> {
   if (!box || !state.stored) return;
   box.innerHTML = earlierScans(login, current, held);
   box.hidden = box.innerHTML === "";
+  // The readings are a calendar with a year to choose, and they are in the
+  // report's header rather than in the pane the charts are wired in.
+  wireYearPicker(box);
 }
 
 /**

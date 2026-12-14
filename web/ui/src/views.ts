@@ -20,6 +20,7 @@ import {
   starTimeline,
   weekdays,
   yearly,
+  yearPicker,
 } from "./charts";
 import { REPO_NAME } from "./scan";
 import type {
@@ -1735,13 +1736,10 @@ export function calendarYearGrids(r: Report): string {
   const grids = calendarGrids(r);
   if (grids.length === 0) return "";
   const asOf = instant(r.finished_at) ?? Date.now();
-  const years = grids
-    .map(
-      (g, i) =>
-        `<button type="button" class="cal-year${i === 0 ? " cal-year-on" : ""}" data-cal-year="${g.year}"
-           aria-pressed="${i === 0}">${g.year}</button>`,
-    )
-    .join("");
+  // One control and not a button for every year. An account that has been
+  // on GitHub since 2013 put fourteen of them down the side of the grid,
+  // taller than the grid itself and read before it.
+  const years = yearPicker(grids.map((g) => g.year));
   const panels = grids
     .map(
       (g, i) => `<div class="cal-panel" data-cal-panel="${g.year}"${i === 0 ? "" : " hidden"}>
@@ -1751,9 +1749,9 @@ export function calendarYearGrids(r: Report): string {
       </div>`,
     )
     .join("");
-  return `<div class="cal-wrap mt-4 flex flex-col gap-4 sm:flex-row sm:items-start">
+  return `<div class="cal-wrap mt-4 flex flex-col gap-3 sm:flex-row-reverse sm:items-start sm:justify-end sm:gap-5">
+      ${years}
       <div class="min-w-0 flex-1">${panels}</div>
-      <div class="flex shrink-0 flex-wrap gap-1 sm:flex-col">${years}</div>
     </div>
     <div class="mt-2 mb-8 flex flex-wrap items-center gap-1.5 text-xs text-ink-soft">
       <span>Less</span>

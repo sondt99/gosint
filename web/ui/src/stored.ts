@@ -9,7 +9,7 @@
 // module needs from the page it is handed, and what touches the document says
 // so in its name.
 
-import { DAY_BOX, longDay, spanOfWeeks } from "./charts";
+import { DAY_BOX, longDay, yearOfWeeks, yearPicker } from "./charts";
 import { escapeHtml, instant, num, timeOfDay, when } from "./format";
 import { isUsername } from "./scan";
 import type { PublishedProfile, StoredScan, StoredScanInfo, StoredScanList } from "./types";
@@ -150,7 +150,7 @@ export function earlierScans(login: string, current: number, held: StoredScanLis
       it stood on its own date, so opening two of them is how this deployment shows what changed.
       A square opens the newest reading of its day. ${cap}
     </p>
-    <div class="mt-3 overflow-x-auto pb-1">${readingSpan(days, current, href)}</div>
+    ${readingYears(days, current, href)}
     ${readingsOfDay(days, current, href)}`;
 }
 
@@ -185,30 +185,7 @@ function takenAt(scan: StoredScanInfo): number | null {
 }
 
 /**
- * The window the calendar draws: the weeks the readings fall in.
- *
- * Not a calendar year. The store keeps thirty readings of an account and
- * three a day, so a year of squares would be a year of empty ones with a
- * fortnight of readings at the end of it, and the end is the part that was
- * off the screen. The window is the readings' own span, widened to eight
- * weeks when they are closer together than that, so a day is still a square
- * in a calendar and not a lone mark on a line.
- */
-const MIN_WEEKS = 8;
-
-function readingWindow(days: Map<string, StoredScanInfo[]>): { from: Date; to: Date } {
-  const dates = [...days.keys()].sort();
-  const first = dates[0] ?? "";
-  const last = dates[dates.length - 1] ?? first;
-  const to = new Date(`${last}T00:00:00Z`);
-  const from = new Date(`${first}T00:00:00Z`);
-  const least = new Date(to);
-  least.setUTCDate(least.getUTCDate() - (MIN_WEEKS * 7 - 1));
-  return { from: from < least ? from : least, to };
-}
-
-/**
- * The readings kept, a square to the day.
+ * The readings kept, a square to the day, a grid to the year.
  *
  * This was a list, and a list is the wrong shape for it: thirty readings are
  * thirty rows of a date and nothing else, a column of dates taller than the
@@ -216,15 +193,51 @@ function readingWindow(days: Map<string, StoredScanInfo[]>): { from: Date; to: D
  * of a paragraph, and it says the thing a list never did, which is how often
  * this account is read and how far apart the readings are.
  *
+ * A whole year of it, drawn the way the contribution calendar below is
+ * drawn, and not the weeks the readings happen to fall in. A window that
+ * fits its own data has no scale: a fortnight of readings and a year of them
+ * are the same picture, and a reader cannot see which they are looking at
+ * without reading the months. A year is a size everybody already knows.
+ *
  * A day with readings is a link to the newest of them. The rest of that day
  * are a list under the calendar once a reader is on one of them, which is
  * the only moment they are worth the room.
  */
-function readingSpan(days: Map<string, StoredScanInfo[]>, current: number, href: string | null): string {
-  const kept = [...days.values()].reduce((n, day) => n + day.length, 0);
-  const { from, to } = readingWindow(days);
-  const label = `${num(kept)} ${kept === 1 ? "reading" : "readings"} kept, one square per day`;
-  return spanOfWeeks(from, to, label, (date, at, x, y) => {
+function readingYears(days: Map<string, StoredScanInfo[]>, current: number, href: string | null): string {
+  const years = [...new Set([...days.keys()].map((date) => Number(date.slice(0, 4))))]
+    .filter((year) => Number.isFinite(year))
+    .sort((a, b) => b - a);
+  // The year the reader is on is the one that opens, not the newest kept:
+  // the calendar is an index of the page it is on.
+  const here = [...days].find(([, day]) => day.some((scan) => scan.id === current));
+  const open = here ? Number(here[0].slice(0, 4)) : (years[0] ?? 0);
+  const shown = years.includes(open) ? open : (years[0] ?? 0);
+  const grids = years
+    .map(
+      (year) => `<div class="cal-panel" data-cal-panel="${year}"${year === shown ? "" : " hidden"}>
+        <div class="overflow-x-auto pb-1">${readingYear(year, days, current, href)}</div>
+      </div>`,
+    )
+    .join("");
+  // The picker sits above the calendar and not beside it: a year of squares
+  // is as wide as this column goes, and a control beside it took the width
+  // of December with it.
+  const pick = yearPicker(years, shown);
+  return `<div class="cal-wrap mt-3">
+      ${pick ? `<div class="mb-2">${pick}</div>` : ""}
+      ${grids}
+    </div>`;
+}
+
+function readingYear(
+  year: number,
+  days: Map<string, StoredScanInfo[]>,
+  current: number,
+  href: string | null,
+): string {
+  const kept = [...days].filter(([date]) => date.startsWith(`${year}-`)).reduce((n, [, day]) => n + day.length, 0);
+  const label = `${num(kept)} ${kept === 1 ? "reading" : "readings"} kept in ${year}, one square per day`;
+  return yearOfWeeks(year, label, (date, at, x, y) => {
     const box = `x="${x}" y="${y}" width="${DAY_BOX}" height="${DAY_BOX}" rx="2"`;
     const day = days.get(date);
     const newest = day?.[0];

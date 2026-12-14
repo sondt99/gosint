@@ -765,24 +765,7 @@ export function wireCharts(root: HTMLElement): void {
   });
   root.addEventListener("focusout", hide);
 
-  // The calendar's year buttons. Every year is already drawn into the page,
-  // so this only moves which one is on screen: there is nothing to fetch and
-  // a reader who saves the page keeps all of it.
-  root.addEventListener("click", (event) => {
-    const button = event.target instanceof HTMLElement ? event.target.closest<HTMLElement>("[data-cal-year]") : null;
-    if (!button) return;
-    const wrap = button.closest(".cal-wrap");
-    if (!wrap) return;
-    const year = button.dataset["calYear"] ?? "";
-    for (const other of wrap.querySelectorAll<HTMLElement>("[data-cal-year]")) {
-      const on = other === button;
-      other.classList.toggle("cal-year-on", on);
-      other.setAttribute("aria-pressed", String(on));
-    }
-    for (const panel of wrap.querySelectorAll<HTMLElement>("[data-cal-panel]")) {
-      panel.hidden = panel.dataset["calPanel"] !== year;
-    }
-  });
+  wireYearPicker(root);
 
   // The rhythm grid has 168 cells. As 168 tab stops they would sit between
   // the reader and the rest of the page, so the grid is one stop and the
@@ -800,6 +783,49 @@ export function wireCharts(root: HTMLElement): void {
     cells[next]?.focus();
   });
   window.addEventListener("scroll", hide, { passive: true });
+}
+
+/**
+ * The years a calendar holds, as one control to choose between them.
+ *
+ * A select and not a row of buttons: the list is as long as the account is
+ * old, it is furniture rather than content, and a native control is the one
+ * thing that is a picker on a phone, a picker to a screen reader and a
+ * picker to a keyboard without any of it being written here. Nothing when
+ * there is only one year, because then there is nothing to choose.
+ */
+export function yearPicker(years: readonly number[], shown = years[0] ?? 0): string {
+  if (years.length < 2) return "";
+  const options = years
+    .map((year) => `<option value="${year}"${year === shown ? " selected" : ""}>${year}</option>`)
+    .join("");
+  return `<label class="shrink-0 text-sm text-ink-soft">
+    <span class="sr-only">Year to show</span>
+    <select class="cal-pick" data-cal-years>${options}</select>
+  </label>`;
+}
+
+/**
+ * The year a calendar is showing, chosen from a list of them.
+ *
+ * Every year is already drawn into the page, so this only moves which one is
+ * on screen: there is nothing to fetch, and a reader who saves the page
+ * keeps all of it.
+ *
+ * Wired on its own, and not only inside wireCharts, because the readings a
+ * deployment keeps of an account are a calendar in the report's header,
+ * which is not the pane the charts live in.
+ */
+export function wireYearPicker(root: HTMLElement): void {
+  root.addEventListener("change", (event) => {
+    const pick = event.target;
+    if (!(pick instanceof HTMLSelectElement) || !pick.hasAttribute("data-cal-years")) return;
+    const wrap = pick.closest(".cal-wrap");
+    if (!wrap) return;
+    for (const panel of wrap.querySelectorAll<HTMLElement>("[data-cal-panel]")) {
+      panel.hidden = panel.dataset["calPanel"] !== pick.value;
+    }
+  });
 }
 
 /* ------------------------------------------- the calendar, day by day --- */

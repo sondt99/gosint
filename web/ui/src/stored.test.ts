@@ -391,23 +391,37 @@ describe("the readings kept of an account", () => {
     expect(html).toMatch(/data-l="2"/);
   });
 
-  it("draws one calendar, over the weeks the readings themselves fall in", () => {
-    // Two readings nine weeks apart, so the window is the span and not the
-    // eight weeks a closer pair would be widened to.
-    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2025-12-30T09:00:00Z" })]));
+  it("draws a whole year, so two readings a week apart are not the same picture as two a year apart", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-02T09:00:00Z" })]));
     expect((html.match(/<svg/g) ?? []).length).toBe(1);
-    // It reaches back to the older reading's month and forward to the newer.
-    expect(html).toContain(">Dec<");
-    expect(html).toContain(">Mar<");
-    expect(html).toContain('aria-label="1 reading on Tuesday, 30 Dec 2025"');
+    for (const month of ["Jan", "Mar", "Jun", "Sep", "Dec"]) expect(html).toContain(`>${month}<`);
+    expect(html).toContain("2 readings kept in 2026, one square per day");
   });
 
-  it("widens a window shorter than eight weeks, so a day is a square in a calendar", () => {
-    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2026-03-02T09:00:00Z" })]));
-    // Two days apart, drawn over the eight weeks ending on the newest.
-    expect(html).toContain(">Jan<");
-    expect(html).toContain(">Feb<");
-    expect(html).toContain(">Mar<");
+  it("draws a grid for every year the readings fall in, behind one picker", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8, finished_at: "2025-12-30T09:00:00Z" })]));
+    expect((html.match(/<svg/g) ?? []).length).toBe(2);
+    expect(html).toContain("<select class=\"cal-pick\" data-cal-years>");
+    expect(html).toContain('<option value="2026" selected>2026</option>');
+    expect(html).toContain('<option value="2025">2025</option>');
+    expect(html).toContain('aria-label="1 reading on Tuesday, 30 Dec 2025"');
+    // A year is written as a year and never as 2,026.
+    expect(html).not.toContain("2,026");
+  });
+
+  // The calendar is an index of the page it is on, so it opens on the year
+  // of the reading being read and not on the newest one kept.
+  it("opens on the year of the reading on the screen", () => {
+    const html = earlierScans("octocat", 8, held([reading(), reading({ id: 8, finished_at: "2025-12-30T09:00:00Z" })]));
+    expect(html).toContain('<option value="2025" selected>2025</option>');
+    expect(html).toContain('<div class="cal-panel" data-cal-panel="2025">');
+    expect(html).toContain('<div class="cal-panel" data-cal-panel="2026" hidden>');
+  });
+
+  it("has nothing to pick between when every reading is of one year", () => {
+    const html = earlierScans("octocat", 9, held([reading(), reading({ id: 8 })]));
+    expect(html).not.toContain("data-cal-years");
+    expect((html.match(/<svg/g) ?? []).length).toBe(1);
   });
 
   it("names a day by how many readings it holds, so the calendar can be read without colour", () => {
