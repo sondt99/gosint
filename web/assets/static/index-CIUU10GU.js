@@ -189,7 +189,7 @@
        <button id="restart-top" type="button" class="btn sm:hidden">New scan</button>`:`<span class="text-ink-soft">${It()}</span>${Gt()}${Dt(xe())}`;return`<div class="flex min-h-9 items-center justify-between gap-4 text-sm">
     ${ia()}
     <div class="flex items-center gap-2 sm:gap-3">${n}</div>
-  </div>`}function la(e){e.preventDefault(),window.history.replaceState(null,"","/"),window.location.reload()}function gn(e="74rem"){return`<footer class="border-t border-rule-soft py-6 text-sm text-ink-soft">
+  </div>`}function la(e){e.preventDefault(),window.history.replaceState(null,"","/"),window.location.reload()}function gn(e="74rem"){return`<footer class="band mt-16 py-7 text-sm text-ink-soft">
     <div class="gutter mx-auto w-full ${e==="104rem"?"max-w-[104rem]":"max-w-[74rem]"}">
       <p class="max-w-[46rem] leading-relaxed">
         gosint reads what GitHub already publishes, says where every fact came from, and records what
@@ -244,9 +244,9 @@
           <button type="submit" class="btn justify-self-start px-5">Read history</button>
         </form>
       </section>`:"";be.innerHTML=`<div class="flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-4 pt-4">${Re(!1)}</header>
+    <header class="band gutter pb-4 pt-4">${Re(!1)}</header>
     <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-16 pt-12 sm:justify-center sm:pt-10">
-      <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
+      <div class="sheet flex flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
       <div class="min-w-0 flex-1">
       <p class="lede">
         Name a GitHub account and read what it has left in public: its repositories, the
@@ -299,7 +299,7 @@
     ${e.length>s.length?`<p class="mt-2 text-xs leading-relaxed text-ink-soft">${p(e.length-s.length)} older ${e.length-s.length===1?"scan is":"scans are"} also stored. <code class="data">gosint runs</code> lists them all.</p>`:""}
     <p id="stored-error" class="mt-2 hidden text-sm text-alert" role="alert"></p>`,n.hidden=!1;for(const t of n.querySelectorAll("[data-run]"))t.addEventListener("click",()=>void fa(Number(t.dataset.run),t))}async function fa(e,n){n.disabled=!0;try{const s=await Gn(e);u.report=s,u.target=s.target,u.ranHere=!1,u.error=null,history.replaceState(null,"","/"),ye(s),ae()}catch(s){n.disabled=!1;const t=g("stored-error");t&&(t.textContent=`Could not open that scan: ${s instanceof Error?s.message:String(s)}.`,t.classList.remove("hidden"))}}function pa(e){const n=Jn(e.profile?.avatar_url);return n?`<img data-avatar src="${h(n)}" alt="" width="56" height="56" loading="lazy" decoding="async"
     class="size-12 shrink-0 rounded-full border border-rule-soft bg-paper-sunk object-cover sm:size-14">`:""}function ga(){const e=be.querySelector("img[data-avatar]");e&&(e.addEventListener("error",()=>e.remove()),e.complete&&e.naturalWidth===0&&e.remove())}function Ze(e){return`<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${h(e)}`}function Se(e){const n=He(e);n&&window.location.pathname!==n&&window.history.pushState(null,"",n)}async function wa(){const e=g("copy-link");if(!e)return;const n=He(u.report?.target??u.target),s=n?new URL(n,window.location.origin).href:window.location.href,t=o=>{e.textContent=o,window.setTimeout(()=>{e.textContent="Copy link"},1800)};try{await navigator.clipboard.writeText(s),t("Copied")}catch{t("Press ctrl C");const o=document.createElement("input");o.value=s,o.setAttribute("readonly",""),o.className="fixed left-0 top-0 opacity-0",document.body.append(o),o.select(),window.setTimeout(()=>o.remove(),12e3)}}function Ie(){g("home")?.addEventListener("click",la),g("theme")?.addEventListener("click",ba)}function ba(){const e=g("theme");if(!e)return;const n=un(xe());oa(n),fn(document,n);const s=hn(n);e.innerHTML=mn(n),e.setAttribute("aria-label",s),e.title=s}function _e(e){const{heading:n,note:s,sweep:t}=e;be.innerHTML=`<div class="flex min-h-dvh flex-col">
-    <header class="gutter pt-4">${Re(!1)}</header>
+    <header class="band gutter pb-4 pt-4">${Re(!1)}</header>
     <main class="gutter mx-auto w-full max-w-[74rem] flex-1 pb-16 pt-10">
       <h1 class="text-4xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-5xl">
         ${n}
@@ -336,7 +336,7 @@
              ${r.map(l=>`<dt class="text-ink-soft">${h(l.bucket)}</dt><dd class="data text-right">${p(l.remaining)}</dd>`).join("")}
            </dl>
          </div>`:"";be.innerHTML=`<div class="lift flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-5 pt-4">
+    <header class="band gutter pb-7 pt-4">
       ${Re(!0)}
       <div class="masthead mt-6">
         <div class="flex min-w-0 items-start gap-4">
@@ -346,7 +346,6 @@
               ${xa(e.target)}
             </h1>
             ${t?`<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${h(t)}</p>`:""}
-            <div id="ran-out" hidden></div>
           </div>
         </div>
         <div>
@@ -362,9 +361,18 @@
           </div>
         </div>
       </div>
-      ${u.stored?'<section id="earlier" class="mt-7 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>':""}
-      <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </header>
+
+    <!-- What the scan has to say about itself: the parts it could not read,
+         the other readings kept of this account, and anything a download
+         failed at. On the paper, because it is the scan talking and not the
+         furniture, and because the calendar below is drawn in the page's own
+         ink and would not survive being laid on the band. -->
+    <div class="gutter pt-6">
+      <div id="ran-out" hidden></div>
+      ${u.stored?'<section id="earlier" class="mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>':""}
+      <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
+    </div>
 
     <details id="index" class="index gutter sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
       <summary>
@@ -390,7 +398,7 @@
            ${c>8?`<input id="filter" type="search" class="field w-full text-sm sm:w-64" placeholder="Filter ${p(c)} rows" aria-label="Filter rows in this section">`:""}
            ${r.csv&&i>0?'<button id="dl-table" type="button" class="btn">Download table</button>':""}
          </div>`:"",m=d.indexOf("</header>");t.innerHTML=m>0&&l?`${d.slice(0,m+9)}${l}${d.slice(m+9)}`:d,t.insertAdjacentHTML("beforeend",'<p id="no-match" class="mark mark-blocked mt-2 hidden py-0.5 text-[0.9375rem] text-ink-soft">No row in this section matches that filter.</p>');for(const k of document.querySelectorAll("[data-section]"))k.setAttribute("aria-current",String(k.dataset.section===e));const w=g("index-title");w&&(w.textContent=r.title);const f=g("index-count");f&&(f.textContent=i?p(i):""),g("index")?.removeAttribute("open");const y=g("filter");y?.addEventListener("input",()=>jt(y.value)),y&&o&&(y.value=o,jt(o)),g("dl-table")?.addEventListener("click",k=>void vn(k.currentTarget,"csv",r.csv));const S=e==="summary"?window.location.pathname:`#${e}`;(window.location.hash?window.location.hash:window.location.pathname)!==S&&history.pushState(null,"",S),n&&(t.focus({preventScroll:!0}),t.scrollIntoView({block:"start"}))}function jt(e){const n=e.trim().toLowerCase();let s=0;const t=document.querySelectorAll("#pane [data-row]");for(const o of t){const a=!n||(o.textContent??"").toLowerCase().includes(n);o.hidden=!a,a&&s++}g("no-match")?.classList.toggle("hidden",s>0||t.length===0)}async function vn(e,n,s){const t=u.report,o=g("dl-error");if(!t)return;const a=e.textContent??"";e.disabled=!0,e.textContent="Preparing file",o?.classList.add("hidden");try{await Yn(t,n,s)}catch(r){o&&(o.textContent=`Could not build that file: ${r instanceof Error?r.message:String(r)}. Download data still works, since it needs no server.`,o.classList.remove("hidden"))}finally{e.disabled=!1,e.textContent=a}}function _a(){const e=u.report?.target??u.target;Q(e)&&$n(e,Ee().token,!0)}function Te(){Ce="",u.error=null,u.target="",u.history=null,u.stored=null,u.missing="",u.report=null,history.replaceState(null,"","/"),z()}async function Ta(){const e=g("repo"),n=g("repo-author"),s=g("repo-help"),t=ns(e?.value??""),o=(n?.value??"").trim().replace(/^@/,""),a=(m,w)=>{s&&(s.textContent=m),w?.focus()};if(!t)return a("Type the repository to read, as owner/name.",e);if(!ts(t))return a("A repository is written owner/name, the way it appears in its address on GitHub.",e);if(o&&!Q(o))return a("A GitHub username has only letters, digits and single hyphens, and is at most 39 characters. Leave it empty to read every author.",n);const r=g("pat")?.value.trim()??"",i=g("remember")?.checked??!1;me()&&Ut(r,i),u.repo=t,u.repoAuthor=o,u.error=null,u.errorFrom="repo",u.report=null,u.stored=null,u.missing="";const d=Date.now(),c=m=>`Reading the commits of ${t}${o?` by ${o}`:""}, a hundred at a time. There is no progress to show until it returns. ${tt(m)} so far.`;_e({heading:h(t),note:c(0),sweep:!0}),U=window.setInterval(()=>{const m=g("scan-status");m&&(m.textContent=c(Math.round((Date.now()-d)/1e3)))},1e3);const l=new AbortController;W=()=>l.abort();try{const m=await Dn(t,o,r,l.signal);u.history=m,history.replaceState(null,"","/"),Ea(m)}catch(m){window.clearInterval(U),u.error=m instanceof G?null:m instanceof Error?m.message:String(m),z()}finally{window.clearInterval(U),W=null,ft()}}function Ca(e){return(e.warnings??[]).filter(n=>Le(n)==="gap").length}function Ea(e){window.clearInterval(U),document.title=`${e.repo} | gosint`,ut(!1);const n=Ca(e),s=Bt(e.started_at,e.finished_at);be.innerHTML=`<div class="lift flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-5 pt-4">
+    <header class="band gutter pb-7 pt-4">
       ${Re(!0)}
       <div class="mt-6 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div class="min-w-0">

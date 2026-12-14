@@ -227,7 +227,7 @@ function goHome(event: Event): void {
  * reading for.
  */
 function pageFoot(width: "74rem" | "104rem" = "74rem"): string {
-  return `<footer class="border-t border-rule-soft py-6 text-sm text-ink-soft">
+  return `<footer class="band mt-16 py-7 text-sm text-ink-soft">
     <div class="gutter mx-auto w-full ${width === "104rem" ? "max-w-[104rem]" : "max-w-[74rem]"}">
       <p class="max-w-[46rem] leading-relaxed">
         gosint reads what GitHub already publishes, says where every fact came from, and records what
@@ -344,9 +344,9 @@ function mountCover(): void {
   //     date, which in 21rem is four things truncated to nothing, and it is
   //     not part of the public furniture beside it either.
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-4 pt-4">${topBar(false)}</header>
+    <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
     <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-16 pt-12 sm:justify-center sm:pt-10">
-      <div class="flex w-full flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
+      <div class="sheet flex flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
       <div class="min-w-0 flex-1">
       <p class="lede">
         Name a GitHub account and read what it has left in public: its repositories, the
@@ -858,7 +858,7 @@ function switchTheme(): void {
 function mountScanning(opts: { heading: string; note: string; sweep: boolean }): void {
   const { heading, note, sweep } = opts;
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
-    <header class="gutter pt-4">${topBar(false)}</header>
+    <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
     <main class="gutter mx-auto w-full max-w-[74rem] flex-1 pb-16 pt-10">
       <h1 class="text-4xl font-semibold leading-none tracking-[-0.03em] [overflow-wrap:anywhere] sm:text-5xl">
         ${heading}
@@ -1116,7 +1116,7 @@ function mountDossier(report: Report): void {
       : "";
 
   root.innerHTML = `<div class="lift flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-5 pt-4">
+    <header class="band gutter pb-7 pt-4">
       ${topBar(true)}
       <div class="masthead mt-6">
         <div class="flex min-w-0 items-start gap-4">
@@ -1126,7 +1126,6 @@ function mountDossier(report: Report): void {
               ${subjectName(report.target)}
             </h1>
             ${name ? `<p class="mt-2.5 text-sm leading-relaxed text-ink-soft">${escapeHtml(name)}</p>` : ""}
-            <div id="ran-out" hidden></div>
           </div>
         </div>
         <div>
@@ -1142,9 +1141,18 @@ function mountDossier(report: Report): void {
           </div>
         </div>
       </div>
-      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
-      <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </header>
+
+    <!-- What the scan has to say about itself: the parts it could not read,
+         the other readings kept of this account, and anything a download
+         failed at. On the paper, because it is the scan talking and not the
+         furniture, and because the calendar below is drawn in the page's own
+         ink and would not survive being laid on the band. -->
+    <div class="gutter pt-6">
+      <div id="ran-out" hidden></div>
+      ${state.stored ? `<section id="earlier" class="mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
+      <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
+    </div>
 
     <details id="index" class="index gutter sticky top-0 z-20 border-b border-rule bg-paper lg:hidden">
       <summary>
@@ -1422,7 +1430,7 @@ function mountHistory(read: RepoHistory): void {
   const took = duration(read.started_at, read.finished_at);
 
   root.innerHTML = `<div class="lift flex min-h-dvh flex-col">
-    <header class="gutter border-b border-rule pb-5 pt-4">
+    <header class="band gutter pb-7 pt-4">
       ${topBar(true)}
       <div class="mt-6 flex flex-wrap items-end justify-between gap-x-10 gap-y-5">
         <div class="min-w-0">

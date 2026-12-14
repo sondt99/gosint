@@ -16,14 +16,32 @@
    comes from size and weight instead. ink-faint exists only for large
    decorative glyphs and for rules, where 3:1 is the bar. */
 @theme {
-  --color-paper: #e9ebee;
-  --color-paper-raised: #f3f4f6;
-  --color-paper-sunk: #dfe2e7;
-  --color-ink: #15181f;
-  --color-ink-soft: #545b6b;
-  --color-ink-faint: #767d8c;
-  --color-rule: #c0c5cf;
-  --color-rule-soft: #d4d8df;
+  --color-paper: #e5e8ed;
+  --color-paper-raised: #ffffff;
+  --color-paper-sunk: #d7dbe3;
+  --color-ink: #0f131a;
+  --color-ink-soft: #4d5564;
+  --color-ink-faint: #6b7383;
+  --color-rule: #b9c0cb;
+  --color-rule-soft: #d3d8e0;
+
+  /* The band: the furniture of every screen, inked. What the tool is, what
+     account is being read, and the controls over it sit on this; what a scan
+     found sits on paper below it. It is one slab and not a gradient, a
+     shadow or a tint, because it is doing one job: saying where the page
+     stops being about the reader and starts being about the account.
+
+     It is a surface of its own and not the dark theme's paper. The dark
+     theme has its own value for it, darker than its page, so that the band
+     reads as the same thing in both. */
+  --color-band: #141922;
+  --color-band-raised: #212834;
+  --color-band-ink: #f2f4f8;
+  --color-band-ink-soft: #a8b1c1;
+  --color-band-ink-faint: #7b8597;
+  --color-band-rule: #434c5c;
+  --color-band-rule-soft: #2f3745;
+  --color-band-signal: #8aa6ff;
 
   --color-signal: #1b4fd8;
   --color-alert: #a62f23;
@@ -45,9 +63,17 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-paper: #15171c;
-    --color-paper-raised: #1c1f26;
-    --color-paper-sunk: #101216;
+    --color-paper: #14171c;
+    --color-paper-raised: #1d222a;
+    --color-paper-sunk: #0e1013;
+    --color-band: #0b0d11;
+    --color-band-raised: #181d25;
+    --color-band-ink: #e4e7ec;
+    --color-band-ink-soft: #9aa2b1;
+    --color-band-ink-faint: #6d7585;
+    --color-band-rule: #2f3744;
+    --color-band-rule-soft: #1e232c;
+    --color-band-signal: #8aa6ff;
     --color-ink: #e4e7ec;
     --color-ink-soft: #9aa2b1;
     --color-ink-faint: #6d7585;
@@ -83,9 +109,17 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-paper: #15171c;
-  --color-paper-raised: #1c1f26;
-  --color-paper-sunk: #101216;
+  --color-paper: #14171c;
+  --color-paper-raised: #1d222a;
+  --color-paper-sunk: #0e1013;
+  --color-band: #0b0d11;
+  --color-band-raised: #181d25;
+  --color-band-ink: #e4e7ec;
+  --color-band-ink-soft: #9aa2b1;
+  --color-band-ink-faint: #6d7585;
+  --color-band-rule: #2f3744;
+  --color-band-rule-soft: #1e232c;
+  --color-band-signal: #8aa6ff;
   --color-ink: #e4e7ec;
   --color-ink-soft: #9aa2b1;
   --color-ink-faint: #6d7585;
@@ -289,6 +323,29 @@
     }
   }
 
+  /* The furniture of a screen, inked.
+     Everything inside it is drawn from the same tokens as the rest of the
+     page, so the band sets those tokens to its own values rather than
+     restating every rule, button and label in a dark key. One block here,
+     and a button in the band is the band's button.
+
+     The page's own surfaces are remapped too: a button's face is the band's
+     raised tone, and a primary button, which is ink on paper, comes out the
+     other way round, which is what it should be on a dark slab. */
+  .band {
+    background: var(--color-band);
+    color: var(--color-band-ink);
+    --color-paper: var(--color-band);
+    --color-paper-raised: var(--color-band-raised);
+    --color-paper-sunk: var(--color-band);
+    --color-ink: var(--color-band-ink);
+    --color-ink-soft: var(--color-band-ink-soft);
+    --color-ink-faint: var(--color-band-ink-faint);
+    --color-rule: var(--color-band-rule);
+    --color-rule-soft: var(--color-band-rule-soft);
+    --color-signal: var(--color-band-signal);
+  }
+
   /* The report itself, as a sheet laid on the page.
      The three surfaces have been in the palette from the start and only the
      palest of them was ever used. The chrome around the report, its header,
@@ -297,13 +354,22 @@
      and no rounded corner: it is a document and not a card, and the only
      thing separating it from the page is the thing that separates two sheets
      of paper, which is an edge. */
-  /* Only where there is something beside it. On a phone the report is the
-     whole width of the screen with no chrome alongside, so a border and a
-     tone of its own would separate it from nothing and take two gutters of
-     reading width to do it. */
+  /* On a phone the sheet is the screen: it runs out through the page's
+     gutters to both edges and takes them on as its own padding, so the paper
+     is edge to edge and the text sits exactly where it sat before there was
+     a sheet. */
+  .sheet {
+    background: var(--color-paper-raised);
+    margin-left: calc(max(1.25rem, env(safe-area-inset-left)) * -1);
+    margin-right: calc(max(1.25rem, env(safe-area-inset-right)) * -1);
+    padding: 1.5rem max(1.25rem, env(safe-area-inset-left)) 2rem;
+  }
+  /* Wide enough to show the desk around it, so it becomes a sheet laid on
+     one: an edge, a margin of its own, and the page's gutter back outside. */
   @media (min-width: 40rem) {
     .sheet {
-      background: var(--color-paper-raised);
+      margin-left: 0;
+      margin-right: 0;
       border: 1px solid var(--color-rule-soft);
       padding: 1.75rem 2rem 2.5rem;
     }
