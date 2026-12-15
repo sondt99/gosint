@@ -347,11 +347,15 @@ function mountCover(): void {
     <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
     <main class="lift flex-1 pb-20">
       <section class="gutter mx-auto w-full max-w-[74rem] pb-10 pt-12 sm:pt-16">
-        <h1 class="display max-w-[20ch] text-[2.125rem] leading-[1.08] sm:text-[3rem]">
+        <h1 class="display max-w-[20ch] text-[2.125rem] leading-[1.06] sm:text-[3rem] lg:text-[3.5rem]">
           Name a GitHub account and read what it has left in public.
         </h1>
 
-        <form id="cover-form" class="mt-9 max-w-[52rem] sm:mt-12" novalidate>
+        <!-- Wide, because the line you write on is a line of the register
+             underneath it and not a form field in a box; stopped short of
+             the register's own width so the button that runs it stays
+             inside a reach of what you just typed. -->
+        <form id="cover-form" class="mt-9 max-w-[64rem] sm:mt-12" novalidate>
           <label for="target" class="sr-only">GitHub username</label>
           <div class="ask">
             <span aria-hidden="true" class="ask-at">@</span>

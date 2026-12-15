@@ -1369,7 +1369,7 @@ function emails(r: Report, layout: Layout): string {
   const held = privacy.length
     ? `<details class="fold mt-6">
         <summary>${num(privacy.length)} ${privacy.length === 1 ? "privacy address" : "privacy addresses"}</summary>
-        <p class="mt-3 text-[0.9375rem] leading-relaxed text-ink-soft">
+        <p class="mt-3 max-w-[62rem] text-[0.9375rem] leading-relaxed text-ink-soft">
           GitHub's own, and they reach nobody. Each carries the account's permanent number, which is
           what follows an account through a change of username.
         </p>
@@ -2026,7 +2026,7 @@ function codeMentions(r: Report, layout: Layout): string {
           .map(
             (group) => `<section class="mb-9">
               <h3 class="mb-2 display text-[1.0625rem]">${escapeHtml(group.title)} <span class="data text-sm font-normal text-ink-soft">${num(group.rows.length)}</span></h3>
-              <p class="mb-3 text-sm leading-relaxed text-ink-soft">${escapeHtml(group.note)}</p>
+              <p class="mb-3 max-w-[62rem] text-sm leading-relaxed text-ink-soft">${escapeHtml(group.note)}</p>
               ${ledger(
                 [
                   { label: "File", role: "title" },
@@ -2083,7 +2083,7 @@ function remarkGroups(warnings: readonly Warning[]): string {
     .map(
       (group) => `<section class="mb-9">
           <h3 class="display text-[1.0625rem]">${group.title} <span class="data text-sm font-normal text-ink-soft">${num(group.items.length)}</span></h3>
-          <p class="mt-1 mb-4 text-sm leading-relaxed text-ink-soft">${group.meaning}</p>
+          <p class="mt-1 mb-4 max-w-[62rem] text-sm leading-relaxed text-ink-soft">${group.meaning}</p>
           <ul class="space-y-4">${group.items
             .map(
               (w) => `<li class="${group.mark}" data-row>
@@ -2201,7 +2201,7 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
   if (authors.length) {
     parts.push(
       `<h3 class="mb-2 display text-[1.0625rem]">Who committed</h3>
-       <p class="mb-3 text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
+       <p class="mb-3 max-w-[62rem] text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
       ledger(
         [
           { label: "Author", role: "title" },
