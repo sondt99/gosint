@@ -306,21 +306,23 @@
     <p id="stored-error" class="mt-2 hidden text-sm text-alert" role="alert"></p>`,n.hidden=!1;for(const t of n.querySelectorAll("[data-run]"))t.addEventListener("click",()=>void ga(Number(t.dataset.run),t))}async function ga(e,n){n.disabled=!0;try{const s=await On(e);u.report=s,u.target=s.target,u.ranHere=!1,u.error=null,history.replaceState(null,"","/"),be(s),oe()}catch(s){n.disabled=!1;const t=g("stored-error");t&&(t.textContent=`Could not open that scan: ${s instanceof Error?s.message:String(s)}.`,t.classList.remove("hidden"))}}function wa(e){const n=Vn(e.profile?.avatar_url);return n?`<img data-avatar src="${h(n)}" alt="" width="56" height="56" loading="lazy" decoding="async"
     class="size-12 shrink-0 rounded-full border border-rule-soft bg-paper-sunk object-cover sm:size-14">`:""}function ba(){const e=we.querySelector("img[data-avatar]");e&&(e.addEventListener("error",()=>e.remove()),e.complete&&e.naturalWidth===0&&e.remove())}function Ze(e){return`<span aria-hidden="true" class="font-mono font-normal text-ink-faint">@</span>${h(e)}`}function Se(e){const n=ge(e);n&&window.location.pathname!==n&&window.history.pushState(null,"",n)}async function ya(){const e=g("copy-link");if(!e)return;const n=ge(u.report?.target??u.target),s=n?new URL(n,window.location.origin).href:window.location.href,t=o=>{e.textContent=o,window.setTimeout(()=>{e.textContent="Copy link"},1800)};try{await navigator.clipboard.writeText(s),t("Copied")}catch{t("Press ctrl C");const o=document.createElement("input");o.value=s,o.setAttribute("readonly",""),o.className="fixed left-0 top-0 opacity-0",document.body.append(o),o.select(),window.setTimeout(()=>o.remove(),12e3)}}function De(){g("home")?.addEventListener("click",da),g("theme")?.addEventListener("click",va)}function va(){const e=g("theme");if(!e)return;const n=hn(ke());ra(n),pn(document,n);const s=mn(n);e.innerHTML=fn(n),e.setAttribute("aria-label",s),e.title=s}function _e(e){const{heading:n,note:s,sweep:t}=e;we.innerHTML=`<div class="flex min-h-dvh flex-col">
     <header class="band gutter pb-4 pt-4">${He(!1)}</header>
-    <main class="gutter mx-auto w-full max-w-[56rem] flex-1 pb-16 pt-10">
-      <div>
-      <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">
+    <!-- The entry being written. The account is on the line it was typed
+         on, and the rule under that line is the progress of the scan: the
+         entry inks itself in as the collectors report. One element, two
+         jobs, and no spinner anywhere on the page. -->
+    <main class="gutter mx-auto w-full max-w-[60rem] flex-1 pb-16 pt-12">
+      <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.5rem]">
         ${n}
       </h1>
-      <div class="mt-7 h-0.5 w-full overflow-hidden bg-rule-soft" role="progressbar" aria-label="Progress"
+      <div class="mt-4 h-[3px] w-full overflow-hidden bg-rule-soft" role="progressbar" aria-label="Progress"
         aria-valuemin="0" aria-valuemax="100" id="bar-track">
-        <div id="bar" class="h-full bg-signal ${t?"sweep w-1/4":"transition-[width] duration-300"}"${t?"":' style="width:0%"'}></div>
+        <div id="bar" class="h-full bg-ink ${t?"sweep w-1/4":"transition-[width] duration-300"}"${t?"":' style="width:0%"'}></div>
       </div>
-      <p id="scan-status" class="mt-4 text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${h(s)}</p>
-      <ol id="scan-log" class="mt-5 space-y-1.5 text-sm"></ol>
+      <p id="scan-status" class="mt-4 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${h(s)}</p>
+      <ol id="scan-log" class="mt-7 border-t border-rule"></ol>
       <button id="cancel" type="button" class="btn mt-8">Cancel scan</button>
-      </div>
     </main>
-  </div>`,g("cancel")?.addEventListener("click",()=>W?.()),De()}const $a={profile:"Profile",orgs:"Organizations",repos:"Repositories",contribs:"Contributions",releases:"Releases",commits:"Commits",prs:"Pull requests",advisories:"Advisories",emails:"Email addresses",stars:"Starred",activity:"Recent activity",mentions:"Named by others",discussions:"Discussions",issues:"Issues",removed:"Removed commits",unlinked:"Unlinked authors",access:"Access",footprint:"Deployments",circle:"Circle",code:"Named in code",declared:"Declared links",elsewhere:"Elsewhere",packages:"Packages",web:"On the web",relations:"Relationships",runner:"Scan",scan:"Scan"};function yn(e){const n=g("scan-log");if(n){const s=document.createElement("li");s.className=`flex gap-4${e.error?" text-alert":""}`;const t=$a[e.collector]??e.collector;for(s.innerHTML=`<span class="w-32 shrink-0 text-ink-soft">${h(t)}</span>
+  </div>`,g("cancel")?.addEventListener("click",()=>W?.()),De()}const $a={profile:"Profile",orgs:"Organizations",repos:"Repositories",contribs:"Contributions",releases:"Releases",commits:"Commits",prs:"Pull requests",advisories:"Advisories",emails:"Email addresses",stars:"Starred",activity:"Recent activity",mentions:"Named by others",discussions:"Discussions",issues:"Issues",removed:"Removed commits",unlinked:"Unlinked authors",access:"Access",footprint:"Deployments",circle:"Circle",code:"Named in code",declared:"Declared links",elsewhere:"Elsewhere",packages:"Packages",web:"On the web",relations:"Relationships",runner:"Scan",scan:"Scan"};function yn(e){const n=g("scan-log");if(n){const s=document.createElement("li");s.className=`log-line${e.error?" text-alert":""}`;const t=$a[e.collector]??e.collector;for(s.innerHTML=`<span class="log-who">${h(t)}</span>
       <span class="min-w-0 [overflow-wrap:anywhere]">${h(e.message)}</span>`,n.append(s);n.children.length>12;)n.firstElementChild?.remove()}if(e.total>0){const s=Math.round(e.done/e.total*100),t=g("bar");t&&(t.style.width=`${s}%`),g("bar-track")?.setAttribute("aria-valuenow",String(s))}}function Pt(){const e=(n,s)=>`<li class="mark ${n} flex min-h-5 items-center">${s}</li>`;return`<ul class="space-y-1 text-xs leading-snug text-ink-soft">
     ${e("mark-verified","Stated by GitHub")}
     ${e("mark-inferred","Inferred by this tool")}

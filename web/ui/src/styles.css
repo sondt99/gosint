@@ -459,6 +459,23 @@
     }
   }
 
+  /* Each collector reporting in, as a line of the entry being written:
+     who spoke on the left, what it found on the right, one rule between
+     them and the next. The names are the report's own section names, so a
+     reader watching a scan is already reading its table of contents. */
+  .log-line {
+    display: grid;
+    grid-template-columns: 7.5rem minmax(0, 1fr);
+    gap: 0.25rem 1.25rem;
+    border-bottom: 1px solid var(--color-rule-soft);
+    padding: 0.45rem 0;
+    font-size: 0.875rem;
+    line-height: 1.45;
+  }
+  .log-who {
+    color: var(--color-ink-soft);
+  }
+
   /* ---- the register ---- */
 
   /* What this deployment has read, as the page's own body rather than a

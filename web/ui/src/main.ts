@@ -857,19 +857,21 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
   const { heading, note, sweep } = opts;
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
     <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
-    <main class="gutter mx-auto w-full max-w-[56rem] flex-1 pb-16 pt-10">
-      <div>
-      <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">
+    <!-- The entry being written. The account is on the line it was typed
+         on, and the rule under that line is the progress of the scan: the
+         entry inks itself in as the collectors report. One element, two
+         jobs, and no spinner anywhere on the page. -->
+    <main class="gutter mx-auto w-full max-w-[60rem] flex-1 pb-16 pt-12">
+      <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.5rem]">
         ${heading}
       </h1>
-      <div class="mt-7 h-0.5 w-full overflow-hidden bg-rule-soft" role="progressbar" aria-label="Progress"
+      <div class="mt-4 h-[3px] w-full overflow-hidden bg-rule-soft" role="progressbar" aria-label="Progress"
         aria-valuemin="0" aria-valuemax="100" id="bar-track">
-        <div id="bar" class="h-full bg-signal ${sweep ? "sweep w-1/4" : "transition-[width] duration-300"}"${sweep ? "" : ' style="width:0%"'}></div>
+        <div id="bar" class="h-full bg-ink ${sweep ? "sweep w-1/4" : "transition-[width] duration-300"}"${sweep ? "" : ' style="width:0%"'}></div>
       </div>
-      <p id="scan-status" class="mt-4 text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
-      <ol id="scan-log" class="mt-5 space-y-1.5 text-sm"></ol>
+      <p id="scan-status" class="mt-4 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
+      <ol id="scan-log" class="mt-7 border-t border-rule"></ol>
       <button id="cancel" type="button" class="btn mt-8">Cancel scan</button>
-      </div>
     </main>
   </div>`;
   byId("cancel")?.addEventListener("click", () => cancelScan?.());
@@ -914,9 +916,9 @@ function logProgress(event: ScanProgress): void {
   const log = byId("scan-log");
   if (log) {
     const item = document.createElement("li");
-    item.className = `flex gap-4${event.error ? " text-alert" : ""}`;
+    item.className = `log-line${event.error ? " text-alert" : ""}`;
     const label = STEP_LABELS[event.collector] ?? event.collector;
-    item.innerHTML = `<span class="w-32 shrink-0 text-ink-soft">${escapeHtml(label)}</span>
+    item.innerHTML = `<span class="log-who">${escapeHtml(label)}</span>
       <span class="min-w-0 [overflow-wrap:anywhere]">${escapeHtml(event.message)}</span>`;
     log.append(item);
     while (log.children.length > 12) log.firstElementChild?.remove();
