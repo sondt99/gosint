@@ -861,11 +861,17 @@
   .ledger th:first-child {
     padding-left: 0.875rem;
   }
+  /* break-word, not anywhere. "anywhere" lets a cell report a minimum
+     width of one character, so the auto table algorithm starves a column
+     and then breaks ordinary words across lines: "contribution" came out
+     as "contributio" and "n". break-word keeps the longest word as the
+     column's minimum and still breaks a token that cannot fit a line on
+     its own, which is what an address or a hash needed it for. */
   .ledger td {
     padding: 0.6rem 1rem 0.6rem 0;
     vertical-align: baseline;
     border-top: 1px solid var(--color-rule-soft);
-    overflow-wrap: anywhere;
+    overflow-wrap: break-word;
   }
   .ledger th:last-child,
   .ledger td:last-child {

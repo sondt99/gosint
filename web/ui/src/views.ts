@@ -238,11 +238,11 @@ function asTable(allCols: Column[], allRows: Row[]): string {
       return `<tr data-row>${cells}</tr>`;
     })
     .join("");
-  // A table with only a few columns is held to a readable width. Stretched
-  // across a wide screen, its first and last columns end up so far apart
-  // that the eye loses the row in between.
-  const width = cols.length <= 4 ? " max-w-[44rem]" : "";
-  return `<div class="overflow-x-auto${width}"><table class="ledger${marked ? "" : " ledger-plain"}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
+  // A table is the width of the register it sits in. Holding a narrow one
+  // to 44rem left two thirds of a wide screen empty while the columns it
+  // did have were squeezed hard enough to wrap a two word label onto two
+  // lines. Columns that want a fixed share say so in their own width.
+  return `<div class="overflow-x-auto"><table class="ledger${marked ? "" : " ledger-plain"}"><thead><tr>${head}</tr></thead><tbody>${body}</tbody></table></div>`;
 }
 
 function asEntries(cols: Column[], rows: Row[], options: LedgerOptions): string {
@@ -555,9 +555,13 @@ function summary(r: Report, layout: Layout): string {
     ${rhythm(r)}
     ${
       statRows.length
-        ? `<div class="max-w-[60rem]"><h3 class="mb-3 display text-[1.0625rem]">What the scan counted</h3>${ledger(
+        ? `<div><h3 class="mb-3 display text-[1.0625rem]">What the scan counted</h3>${ledger(
             [
-              { label: "Measure", role: "title" },
+              // The measure names are short and known; giving the column
+              // their width keeps "Public repos" and "Owned forks" on one
+              // line instead of letting the sentences in the last column
+              // bid the whole table away from them.
+              { label: "Measure", role: "title", width: "15rem" },
               { label: "Count", role: "aside", num: true, width: "7rem" },
               { label: "What it means", role: "plain", quiet: true },
             ],
