@@ -1045,11 +1045,15 @@
     outline-offset: -1px;
   }
   /* ---- heat grid: weekday by hour ---- */
+  /* A chart is the width of the register it sits in, like a table. Held to
+     44rem it drew a 704px grid down the left of a 1142px page and left a
+     third of the row empty, which read as the figure having been cut off
+     rather than as a margin. The cells are square and share the row, so a
+     wider page draws a bigger square and not a stretched one. */
   .heat {
     display: grid;
     grid-template-columns: 2.1rem repeat(24, minmax(0, 1fr));
     gap: 2px;
-    max-width: 44rem;
   }
   .heat-cell {
     aspect-ratio: 1;
@@ -1157,7 +1161,6 @@
 
   /* ---- columns ---- */
   .cols {
-    max-width: 52rem;
     padding-left: 2.25rem;
   }
   .cols-plot {
@@ -1240,7 +1243,6 @@
     column-gap: 0.75rem;
     row-gap: 0.5rem;
     align-items: center;
-    max-width: 40rem;
     font-size: 0.875rem;
   }
   .rank-name {
