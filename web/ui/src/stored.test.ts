@@ -230,7 +230,7 @@ describe("the accounts this deployment publishes", () => {
       const html = publishedList(
         Array.from({ length: n }, (_, i) => profile({ login: `account-${i}` })),
       );
-      expect(html).toMatch(/read most recently/);
+      expect(html).toMatch(/read here most recently/);
       // No number in the words that introduce the list, which is the part
       // that used to carry the total. The tag's own classes are not words.
       const intro = html.slice(html.indexOf("<p"), html.indexOf("</p>"));
@@ -279,19 +279,19 @@ describe("the accounts this deployment publishes", () => {
     expect(html).toContain("&lt;script&gt;");
   });
 
-  // This list lives in the cover's narrow sidebar. A one line row takes its
-  // width from whichever part may truncate, and there that part was the
-  // login: "@sondt99" came out "@sondt...", which makes the one thing the
-  // row is about unreadable. A date can sit on its own line; an identifier
-  // cannot be shortened.
-  it("gives the login a line of its own, so it is never shortened", () => {
+  // The register was a one line row in a narrow sidebar once, and the part
+  // that truncated was the login: "@sondt99" came out "@sondt...", which
+  // makes the one thing the row is about unreadable. It is a full width
+  // entry now, and the rule survives the move: the display name is the part
+  // that may be cut, and the login never is.
+  it("never shortens a login, whatever else is on the entry", () => {
     const html = publishedList([profile({ login: "sondt99", display_name: "A Long Display Name" })]);
-    expect(html).toContain("stored-run-stack");
-    // The login carries no truncate of its own that could cut it.
-    const row = html.slice(html.indexOf("stored-run-stack"));
-    const loginAt = row.indexOf("sondt99");
-    const dateAt = row.indexOf("Mar") >= 0 ? row.indexOf("Mar") : row.length;
-    expect(loginAt).toBeLessThan(dateAt);
+    const who = html.slice(html.indexOf("reg-who"), html.indexOf("reg-when"));
+    expect(who).toContain("sondt99");
+    expect(who).not.toContain("truncate");
+    expect(who).not.toContain("text-overflow");
+    // The name is the part that gives way, and it is in its own cell.
+    expect(html).toContain("reg-name");
   });
 });
 

@@ -368,19 +368,13 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
       // and publishing an older scan moved updated_at without moving that.
       // The older field is the fallback for a deployment answering from a
       // build that predates the newer one.
-      //
-      // The name truncates and the date does not: a long display name must
-      // not push the date off the row.
-      const name = p.display_name
-        ? `<span class="min-w-0 truncate text-ink-soft">${escapeHtml(p.display_name)}</span>`
-        : "";
-      // Stacked, because this list lives in the cover's narrow sidebar. The
-      // login is on its own line and is never shortened: see
-      // .stored-run-stack.
+      const when = briefWhen(p.last_scanned) || briefWhen(p.updated_at);
+      const name = p.display_name ? `<span class="reg-name">${escapeHtml(p.display_name)}</span>` : "";
       return `<li class="border-b border-rule-soft">
-        <a class="stored-run stored-run-stack" href="${escapeHtml(href)}">
-          <span class="data min-w-0 max-w-full truncate"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
-          <span class="flex min-w-0 max-w-full items-baseline gap-2 text-[0.8125rem] text-ink-faint">${name}<span class="shrink-0">${escapeHtml(briefWhen(p.last_scanned) || briefWhen(p.updated_at))}</span></span>
+        <a class="reg" href="${escapeHtml(href)}">
+          <span class="reg-who"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(p.login)}</span>
+          <span class="reg-when">${escapeHtml(when)}</span>
+          ${name}
         </a>
       </li>`;
     })
@@ -390,10 +384,10 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
   // say how many people this deployment holds, which is the one thing the
   // listing withholds; see publishedShown. "The most recently scanned" is
   // also true when fewer than the cap are held, which a number would not be.
-  return `<h2 id="published-title" class="display text-[1.0625rem]">Pages on this deployment</h2>
-    <p class="mt-1 text-sm leading-relaxed text-ink-soft">
-      The accounts read most recently, each kept at an address of its own and
-      each the account as it stood on its own date. Times are UTC.
+  return `<h2 id="published-title" class="display text-[1.375rem]">Readings on file</h2>
+    <p class="mt-1.5 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft">
+      The accounts read here most recently. Each is kept at an address of its own, as it stood on its
+      own date, and opens where it was left. Times are UTC.
     </p>
-    <ul class="mt-3 border-t border-rule-soft">${rows}</ul>`;
+    <ul class="mt-5 border-t border-rule">${rows}</ul>`;
 }

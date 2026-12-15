@@ -255,39 +255,41 @@ function mountCover(): void {
   // everybody together. So the field sits inside the form, ahead of the
   // button, and what the deployment has left is said right above it, where a
   // visitor reads it before they start and not after.
+  const tokenHelp = asksForToken()
+    ? `<p id="token-help" class="mt-3 text-sm leading-relaxed text-ink-soft">
+        ${
+          state.meta.server_token
+            ? "Without one, a scan runs on this deployment's allowance, which everybody using this page shares."
+            : "Without one, a scan runs on what GitHub allows anyone: 60 requests an hour for everybody here together, and no contribution history."
+        }
+        <a class="link" target="_blank" rel="noreferrer noopener"
+          href="https://github.com/settings/tokens/new?description=gosint">Create a token</a>.
+      </p>`
+    : "";
+
   const tokenBlock = asksForToken()
-    ? `<div class="mt-4 grid max-w-[36rem] gap-2.5">
-        <div id="allowance" class="mb-1.5" hidden></div>
-        <label for="pat" class="text-sm font-medium">GitHub token
-          <span class="font-normal text-ink-soft">so a scan spends your own allowance and not this deployment's</span></label>
-        <input id="pat" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
-          aria-describedby="allowance token-help"
-          class="field data w-full" placeholder="Paste a token for a full scan" value="${escapeHtml(saved.token)}">
-        <label class="flex items-center gap-2.5 py-1 text-sm text-ink-soft">
-          <input id="remember" type="checkbox" class="size-4 accent-signal"${saved.remembered ? " checked" : ""}>
-          Keep it on this device
-        </label>
-      </div>`
+    ? `<details id="token-fold" class="fold mt-7 max-w-[38rem]"${saved.token ? " open" : ""}>
+        <summary>Scan on your own GitHub allowance</summary>
+        <div class="mt-3 grid gap-2.5">
+          <label for="pat" class="text-sm text-ink-soft">A token with no scopes ticked is enough. It travels with each
+            request and is never stored on the server.</label>
+          <input id="pat" type="password" autocomplete="off" autocapitalize="off" spellcheck="false"
+            aria-describedby="token-help"
+            class="field data w-full" placeholder="Paste a token for a full scan" value="${escapeHtml(saved.token)}">
+          <label class="flex items-center gap-2.5 py-1 text-sm text-ink-soft">
+            <input id="remember" type="checkbox" class="size-4 accent-signal"${saved.remembered ? " checked" : ""}>
+            Keep it on this device
+          </label>
+          ${tokenHelp}
+        </div>
+      </details>`
     : "";
 
   // What happens without a token, said after the button and not in place of
   // it: that way in is still there, and it works while scans are left.
-  const tokenHelp = asksForToken()
-    ? `<p id="token-help" class="mt-6 max-w-[36rem] text-sm leading-relaxed text-ink-soft">
-        ${
-          state.meta.server_token
-            ? "Without a token of your own a scan runs on this deployment's, whose allowance everybody using this page shares."
-            : "Without a token a scan still runs while this deployment has scans left, on what GitHub allows anyone: 60 requests an hour for everybody here together, and no contribution history."
-        }
-        <a class="link" target="_blank" rel="noreferrer noopener"
-          href="https://github.com/settings/tokens/new?description=gosint">Create a token with no scopes ticked</a>
-        to scan on your own allowance. It travels with each request and is never stored on the server.
-      </p>`
-    : "";
-
   const depthBlock = hosted()
     ? ""
-    : `<label class="mt-6 flex items-center gap-2.5 text-[0.9375rem]">
+    : `<label class="mt-5 flex items-center gap-2.5 text-[0.9375rem]">
         <input id="deep" type="checkbox" checked class="size-4 accent-signal">
         Walk commit and pull request history, which takes a few minutes
       </label>`;
@@ -325,81 +327,74 @@ function mountCover(): void {
       </section>`
     : "";
 
-  // The cover is two columns from lg up: what you do on the left, what this
-  // deployment already holds on the right. Below lg they stack in source
-  // order, which is the order they were in when the cover was one column, so
-  // a phone loses nothing and gains no sideways scroll.
+  // The cover is the open page of a register: the line you write on, and
+  // the lines already written. It was a landing page with a sidebar until
+  // this change, which is the shape of every documentation site there is,
+  // and no amount of new colour or new type made it read as anything else.
   //
-  // Three decisions are in the classes and would not survive being guessed at
-  // later:
+  // So the readings this deployment holds are the body of the page rather
+  // than furniture beside it. They are the most useful thing on this screen
+  // for anyone who has been here before, and the truest thing about the
+  // tool for anyone who has not: this is what it does, twenty four times
+  // over, with dates.
   //
-  //   - The sidebar is a fixed 21rem and the left column takes whatever is
-  //     left, rather than the two sharing the width. The thing on the left is
-  //     a 72px username field, and a column that grew and shrank with the
-  //     viewport would reflow the one element on this page that should not
-  //     move.
-  //   - The sidebar spaces its sections with space-y and not a margin on each
-  //     one. Tailwind's rule is "> :not([hidden]) ~ :not([hidden])", and the
-  //     scans kept in this browser are hidden on a hosted deployment, where a
-  //     plain margin would leave its gap behind at the top of the column.
-  //   - The operator's listing stays full width under both columns. Its rows
-  //     carry a login, a display name, whether the page is listed and a UTC
-  //     date, which in 21rem is four things truncated to nothing, and it is
-  //     not part of the public furniture beside it either.
+  // The token moved into a fold. It is the ordinary way in on a hosted
+  // page, but it is a secondary act, and a field for it under the field
+  // that matters made the first screen a form to fill in rather than a
+  // question to answer. The fold opens itself when the allowance is gone:
+  // see drawAllowance.
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
     <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
-    <main class="gutter lift mx-auto flex w-full max-w-[74rem] flex-1 flex-col pb-16 pt-12 sm:justify-center sm:pt-10">
-      <div class="sheet flex flex-col gap-12 lg:flex-row lg:items-start lg:gap-16">
-      <div class="min-w-0 flex-1">
-      <p class="lede">
-        Name a GitHub account and read what it has left in public: its repositories, the
-        organizations it quietly works inside, the advisories that credit it, the addresses in its
-        commits, and the people it actually builds with.
-      </p>
+    <main class="lift flex-1 pb-20">
+      <section class="gutter mx-auto w-full max-w-[74rem] pb-10 pt-12 sm:pt-16">
+        <h1 class="display max-w-[20ch] text-[2.125rem] leading-[1.08] sm:text-[3rem]">
+          Name a GitHub account and read what it has left in public.
+        </h1>
 
-      <form id="cover-form" class="mt-8 sm:mt-10" novalidate>
-        <label for="target" class="sr-only">GitHub username</label>
-        <div class="flex items-baseline gap-1.5 border-b border-rule pb-2 focus-within:border-signal sm:gap-2.5">
-          <span aria-hidden="true" class="font-mono text-4xl leading-none text-ink-faint sm:text-6xl">@</span>
-          <input id="target" name="target" type="text" inputmode="text" enterkeyhint="go"
-            autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="39"
-            aria-describedby="target-help"
-            class="w-full min-w-0 border-0 bg-transparent p-0 font-mono text-4xl font-medium leading-none tracking-[-0.05em] outline-none placeholder:text-ink-faint sm:text-6xl"
-            placeholder="username" value="${escapeHtml(state.target || state.missing || state.meta.target || "")}">
-        </div>
-        <p id="target-help" class="mt-2.5 min-h-5 text-sm text-alert" role="alert"></p>
+        <form id="cover-form" class="mt-9 max-w-[52rem] sm:mt-12" novalidate>
+          <label for="target" class="sr-only">GitHub username</label>
+          <div class="ask">
+            <span aria-hidden="true" class="ask-at">@</span>
+            <input id="target" name="target" type="text" inputmode="text" enterkeyhint="go"
+              autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" maxlength="39"
+              aria-describedby="target-help"
+              class="ask-field" placeholder="username" value="${escapeHtml(state.target || state.missing || state.meta.target || "")}">
+            <button id="start" type="submit" class="btn btn-primary ask-go px-5 text-[0.9375rem]">Start scan</button>
+          </div>
+          <p id="target-help" class="mt-2.5 min-h-5 text-sm text-alert" role="alert"></p>
+          <p class="mt-1 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft">
+            A scan reads its repositories, the organizations it quietly works inside, the advisories that
+            credit it, the addresses in its commits, and the people it actually builds with. Wherever it
+            cannot see, it writes that down with the rest.
+          </p>
+          <div id="allowance" class="mt-5 max-w-[46rem]" hidden></div>
+          ${tokenBlock}
+          ${depthBlock}
+        </form>
 
-        ${tokenBlock}
-        <button id="start" type="submit" class="btn btn-primary ${asksForToken() ? "mt-6" : "mt-3"} px-5 text-[0.9375rem]">Start scan</button>
-        ${depthBlock}
-        ${tokenHelp}
-      </form>
+        ${
+          state.error
+            ? `<div class="mark mark-blocked mt-9 max-w-[46rem] py-0.5" role="alert">
+                 <p class="text-[0.9375rem] font-medium">${
+                   state.errorFrom === "repo"
+                     ? "The read stopped"
+                     : state.errorFrom === "allowance"
+                       ? "The scan did not start"
+                       : "The scan stopped"
+                 }</p>
+                 <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">${escapeHtml(state.error)}</p>
+               </div>`
+            : ""
+        }
+        ${state.missing ? missingNote(state.missing, state.readingGone) : ""}
+        <section id="claim" class="max-w-[64rem]"></section>
+      </section>
 
-      ${
-        state.error
-          ? `<div class="mark mark-blocked mt-9 py-0.5" role="alert">
-               <p class="text-[0.9375rem] font-medium">${
-                 state.errorFrom === "repo"
-                   ? "The read stopped"
-                   : state.errorFrom === "allowance"
-                     ? "The scan did not start"
-                     : "The scan stopped"
-               }</p>
-               <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">${escapeHtml(state.error)}</p>
-             </div>`
-          : ""
-      }
-      ${state.missing ? missingNote(state.missing, state.readingGone) : ""}
-      <section id="claim" class="max-w-[64rem]"></section>
-      ${repoBlock}
+      <div class="gutter mx-auto w-full max-w-[74rem]">
+        <section id="published" class="pt-4" aria-labelledby="published-title" hidden></section>
+        <section id="stored" class="mt-12" aria-labelledby="stored-title" hidden></section>
+        ${repoBlock}
       </div>
-
-      <aside class="w-full min-w-0 space-y-10 lg:w-[21rem] lg:shrink-0">
-        <section id="stored" aria-labelledby="stored-title" hidden></section>
-        <section id="published" aria-labelledby="published-title" hidden></section>
-      </aside>
-      </div>
-
     </main>
     ${pageFoot()}
   </div>`;
@@ -862,8 +857,8 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
   const { heading, note, sweep } = opts;
   root.innerHTML = `<div class="flex min-h-dvh flex-col">
     <header class="band gutter pb-4 pt-4">${topBar(false)}</header>
-    <main class="gutter mx-auto w-full max-w-[56rem] flex-1 pb-16 pt-9">
-      <div class="sheet">
+    <main class="gutter mx-auto w-full max-w-[56rem] flex-1 pb-16 pt-10">
+      <div>
       <h1 class="font-mono text-[1.75rem] font-medium leading-none tracking-[-0.04em] [overflow-wrap:anywhere] sm:text-[2.25rem]">
         ${heading}
       </h1>
@@ -951,7 +946,7 @@ function navItems(report: Report): string {
     `<li><button type="button" class="nav-item" data-section="${key}" data-empty="${empty}"
       aria-current="${key === state.section}">
       <span>${escapeHtml(title)}</span>
-      ${n ? `<span class="data text-ink-soft">${num(n)}</span>` : ""}
+      ${n ? `<span class="nav-n data text-ink-soft">${num(n)}</span>` : ""}
     </button></li>`;
 
   return SECTIONS.map((s) => {
@@ -1157,8 +1152,8 @@ function mountDossier(report: Report): void {
       <!-- The same measure as a paragraph inside the report, which is as
            wide as text on this page is ever set. Across a desktop window it
            would otherwise run the whole 1400px as one line. -->
-      <div id="ran-out" class="sheet max-w-[64rem]" hidden></div>
-      ${state.stored ? `<section id="earlier" class="sheet mt-6 max-w-[50rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
+      <div id="ran-out" class="max-w-[64rem]" hidden></div>
+      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[54rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
       <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
     </div>
 
@@ -1173,13 +1168,18 @@ function mountDossier(report: Report): void {
       <div class="border-t border-rule-soft py-4">${legend()}</div>
     </details>
 
-    <div class="gutter mx-auto grid w-full max-w-[104rem] flex-1 gap-x-12 pb-16 pt-7 lg:grid-cols-[14.5rem_minmax(0,1fr)] lg:pt-9">
-      <aside class="hidden lg:sticky lg:top-8 lg:block lg:max-h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto">
-        <nav aria-label="Report sections"><ul data-nav class="-ml-0.5 space-y-px"></ul></nav>
+    <!-- The index hangs off a rule that runs the height of the report, and
+         its names are set against that rule with their counts in a column of
+         their own beyond it. A register is read from its margin inwards, and
+         a left aligned list of links beside a white card is the shape of
+         every documentation site there is. -->
+    <div class="gutter mx-auto grid w-full max-w-[100rem] flex-1 gap-x-10 pb-16 pt-7 lg:grid-cols-[13rem_minmax(0,1fr)] lg:pt-9">
+      <aside class="margin-index hidden lg:sticky lg:top-8 lg:block lg:max-h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto">
+        <nav aria-label="Report sections"><ul data-nav></ul></nav>
         <div class="mt-7 border-t border-rule-soft pt-4">${legend()}</div>
         ${quotaBlock}
       </aside>
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="sheet min-w-0 scroll-mt-16 outline-none"></section>
+      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></section>
     </div>
     ${pageFoot("104rem")}
   </div>`;
@@ -1459,7 +1459,7 @@ function mountHistory(read: RepoHistory): void {
     </header>
 
     <div class="gutter mx-auto w-full max-w-[104rem] flex-1 pb-16 pt-7 lg:pt-9">
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="sheet min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
+      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
     </div>
   </div>`;
 

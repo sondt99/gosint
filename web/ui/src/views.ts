@@ -288,12 +288,14 @@ function asEntries(cols: Column[], rows: Row[], options: LedgerOptions): string 
  * first screen instead of eight lines of method.
  */
 function heading(title: string, note?: string): string {
-  // The rule under it is the section's own edge: every section of a report
-  // is a table or a chart with a sentence over it, and without a line to
-  // close the heading off they read as one run of text and figures.
-  return `<header class="mb-6 border-b border-rule-soft pb-4">
+  // A heading between two rules, the heavier one over it: the part of the
+  // record starts at the top line, is named, says what it holds, and the
+  // lighter line closes the naming off from the figures underneath. Without
+  // the lower rule a section reads as one run of text and figures; without
+  // the upper one nothing says where the previous section stopped.
+  return `<header class="mb-6 border-t-2 border-b border-ink border-b-rule-soft pb-4 pt-3">
     <h2 id="pane-title" class="display text-[1.75rem] leading-tight">${escapeHtml(title)}</h2>
-    ${note ? `<p class="mt-2.5 text-[0.9375rem] leading-relaxed text-ink-soft">${note}</p>` : ""}
+    ${note ? `<p class="mt-2 max-w-[62rem] text-[0.9375rem] leading-relaxed text-ink-soft">${note}</p>` : ""}
   </header>`;
 }
 

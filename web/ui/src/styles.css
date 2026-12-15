@@ -8,9 +8,15 @@
 @import "@fontsource/ibm-plex-serif/500.css";
 @import "@fontsource/ibm-plex-serif/600.css";
 
-/* Cold archival palette: grey paper, blue-black ink, one pen-blue signal.
-   Deliberately not warm cream, and deliberately not a black screen with one
-   neon accent. Every colour carries meaning rather than decoration.
+/* A register, printed. The paper is warm and the ink is cold, which is the
+   one deliberate tension the whole page is built on: what was found is
+   written in a pen-blue that paper never has, on a stock that a screen
+   never has either.
+
+   The neutrals were blue-grey until this change, which is what every tool
+   is, and it is why three passes of new type and new structure still read
+   as the same page from across the room. Warm stock reads as something
+   printed and kept rather than something rendered.
 
    Contrast is measured, not eyeballed. Text uses two tiers only, ink and
    ink-soft, and both clear 4.5:1 on every surface in both themes. A third,
@@ -18,14 +24,14 @@
    comes from size and weight instead. ink-faint exists only for large
    decorative glyphs and for rules, where 3:1 is the bar. */
 @theme {
-  --color-paper: #e5e8ed;
-  --color-paper-raised: #ffffff;
-  --color-paper-sunk: #d7dbe3;
-  --color-ink: #0f131a;
-  --color-ink-soft: #4d5564;
-  --color-ink-faint: #6b7383;
-  --color-rule: #b9c0cb;
-  --color-rule-soft: #d3d8e0;
+  --color-paper: #edebe4;
+  --color-paper-raised: #faf9f6;
+  --color-paper-sunk: #e2dfd5;
+  --color-ink: #121110;
+  --color-ink-soft: #55524b;
+  --color-ink-faint: #7a766c;
+  --color-rule: #bdb8ab;
+  --color-rule-soft: #d8d4c9;
 
   /* The band: the furniture of every screen, inked. What the tool is, what
      account is being read, and the controls over it sit on this; what a scan
@@ -36,14 +42,14 @@
      It is a surface of its own and not the dark theme's paper. The dark
      theme has its own value for it, darker than its page, so that the band
      reads as the same thing in both. */
-  --color-band: #141922;
-  --color-band-raised: #212834;
-  --color-band-ink: #f2f4f8;
-  --color-band-ink-soft: #a8b1c1;
-  --color-band-ink-faint: #7b8597;
-  --color-band-rule: #434c5c;
-  --color-band-rule-soft: #2f3745;
-  --color-band-signal: #8aa6ff;
+  --color-band: #0d0c0a;
+  --color-band-raised: #1d1b17;
+  --color-band-ink: #f4f2ec;
+  --color-band-ink-soft: #b0ab9f;
+  --color-band-ink-faint: #837e72;
+  --color-band-rule: #46423a;
+  --color-band-rule-soft: #2b2824;
+  --color-band-signal: #9db4ff;
 
   --color-signal: #1b4fd8;
   --color-alert: #a62f23;
@@ -78,23 +84,23 @@
 
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
-    --color-paper: #14171c;
-    --color-paper-raised: #1d222a;
-    --color-paper-sunk: #0e1013;
-    --color-band: #0b0d11;
-    --color-band-raised: #181d25;
-    --color-band-ink: #e4e7ec;
-    --color-band-ink-soft: #9aa2b1;
-    --color-band-ink-faint: #6d7585;
-    --color-band-rule: #2f3744;
-    --color-band-rule-soft: #1e232c;
-    --color-band-signal: #8aa6ff;
-    --color-ink: #e4e7ec;
-    --color-ink-soft: #9aa2b1;
-    --color-ink-faint: #6d7585;
-    --color-rule: #323845;
-    --color-rule-soft: #262a33;
-    --color-signal: #8aa6ff;
+    --color-paper: #17150f;
+    --color-paper-raised: #201d16;
+    --color-paper-sunk: #110f0a;
+    --color-band: #0a0907;
+    --color-band-raised: #1b1813;
+    --color-band-ink: #ebe8e0;
+    --color-band-ink-soft: #a7a296;
+    --color-band-ink-faint: #7a7569;
+    --color-band-rule: #3a362e;
+    --color-band-rule-soft: #26231d;
+    --color-band-signal: #9db4ff;
+    --color-ink: #ebe8e0;
+    --color-ink-soft: #a7a296;
+    --color-ink-faint: #7a7569;
+    --color-rule: #3d392f;
+    --color-rule-soft: #2b2822;
+    --color-signal: #9db4ff;
     --color-alert: #e8705f;
     --color-good: #5fc294;
     --color-caution: #d1a24a;
@@ -124,23 +130,23 @@
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --color-paper: #14171c;
-  --color-paper-raised: #1d222a;
-  --color-paper-sunk: #0e1013;
-  --color-band: #0b0d11;
-  --color-band-raised: #181d25;
-  --color-band-ink: #e4e7ec;
-  --color-band-ink-soft: #9aa2b1;
-  --color-band-ink-faint: #6d7585;
-  --color-band-rule: #2f3744;
-  --color-band-rule-soft: #1e232c;
-  --color-band-signal: #8aa6ff;
-  --color-ink: #e4e7ec;
-  --color-ink-soft: #9aa2b1;
-  --color-ink-faint: #6d7585;
-  --color-rule: #323845;
-  --color-rule-soft: #262a33;
-  --color-signal: #8aa6ff;
+  --color-paper: #17150f;
+  --color-paper-raised: #201d16;
+  --color-paper-sunk: #110f0a;
+  --color-band: #0a0907;
+  --color-band-raised: #1b1813;
+  --color-band-ink: #ebe8e0;
+  --color-band-ink-soft: #a7a296;
+  --color-band-ink-faint: #7a7569;
+  --color-band-rule: #3a362e;
+  --color-band-rule-soft: #26231d;
+  --color-band-signal: #9db4ff;
+  --color-ink: #ebe8e0;
+  --color-ink-soft: #a7a296;
+  --color-ink-faint: #7a7569;
+  --color-rule: #3d392f;
+  --color-rule-soft: #2b2822;
+  --color-signal: #9db4ff;
   --color-alert: #e8705f;
   --color-good: #5fc294;
   --color-caution: #d1a24a;
@@ -361,32 +367,148 @@
     --color-signal: var(--color-band-signal);
   }
 
-  /* The report itself, as a sheet laid on the page.
-     The three surfaces have been in the palette from the start and only the
-     palest of them was ever used. The chrome around the report, its header,
-     the section list beside it and the foot, stays on the page's own paper;
-     what the scan found sits on the raised one inside a hairline. No shadow
-     and no rounded corner: it is a document and not a card, and the only
-     thing separating it from the page is the thing that separates two sheets
-     of paper, which is an edge. */
-  /* On a phone the sheet is the screen: it runs out through the page's
-     gutters to both edges and takes them on as its own padding, so the paper
-     is edge to edge and the text sits exactly where it sat before there was
-     a sheet. */
-  .sheet {
-    background: var(--color-paper-raised);
-    margin-left: calc(max(1.25rem, env(safe-area-inset-left)) * -1);
-    margin-right: calc(max(1.25rem, env(safe-area-inset-right)) * -1);
-    padding: 1.5rem max(1.25rem, env(safe-area-inset-left)) 2rem;
+  /* ---- the line you write on ---- */
+
+  /* The one place on the cover where the page is loud, and the only place.
+     An at sign, a field and the button, sharing a single rule: a line in a
+     register waiting to be filled in. The button sits on the line rather
+     than under it because the two are one act, and a reader should never
+     have to look for the thing that runs what they just typed. */
+  .ask {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    /* Bottom edges and not baselines: the at sign and the field each draw
+       their half of the line, and a baseline puts an input's box a hair
+       below a span's, which breaks the line in two. */
+    align-items: end;
+    gap: 0;
   }
-  /* Wide enough to show the desk around it, so it becomes a sheet laid on
-     one: an edge, a margin of its own, and the page's gutter back outside. */
+  /* On a phone the button drops below the line, so the rule belongs to the
+     two cells that make the line and not to the whole block: a rule drawn
+     under the button would be underlining the wrong thing. */
+  .ask-at,
+  .ask-field {
+    border-bottom: 2px solid var(--color-ink);
+    padding-bottom: 0.5rem;
+  }
+  .ask:focus-within .ask-at,
+  .ask:focus-within .ask-field {
+    border-bottom-color: var(--color-signal);
+  }
+  .ask-at {
+    padding-right: 0.4rem;
+    font-family: var(--font-mono);
+    font-size: 2rem;
+    line-height: 1;
+    color: var(--color-ink-faint);
+  }
+  .ask-field {
+    min-width: 0;
+    /* Only the three sides the shared rule above does not draw: a plain
+       border:0 here would wipe the line this field is written on. */
+    border-top: 0;
+    border-left: 0;
+    border-right: 0;
+    background: transparent;
+    padding: 0;
+    font-family: var(--font-mono);
+    font-size: 2rem;
+    font-weight: 500;
+    letter-spacing: -0.04em;
+    line-height: 1;
+    color: inherit;
+    outline: none;
+  }
+  .ask-field::placeholder {
+    color: var(--color-ink-faint);
+  }
+  /* On a phone the button drops under the line it belongs to and takes the
+     full width: a 2rem field and a button side by side leaves neither room
+     to be itself. */
+  .ask-go {
+    grid-column: 1 / -1;
+    justify-self: stretch;
+    margin-top: 0.9rem;
+  }
   @media (min-width: 40rem) {
-    .sheet {
-      margin-left: 0;
-      margin-right: 0;
-      border: 1px solid var(--color-rule-soft);
-      padding: 1.75rem 2rem 2.5rem;
+    /* Wide enough for the three of them on one line, and then the rule is
+       the line: the at sign, what is typed and the button that runs it all
+       sit on it, which is what an entry in a register looks like. */
+    .ask {
+      grid-template-columns: auto minmax(0, 1fr) auto;
+      align-items: center;
+      border-bottom: 2px solid var(--color-ink);
+      padding-bottom: 0.65rem;
+    }
+    .ask:focus-within {
+      border-bottom-color: var(--color-signal);
+    }
+    .ask-at,
+    .ask-field {
+      border-bottom: 0;
+      padding-bottom: 0;
+      font-size: 3rem;
+    }
+    .ask-field {
+      padding-right: 0.6rem;
+    }
+    .ask-go {
+      grid-column: auto;
+      justify-self: end;
+      margin-top: 0;
+    }
+  }
+
+  /* ---- the register ---- */
+
+  /* What this deployment has read, as the page's own body rather than a
+     list beside it. One rule between entries and nothing else: no card, no
+     shadow, no box. The date is first because that is the order the entries
+     were made in and the order a register is read in. */
+  .reg {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 0.1rem 1.25rem;
+    padding: 0.55rem 0.5rem 0.6rem;
+    margin-inline: -0.5rem;
+    align-items: baseline;
+  }
+  .reg:hover {
+    background: var(--color-paper-raised);
+  }
+  .reg-when {
+    font-family: var(--font-mono);
+    font-size: 0.8125rem;
+    font-variant-numeric: tabular-nums;
+    color: var(--color-ink-soft);
+    white-space: nowrap;
+  }
+  .reg-who {
+    font-family: var(--font-mono);
+    font-size: 1rem;
+    font-weight: 500;
+    letter-spacing: -0.02em;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .reg-name {
+    min-width: 0;
+    font-size: 0.9375rem;
+    color: var(--color-ink-soft);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  /* The entry is read across from one date at the wide size, and down from
+     one login at the narrow one: a login is what a reader is looking for on
+     a phone, and a date is what orders the register on a desk. */
+  @media (min-width: 48rem) {
+    .reg {
+      grid-template-columns: 8rem minmax(8rem, 13rem) minmax(0, 1fr);
+      padding-block: 0.45rem;
+    }
+    .reg-when {
+      order: -1;
     }
   }
 
@@ -523,7 +645,7 @@
     border-left: 2px solid transparent;
     cursor: pointer;
   }
-  .nav-item > :last-child {
+  .nav-n {
     font-variant-numeric: tabular-nums;
   }
   .nav-item[data-empty="true"] {
@@ -536,6 +658,48 @@
     border-left-color: var(--color-signal);
     background: var(--color-paper-raised);
     font-weight: 600;
+  }
+
+  /* On a wide screen the index is not a list beside the report: it is the
+     report's margin. The names are set against a rule that runs the height
+     of the page and their counts stand in a column of their own between the
+     names and that rule, which is where a register keeps its figures.
+
+     The mark for the part being read is on the rule itself, so the rule is
+     doing two jobs and the page needs no box to say where it is. */
+  .margin-index {
+    border-right: 1px solid var(--color-rule);
+    padding-right: 0;
+  }
+  .margin-index .nav-item {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 3.25rem;
+    gap: 0.75rem;
+    padding: 0.3rem 0.85rem 0.3rem 0;
+    text-align: right;
+    border-left: 0;
+    border-right: 2px solid transparent;
+    margin-right: -1px;
+    font-size: 0.875rem;
+  }
+  .margin-index .nav-n {
+    text-align: left;
+    font-size: 0.8125rem;
+  }
+  .margin-index .nav-item:hover {
+    background: transparent;
+    color: var(--color-signal);
+  }
+  .margin-index .nav-item[aria-current="true"] {
+    background: transparent;
+    border-right-color: var(--color-signal);
+    font-weight: 600;
+  }
+  /* The legend keeps its own alignment: every line of it is a provenance
+     mark, and a mark is a bar at the start of the thing it marks. Right
+     aligning them would put the bars where nothing begins. */
+  .margin-index > div {
+    padding-right: 0.85rem;
   }
 
   /* A stored scan on the cover: the account on the left, when on the right. */
