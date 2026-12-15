@@ -1,12 +1,9 @@
 @import "tailwindcss";
 
-@import "@fontsource/ibm-plex-sans/400.css";
-@import "@fontsource/ibm-plex-sans/500.css";
-@import "@fontsource/ibm-plex-sans/600.css";
 @import "@fontsource/jetbrains-mono/400.css";
 @import "@fontsource/jetbrains-mono/500.css";
-@import "@fontsource/ibm-plex-serif/500.css";
-@import "@fontsource/ibm-plex-serif/600.css";
+@import "@fontsource/jetbrains-mono/700.css";
+@import "@fontsource/jetbrains-mono/800.css";
 
 /* A register, printed. The paper is warm and the ink is cold, which is the
    one deliberate tension the whole page is built on: what was found is
@@ -65,8 +62,20 @@
   --color-heat-3: #3d63dd;
   --color-heat-4: #153bb0;
 
-  --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  /* One face, four weights, and the page is set entirely in it.
+
+     Everything this tool shows is a string somebody could have typed: a
+     login, a repository, an address, a date, a count, a hash. A page that
+     set those in one face and talked about them in another was drawing a
+     line between what was found and what the page says about it, and the
+     face that holds what was found is the one that matters. So it holds all
+     of it now.
+
+     A monospace at paragraph length is wider and slower than a proportional
+     face, which is paid for in measure rather than in size: nothing here is
+     set past about seventy characters to the line. */
   --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-sans: var(--font-mono);
   /* The third face, and the one that gives the page its voice.
 
      Three faces, three jobs, and no overlap: the serif names the parts of
@@ -76,13 +85,10 @@
      one, however large it is drawn: it is the string somebody typed, not a
      title somebody wrote.
 
-     The serif is the sans's own superfamily, drawn for the same x height,
-     so a serif heading sits over a sans paragraph without either of them
-     looking borrowed. The mono is not: it is JetBrains Mono, which is drawn
-     to be read a character at a time rather than a word at a time, and that
-     is exactly the job it has here. Every string in it is one somebody may
-     have to check by eye against another one. */
-  --font-display: "IBM Plex Serif", ui-serif, Georgia, serif;
+     Names of parts of the record are drawn in the same face at a heavier
+     weight and a tighter track. Hierarchy on this page is size and weight
+     and nothing else, which is all a register ever had. */
+  --font-display: var(--font-mono);
 }
 
 @media (prefers-color-scheme: dark) {
@@ -170,20 +176,13 @@
     -webkit-text-size-adjust: 100%;
   }
 
-  /* Nothing set in the mono face is ever ligated. The face is drawn for
-     code and arrives with the ligatures that go with it, where "--" is one
-     long dash and "!=" is one glyph, and every string this tool sets in
-     that face is one a reader may have to check character by character
-     against another one: a login, a repository name, a node id, a hash, a
-     date. A string that reads as something other than what it is would be
-     a lie told by the typeface. */
-  .data,
-  .ask-at,
-  .ask-field,
-  .reg-who,
-  .reg-when,
-  .changes code,
-  [class*="font-mono"] {
+  /* Nothing on this page is ever ligated. The face is drawn for code and
+     arrives with the ligatures that go with it, where "!=" is one glyph and
+     "->" is an arrow, and most of what is set here is a string a reader may
+     have to check character by character against another one: a login, a
+     repository name, a node id, a hash, a date. A string that reads as
+     something other than what it is would be a lie told by the typeface. */
+  html {
     font-variant-ligatures: none;
     font-feature-settings:
       "liga" 0,
@@ -256,13 +255,17 @@
     );
   }
 
+  /* Something a machine would match on, inside a sentence about it.
+     It used to be a change of face, and the size came down to meet the
+     proportional text around it. There is one face now, so the mark is
+     weight: a shade darker than the sentence it sits in, at the same size,
+     which is what sets a quoted string apart in a printed record.
+
+     Figures of one width stay, for the numerals the face draws
+     proportionally inside its own fixed cells. */
   .data {
     font-family: var(--font-mono);
-    font-size: 0.8125em;
-    letter-spacing: -0.01em;
-    /* Figures of one width, so a column of counts lines up on its digits
-       whatever they are. The face is monospaced already; this is for the
-       numerals it draws proportionally inside it. */
+    font-weight: 500;
     font-variant-numeric: tabular-nums;
   }
 
@@ -608,26 +611,13 @@
     overflow-wrap: anywhere;
   }
 
-  /* The one sentence that says what this page is for, set as the only thing
-     on the cover that is neither a control nor a record. */
-  /* A title: the serif face, set tight, with the optical weight a serif
-     needs at display sizes. For the name of a part of the record, never for
-     the account itself. */
+  /* A title. One face runs the page, so a title is the weight and the
+     track and nothing else: heavy enough to stop a reader, tracked in
+     because a monospace at display size is full of air. */
   .display {
     font-family: var(--font-display);
-    font-weight: 600;
-    letter-spacing: -0.015em;
-  }
-
-  .lede {
-    /* The sentence that says what this is, and the only voice on the cover
-       besides the field itself. At body size it was one more grey paragraph
-       on a page made of them. */
-    font-family: var(--font-display);
-    font-weight: 500;
-    font-size: 1.375rem;
-    line-height: 1.45;
-    letter-spacing: -0.006em;
+    font-weight: 700;
+    letter-spacing: -0.045em;
   }
 
   .field {
@@ -713,14 +703,18 @@
   }
   .margin-index .nav-item {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) 3.25rem;
-    gap: 0.75rem;
+    grid-template-columns: minmax(0, 1fr) 3rem;
+    gap: 0.6rem;
     padding: 0.3rem 0.85rem 0.3rem 0;
     text-align: right;
     border-left: 0;
     border-right: 2px solid transparent;
     margin-right: -1px;
-    font-size: 0.875rem;
+    /* A step down from the page it indexes, and tracked in: the face is
+       monospaced, so a name like "Unlinked authors" is half as wide again
+       as it was and would otherwise take two lines of the margin. */
+    font-size: 0.8125rem;
+    letter-spacing: -0.03em;
   }
   .margin-index .nav-n {
     text-align: left;

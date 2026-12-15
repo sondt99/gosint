@@ -232,7 +232,7 @@ function goHome(event: Event): void {
 function pageFoot(width: "74rem" | "100rem" = "74rem"): string {
   return `<footer class="band mt-16 py-7 text-sm text-ink-soft">
     <div class="gutter mx-auto w-full ${width === "100rem" ? "max-w-[100rem]" : "max-w-[74rem]"}">
-      <p class="max-w-[46rem] leading-relaxed">
+      <p class="max-w-[40rem] leading-relaxed">
         gosint reads what GitHub already publishes, says where every fact came from, and records what
         it could not read. Nothing is sent anywhere but GitHub.
         <a class="link" href="${SOURCE_URL}" target="_blank" rel="noreferrer noopener">Read the source</a>.
@@ -366,19 +366,19 @@ function mountCover(): void {
             <button id="start" type="submit" class="btn btn-primary ask-go px-5 text-[0.9375rem]">Start scan</button>
           </div>
           <p id="target-help" class="mt-2.5 min-h-5 text-sm text-alert" role="alert"></p>
-          <p class="mt-1 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft">
+          <p class="mt-1 max-w-[40rem] text-[0.9375rem] leading-relaxed text-ink-soft">
             A scan reads its repositories, the organizations it quietly works inside, the advisories that
             credit it, the addresses in its commits, and the people it actually builds with. Wherever it
             cannot see, it writes that down with the rest.
           </p>
-          <div id="allowance" class="mt-5 max-w-[46rem]" hidden></div>
+          <div id="allowance" class="mt-5 max-w-[40rem]" hidden></div>
           ${tokenBlock}
           ${depthBlock}
         </form>
 
         ${
           state.error
-            ? `<div class="mark mark-blocked mt-9 max-w-[46rem] py-0.5" role="alert">
+            ? `<div class="mark mark-blocked mt-9 max-w-[40rem] py-0.5" role="alert">
                  <p class="text-[0.9375rem] font-medium">${
                    state.errorFrom === "repo"
                      ? "The read stopped"
@@ -873,7 +873,7 @@ function mountScanning(opts: { heading: string; note: string; sweep: boolean }):
         aria-valuemin="0" aria-valuemax="100" id="bar-track">
         <div id="bar" class="h-full bg-ink ${sweep ? "sweep w-1/4" : "transition-[width] duration-300"}"${sweep ? "" : ' style="width:0%"'}></div>
       </div>
-      <p id="scan-status" class="mt-4 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
+      <p id="scan-status" class="mt-4 max-w-[40rem] text-[0.9375rem] leading-relaxed text-ink-soft" aria-live="polite">${escapeHtml(note)}</p>
       <ol id="scan-log" class="mt-7 border-t border-rule"></ol>
       <button id="cancel" type="button" class="btn mt-8">Cancel scan</button>
     </main>
@@ -1179,7 +1179,7 @@ function mountDossier(report: Report): void {
          their own beyond it. A register is read from its margin inwards, and
          a left aligned list of links beside a white card is the shape of
          every documentation site there is. -->
-    <div class="gutter mx-auto grid w-full max-w-[100rem] flex-1 gap-x-10 pb-16 pt-7 lg:grid-cols-[13rem_minmax(0,1fr)] lg:pt-9">
+    <div class="gutter mx-auto grid w-full max-w-[100rem] flex-1 gap-x-10 pb-16 pt-7 lg:grid-cols-[14rem_minmax(0,1fr)] lg:pt-9">
       <aside class="margin-index hidden lg:sticky lg:top-8 lg:block lg:max-h-[calc(100dvh-4rem)] lg:self-start lg:overflow-y-auto">
         <nav aria-label="Report sections"><ul data-nav></ul></nav>
         <div class="mt-7 border-t border-rule-soft pt-4">${legend()}</div>

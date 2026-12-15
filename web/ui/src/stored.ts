@@ -99,7 +99,7 @@ export function missingNote(login: string, gone = false): string {
   // is one click from the readings that are kept.
   if (gone) {
     const href = profileHref(login);
-    return `<div class="mark mark-inferred mt-9 max-w-[46rem] py-0.5" role="alert">
+    return `<div class="mark mark-inferred mt-9 max-w-[40rem] py-0.5" role="alert">
       <p class="text-[0.9375rem] font-medium">That reading of ${at} is not kept any more</p>
       <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
         This deployment keeps a limited number of readings of an account, and the oldest go as newer
@@ -111,7 +111,7 @@ export function missingNote(login: string, gone = false): string {
       </p>
     </div>`;
   }
-  return `<div class="mark mark-blocked mt-9 max-w-[46rem] py-0.5" role="alert">
+  return `<div class="mark mark-blocked mt-9 max-w-[40rem] py-0.5" role="alert">
     <p class="text-[0.9375rem] font-medium">Nothing is stored for ${at}</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
       This address serves scans this deployment kept, and there is none for that account. That is not
@@ -385,7 +385,7 @@ export function publishedList(profiles: readonly PublishedProfile[]): string {
   // listing withholds; see publishedShown. "The most recently scanned" is
   // also true when fewer than the cap are held, which a number would not be.
   return `<h2 id="published-title" class="display text-[1.375rem]">Readings on file</h2>
-    <p class="mt-1.5 max-w-[46rem] text-[0.9375rem] leading-relaxed text-ink-soft">
+    <p class="mt-1.5 max-w-[40rem] text-[0.9375rem] leading-relaxed text-ink-soft">
       The accounts read here most recently. Each is kept at an address of its own, as it stood on its
       own date, and opens where it was left. Times are UTC.
     </p>

@@ -51,7 +51,7 @@ export interface ClaimProved {
  */
 export function claimOffer(login: string, taking: boolean): string {
   if (!taking || !isUsername(login)) return "";
-  return `<div class="mark mt-6 max-w-[46rem] py-0.5">
+  return `<div class="mark mt-6 max-w-[40rem] py-0.5">
     <p class="text-[0.9375rem] font-medium">Is
       <span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${escapeHtml(login)}</span> you?</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
@@ -104,7 +104,7 @@ export function claimSteps(issued: ClaimIssued): string {
            ${escapeHtml(when(issued.expires_at))}.</p>`
       : "";
 
-  return `<div class="mark mark-inferred mt-6 max-w-[46rem] py-0.5">
+  return `<div class="mark mark-inferred mt-6 max-w-[40rem] py-0.5">
     ${head}
     ${list}
     ${expiry}
@@ -126,7 +126,7 @@ export function claimDone(proved: ClaimProved): string {
   const where = (proved?.proved_by ?? "").trim();
   const contact = (proved?.contact ?? "").trim();
   const removal = (proved?.removal ?? "").trim();
-  return `<div class="mark mt-6 max-w-[46rem] py-0.5" role="status">
+  return `<div class="mark mt-6 max-w-[40rem] py-0.5" role="status">
     <p class="text-[0.9375rem] font-medium">The page for
       <span class="data">${escapeHtml(proved.login ?? "")}</span> is yours</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">

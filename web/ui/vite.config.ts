@@ -3,7 +3,8 @@ import type { Plugin } from "vite";
 import tailwindcss from "@tailwindcss/vite";
 
 /**
- * Preloads the two font files every first screen needs.
+ * Preloads the two font files every first screen needs: the weight the
+ * page is written in and the weight its titles are set in.
  *
  * The fonts are self hosted and declared with font-display: swap, so without
  * this the page paints once in a fallback face and then again when the font
@@ -18,7 +19,7 @@ function preloadFonts(): Plugin {
       order: "post",
       handler(_html, ctx) {
         return Object.keys(ctx.bundle ?? {})
-          .filter((file) => /ibm-plex-sans-latin-(400|600)-normal-[^/]+\.woff2$/.test(file))
+          .filter((file) => /jetbrains-mono-latin-(400|700)-normal-[^/]+\.woff2$/.test(file))
           .sort()
           .map((file) => ({
             tag: "link",
