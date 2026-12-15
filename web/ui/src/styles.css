@@ -3,8 +3,8 @@
 @import "@fontsource/ibm-plex-sans/400.css";
 @import "@fontsource/ibm-plex-sans/500.css";
 @import "@fontsource/ibm-plex-sans/600.css";
-@import "@fontsource/ibm-plex-mono/400.css";
-@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "@fontsource/jetbrains-mono/500.css";
 @import "@fontsource/ibm-plex-serif/500.css";
 @import "@fontsource/ibm-plex-serif/600.css";
 
@@ -66,7 +66,7 @@
   --color-heat-4: #153bb0;
 
   --font-sans: "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
   /* The third face, and the one that gives the page its voice.
 
      Three faces, three jobs, and no overlap: the serif names the parts of
@@ -76,9 +76,12 @@
      one, however large it is drawn: it is the string somebody typed, not a
      title somebody wrote.
 
-     The same superfamily as the other two, drawn for the same x height, so
-     a serif heading sits over a sans paragraph without either of them
-     looking borrowed. */
+     The serif is the sans's own superfamily, drawn for the same x height,
+     so a serif heading sits over a sans paragraph without either of them
+     looking borrowed. The mono is not: it is JetBrains Mono, which is drawn
+     to be read a character at a time rather than a word at a time, and that
+     is exactly the job it has here. Every string in it is one somebody may
+     have to check by eye against another one. */
   --font-display: "IBM Plex Serif", ui-serif, Georgia, serif;
 }
 
@@ -165,6 +168,26 @@
   html {
     color-scheme: light dark;
     -webkit-text-size-adjust: 100%;
+  }
+
+  /* Nothing set in the mono face is ever ligated. The face is drawn for
+     code and arrives with the ligatures that go with it, where "--" is one
+     long dash and "!=" is one glyph, and every string this tool sets in
+     that face is one a reader may have to check character by character
+     against another one: a login, a repository name, a node id, a hash, a
+     date. A string that reads as something other than what it is would be
+     a lie told by the typeface. */
+  .data,
+  .ask-at,
+  .ask-field,
+  .reg-who,
+  .reg-when,
+  .changes code,
+  [class*="font-mono"] {
+    font-variant-ligatures: none;
+    font-feature-settings:
+      "liga" 0,
+      "calt" 0;
   }
   body {
     background-color: var(--color-paper);

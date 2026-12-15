@@ -41,6 +41,12 @@ export default defineConfig({
     assetsDir: "static",
     target: "es2022",
     cssMinify: true,
+    // Never inline an asset into the stylesheet. Two of the mono face's
+    // smaller subsets fall under the default 4 kB and came back as base64
+    // inside the one file that blocks the first paint, which is 18 kB of
+    // legacy woff that almost nobody's browser will ever use: the woff2 is
+    // what gets taken, and the subsets are Greek and Cyrillic.
+    assetsInlineLimit: 0,
   },
   server: {
     proxy: {
