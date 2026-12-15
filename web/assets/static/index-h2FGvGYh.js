@@ -98,7 +98,7 @@
     <span class="font-medium">${o}</span> because ${a}, not for lack of anything to find: ${r}.
   </p>`}function te(e){let n="",s=!1,t=0;for(;t<e.length;){const o=e[t];if(o==="\\"&&t+1<e.length){n+=h(e[t+1]),t+=2;continue}if(o==="`"){const a=Mt(e,t+1,"`");if(a>0){n+=`<code>${h(Fo(e.slice(t+1,a)))}</code>`,t=a+1;continue}}if(o==="*"&&e[t+1]==="*"&&(s||Mt(e,t+2,"**")>0)){n+=s?"</strong>":"<strong>",s=!s,t+=2;continue}if(e.startsWith("&lt;",t)){n+="&lt;",t+=4;continue}if(e.startsWith("&gt;",t)){n+="&gt;",t+=4;continue}n+=h(o),t++}return s?`${n}</strong>`:n}function Mt(e,n,s){for(let t=n;t<e.length;t++){if(e[t]==="\\"){t++;continue}if(e.startsWith(s,t))return t}return-1}function Fo(e){return e.replace(/\\(.)/g,"$1")}function Ht(e){const n=[];let s="";const t=e.trim().replace(/^\|/,"").replace(/\|$/,"");for(let o=0;o<t.length;o++){const a=t[o];a==="\\"&&o+1<t.length?(s+=a+t[o+1],o++):a==="|"?(n.push(s.trim()),s=""):s+=a}return n.push(s.trim()),n}const Rt=e=>e.trimStart().startsWith("|"),Wo=e=>/^\s*\|(?:\s*:?-+:?\s*\|)+\s*$/.test(e);function zo(e,n={}){const s=e.replace(/\r\n?/g,`
 `).split(`
-`),t=[];let o=[],a=0,r=!n.dropTitle;const i=()=>{o.length&&t.push(`<p>${te(o.join(" "))}</p>`),o=[]},d=c=>{for(;a<c;)t.push("<ul>"),a++;for(;a>c;)t.push("</li></ul>"),a--};for(let c=0;c<s.length;c++){const l=s[c],m=/^(#{1,3})\s+(.*)$/.exec(l);if(m){i(),d(0);const f=m[1].length;if(f===1&&!r){r=!0;continue}const $=f===1?"h2":f===2?"h3":"h4";t.push(`<${$}>${te(m[2])}</${$}>`);continue}const g=/^(\s*)-\s+(.*)$/.exec(l);if(g){i();const f=Math.min(2,Math.floor(g[1].length/2)+1);f<=a?(d(f),t.push("</li>")):d(f),t.push(`<li>${te(g[2])}`);continue}if(Rt(l)&&Wo(s[c+1]??"")){i(),d(0);const f=Ht(l),$=[];for(c+=2;c<s.length&&Rt(s[c]);)$.push(Ht(s[c])),c++;c--,t.push(`<div class="table-scroll"><table class="ledger"><thead><tr>${f.map(x=>`<th scope="col">${te(x)}</th>`).join("")}</tr></thead><tbody>${$.map(x=>`<tr>${x.map(y=>`<td>${te(y)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);continue}if(/^\s*-{3,}\s*$/.test(l)){i(),d(0),t.push("<hr>");continue}if(l.trim()===""){i();const f=s.slice(c+1).find($=>$.trim()!=="")??"";/^\s*-\s+/.test(f)||d(0);continue}if(a>0){t.push(` ${te(l.trim())}`);continue}o.push(l.trim())}return i(),d(0),t.join("")}function Bo(e,n){return Q(e)?`<div class="mark mt-6 py-0.5">
+`),t=[];let o=[],a=0,r=!n.dropTitle;const i=()=>{o.length&&t.push(`<p>${te(o.join(" "))}</p>`),o=[]},d=c=>{for(;a<c;)t.push("<ul>"),a++;for(;a>c;)t.push("</li></ul>"),a--};for(let c=0;c<s.length;c++){const l=s[c],m=/^(#{1,3})\s+(.*)$/.exec(l);if(m){i(),d(0);const f=m[1].length;if(f===1&&!r){r=!0;continue}const $=f===1?"h2":f===2?"h3":"h4";t.push(`<${$}>${te(m[2])}</${$}>`);continue}const g=/^(\s*)-\s+(.*)$/.exec(l);if(g){i();const f=Math.min(2,Math.floor(g[1].length/2)+1);f<=a?(d(f),t.push("</li>")):d(f),t.push(`<li>${te(g[2])}`);continue}if(Rt(l)&&Wo(s[c+1]??"")){i(),d(0);const f=Ht(l),$=[];for(c+=2;c<s.length&&Rt(s[c]);)$.push(Ht(s[c])),c++;c--,t.push(`<div class="table-scroll"><table class="ledger"><thead><tr>${f.map(x=>`<th scope="col">${te(x)}</th>`).join("")}</tr></thead><tbody>${$.map(x=>`<tr>${x.map(y=>`<td>${te(y)}</td>`).join("")}</tr>`).join("")}</tbody></table></div>`);continue}if(/^\s*-{3,}\s*$/.test(l)){i(),d(0),t.push("<hr>");continue}if(l.trim()===""){i();const f=s.slice(c+1).find($=>$.trim()!=="")??"";/^\s*-\s+/.test(f)||d(0);continue}if(a>0){t.push(` ${te(l.trim())}`);continue}o.push(l.trim())}return i(),d(0),t.join("")}function Bo(e,n){return Q(e)?`<div class="mark mt-6 max-w-[46rem] py-0.5">
     <p class="text-[0.9375rem] font-medium">Is
       <span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${h(e)}</span> you?</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
@@ -120,7 +120,7 @@
           data-proof>${h(n)}</p>`,a=t.length?`<ol class="mt-3 list-decimal space-y-1 pl-5 text-[0.9375rem] leading-relaxed text-ink-soft">
          ${t.map(i=>`<li>${h(i)}</li>`).join("")}
        </ol>`:"",r=!s&&e.expires_at?`<p class="mt-2 text-sm text-ink-soft">This string stops being accepted at
-           ${h(V(e.expires_at))}.</p>`:"";return`<div class="mark mark-inferred mt-6 py-0.5">
+           ${h(V(e.expires_at))}.</p>`:"";return`<div class="mark mark-inferred mt-6 max-w-[46rem] py-0.5">
     ${o}
     ${a}
     ${r}
@@ -129,7 +129,7 @@
       <button id="claim-cancel" type="button" class="btn">Never mind</button>
     </div>
     <p id="claim-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
-  </div>`}function Ko(e){const n=(e?.proved_by??"").trim(),s=(e?.contact??"").trim(),t=(e?.removal??"").trim();return`<div class="mark mt-6 py-0.5" role="status">
+  </div>`}function Ko(e){const n=(e?.proved_by??"").trim(),s=(e?.contact??"").trim(),t=(e?.removal??"").trim();return`<div class="mark mt-6 max-w-[46rem] py-0.5" role="status">
     <p class="text-[0.9375rem] font-medium">The page for
       <span class="data">${h(e.login??"")}</span> is yours</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
@@ -139,18 +139,18 @@
     </p>
     ${t?`<p class="mt-2 text-[0.9375rem] leading-relaxed text-ink-soft">${h(t)}</p>`:""}
     ${Jo(s)}
-  </div>`}function Jo(e){const n=(e??"").trim();return n?`<p class="mt-2 text-sm leading-relaxed text-ink-soft">${h(n)}</p>`:""}function un(e){const n=e.split("/").filter(a=>a!=="");if(n.length===0||n.length>2)return null;const s=n[0];if(!Q(s))return null;if(n.length===1)return{login:s,id:0};const t=n[1];if(!/^[0-9]+$/.test(t))return null;const o=Number(t);return!Number.isSafeInteger(o)||o<=0?null:{login:s,id:o}}function we(e){return Q(e)?`/${encodeURIComponent(e)}`:null}function ut(e){const n=document.querySelector('meta[name="robots"]');n&&(n.content=e?"index, follow":"noindex, nofollow")}function Vo(e){return V(e.scanned_at)||"at an unrecorded time"}function Zo(e,n=!1){const s=`<span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${h(e)}</span>`;if(n){const t=we(e);return`<div class="mark mark-inferred mt-9 py-0.5" role="alert">
+  </div>`}function Jo(e){const n=(e??"").trim();return n?`<p class="mt-2 text-sm leading-relaxed text-ink-soft">${h(n)}</p>`:""}function un(e){const n=e.split("/").filter(a=>a!=="");if(n.length===0||n.length>2)return null;const s=n[0];if(!Q(s))return null;if(n.length===1)return{login:s,id:0};const t=n[1];if(!/^[0-9]+$/.test(t))return null;const o=Number(t);return!Number.isSafeInteger(o)||o<=0?null:{login:s,id:o}}function we(e){return Q(e)?`/${encodeURIComponent(e)}`:null}function ut(e){const n=document.querySelector('meta[name="robots"]');n&&(n.content=e?"index, follow":"noindex, nofollow")}function Vo(e){return V(e.scanned_at)||"at an unrecorded time"}function Zo(e,n=!1){const s=`<span class="data"><span aria-hidden="true" class="text-ink-faint">@</span>${h(e)}</span>`;if(n){const t=we(e);return`<div class="mark mark-inferred mt-9 max-w-[46rem] py-0.5" role="alert">
       <p class="text-[0.9375rem] font-medium">That reading of ${s} is not kept any more</p>
       <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
         This deployment keeps a limited number of readings of an account, and the oldest go as newer
         ones arrive.${t?` The readings it does keep are on <a class="link" href="${h(t)}">that account's own page</a>.`:""} Scanning the account again reads it as it stands now.
       </p>
-    </div>`}return`<div class="mark mark-blocked mt-9 py-0.5" role="alert">
+    </div>`}return`<div class="mark mark-blocked mt-9 max-w-[46rem] py-0.5" role="alert">
     <p class="text-[0.9375rem] font-medium">Nothing is stored for ${s}</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
       This address serves scans this deployment kept, and there is none for that account. That is not
-      a report of an account with nothing to find: nobody has scanned it here. Run one below and read
-      it in this browser.
+      a report of an account with nothing to find: nobody has scanned it here. The line at the top of
+      this page runs one, and the reading opens in this browser.
     </p>
   </div>`}function Xo(e,n,s){const t=Qo(s?.scans??[]),o=[...t.values()].reduce((i,d)=>i+d.length,0),a=sa(s);if(o<2)return a?`<p class="text-sm leading-relaxed text-ink-soft">${a}</p>`:"";const r=we(e);return`<h2 id="earlier-title" class="display text-[1.0625rem]">Readings kept of this account</h2>
     <p class="mt-1 text-sm leading-relaxed text-ink-soft">

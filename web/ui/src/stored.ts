@@ -99,7 +99,7 @@ export function missingNote(login: string, gone = false): string {
   // is one click from the readings that are kept.
   if (gone) {
     const href = profileHref(login);
-    return `<div class="mark mark-inferred mt-9 py-0.5" role="alert">
+    return `<div class="mark mark-inferred mt-9 max-w-[46rem] py-0.5" role="alert">
       <p class="text-[0.9375rem] font-medium">That reading of ${at} is not kept any more</p>
       <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
         This deployment keeps a limited number of readings of an account, and the oldest go as newer
@@ -111,12 +111,12 @@ export function missingNote(login: string, gone = false): string {
       </p>
     </div>`;
   }
-  return `<div class="mark mark-blocked mt-9 py-0.5" role="alert">
+  return `<div class="mark mark-blocked mt-9 max-w-[46rem] py-0.5" role="alert">
     <p class="text-[0.9375rem] font-medium">Nothing is stored for ${at}</p>
     <p class="mt-1 text-[0.9375rem] leading-relaxed text-ink-soft">
       This address serves scans this deployment kept, and there is none for that account. That is not
-      a report of an account with nothing to find: nobody has scanned it here. Run one below and read
-      it in this browser.
+      a report of an account with nothing to find: nobody has scanned it here. The line at the top of
+      this page runs one, and the reading opens in this browser.
     </p>
   </div>`;
 }
