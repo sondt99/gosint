@@ -229,9 +229,9 @@ function goHome(event: Event): void {
  * as a sentence, which is what somebody deciding whether to trust the page is
  * reading for.
  */
-function pageFoot(width: "74rem" | "104rem" = "74rem"): string {
+function pageFoot(width: "74rem" | "100rem" = "74rem"): string {
   return `<footer class="band mt-16 py-7 text-sm text-ink-soft">
-    <div class="gutter mx-auto w-full ${width === "104rem" ? "max-w-[104rem]" : "max-w-[74rem]"}">
+    <div class="gutter mx-auto w-full ${width === "100rem" ? "max-w-[100rem]" : "max-w-[74rem]"}">
       <p class="max-w-[46rem] leading-relaxed">
         gosint reads what GitHub already publishes, says where every fact came from, and records what
         it could not read. Nothing is sent anywhere but GitHub.
@@ -1154,7 +1154,7 @@ function mountDossier(report: Report): void {
          failed at. On the paper, because it is the scan talking and not the
          furniture, and because the calendar below is drawn in the page's own
          ink and would not survive being laid on the band. -->
-    <div class="gutter mx-auto w-full max-w-[104rem] pt-6">
+    <div class="gutter mx-auto w-full max-w-[100rem] pt-6">
       <!-- The same measure as a paragraph inside the report, which is as
            wide as text on this page is ever set. Across a desktop window it
            would otherwise run the whole 1400px as one line. -->
@@ -1187,7 +1187,7 @@ function mountDossier(report: Report): void {
       </aside>
       <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></section>
     </div>
-    ${pageFoot("104rem")}
+    ${pageFoot("100rem")}
   </div>`;
 
   const paneEl = byId("pane");
@@ -1464,7 +1464,7 @@ function mountHistory(read: RepoHistory): void {
       </div>
     </header>
 
-    <div class="gutter mx-auto w-full max-w-[104rem] flex-1 pb-16 pt-7 lg:pt-9">
+    <div class="gutter mx-auto w-full max-w-[100rem] flex-1 pb-16 pt-7 lg:pt-9">
       <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
     </div>
   </div>`;
