@@ -347,8 +347,15 @@ func TestSigningSeparatesBrowserCommitsFromTheAccountsOwn(t *testing.T) {
 	if web.Listed != nil {
 		t.Errorf("GitHub's own key was checked against the profile, which it is not on and never would be")
 	}
-	if !strings.Contains(web.Prov.Note, "web interface") {
+	if !strings.Contains(web.Prov.Note, "committed through GitHub") {
 		t.Errorf("the note does not say what this key means: %q", web.Prov.Note)
+	}
+	// And it does not say where the person was. This key signs everything
+	// committed through GitHub's servers, the contents API and the mobile
+	// app included, so "not made on a machine of this account's" was a
+	// conclusion about a person drawn from a fact about a key.
+	if strings.Contains(web.Prov.Note, "machine of this account") {
+		t.Errorf("the note states where the person was sitting: %q", web.Prov.Note)
 	}
 	// First and last use come from the commits, not from the order read.
 	if web.FirstUsed.Month() != 1 || web.LastUsed.Month() != 3 {

@@ -213,8 +213,17 @@ func TestCodeDropsWhatIsNotAMentionBySomebodyElse(t *testing.T) {
 	if !hasWithheld(report, "code", "1 private repository/repositories matched and were left out") {
 		t.Errorf("the private match is not recorded: %v", report.Warnings)
 	}
-	if !hasNote(report, "code", "3 match(es) were in this account's own repositories or forks") {
+	// Counted apart, because they were established differently. Two were
+	// in repositories this account owns, which GitHub states. One was in a
+	// fork whose name is the name of a repository it owns, which is a name
+	// match and not a reading of what the fork descends from: a stranger's
+	// fork of an unrelated project of the same name is dropped by the same
+	// test, so that one is a gap and not a settled answer.
+	if !hasNote(report, "code", "2 match(es) were in this account's own repositories") {
 		t.Errorf("the account's own matches are not accounted for: %v", report.Warnings)
+	}
+	if !hasGap(report, "code", "1 match(es) were in a fork whose name is the name of a repository this account owns") {
+		t.Errorf("the namesake fork is not accounted for: %v", report.Warnings)
 	}
 }
 

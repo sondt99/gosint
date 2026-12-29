@@ -462,8 +462,14 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 		}
 		switch u.kind {
 		case sigWeb:
+			// What is measured is which key signed the commit. The old
+			// wording went on to say the commits "were not made on a
+			// machine of this account's", which is a conclusion about
+			// where a person was sitting: this key signs everything
+			// committed through GitHub's servers, the contents API and
+			// the mobile app included, not only the browser.
 			row.Prov = Prov(signingSource, model.Verified,
-				"GitHub's own key, which signs what is committed through the web interface: an edit in the browser, a merge button, an accepted suggestion. These commits were not made on a machine of this account's")
+				"GitHub's own key, which signs whatever is committed through GitHub itself rather than pushed: an edit in the browser, a merge button, an accepted suggestion, the contents API, the mobile app")
 		default:
 			if known, ok := listed[u.kind]; ok {
 				// The listed set is GitHub's key ids. A PGP signature
@@ -476,9 +482,15 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 				_, has := known[probe]
 				row.Listed = boolPtr(has)
 			}
-			note := "read out of the signature on commits this account authored"
+			// The corpus is built with ?author={login}, and a git
+			// signature is made by the committer, who is somebody else
+			// whenever a maintainer applies, rebases or cherry-picks the
+			// patch. The commit is the account's; the key on it may not
+			// be, and the reader is told so rather than left to read
+			// every key here as this person's own.
+			note := "read out of the signature on commits this account authored. A signature is made by whoever committed, which on a patch somebody else applied is not the author, so a key here is not certainly this account's"
 			if row.Listed != nil && !*row.Listed {
-				note += ". The profile does not list this key now: it was rotated, removed, or never uploaded, and nothing here says which"
+				note += ". The profile does not list this key now: it was rotated, removed, never uploaded, or belongs to whoever committed, and nothing here says which"
 			}
 			row.Prov = Prov(signingSource, model.Verified, note)
 		}
@@ -575,8 +587,12 @@ type gpgKeyListJSON struct {
 }
 
 func signingGPGKeys(ctx context.Context, t *Task, collector string) (map[string]bool, bool) {
-	var raw []gpgKeyListJSON
-	if err := t.Client.GetJSON(ctx, "/users/"+t.Target+"/gpg_keys", &raw); err != nil {
+	// Paginated, not a bare GET: the endpoint answers thirty by default,
+	// and a key past the thirtieth used to be invisible, which made a key
+	// the profile does list read as one it no longer shows. The failure
+	// ran toward a false claim rather than toward a gap.
+	raw, _, err := readList[gpgKeyListJSON](ctx, t, collector, "the GPG keys this account lists", "/users/"+t.Target+"/gpg_keys", 0)
+	if err != nil {
 		t.Warn(collector, "the GPG keys this account lists could not be read (%v), so whether it still shows the keys it signs with is not known", err)
 		return nil, false
 	}
@@ -599,8 +615,9 @@ type sshSigningKeyJSON struct {
 }
 
 func signingSSHKeys(ctx context.Context, t *Task, collector string) (map[string]bool, bool) {
-	var raw []sshSigningKeyJSON
-	if err := t.Client.GetJSON(ctx, "/users/"+t.Target+"/ssh_signing_keys", &raw); err != nil {
+	// Paginated, for the same reason as the GPG list above.
+	raw, _, err := readList[sshSigningKeyJSON](ctx, t, collector, "the SSH signing keys this account lists", "/users/"+t.Target+"/ssh_signing_keys", 0)
+	if err != nil {
 		t.Warn(collector, "the SSH signing keys this account lists could not be read (%v), so whether it still shows the keys it signs with is not known", err)
 		return nil, false
 	}

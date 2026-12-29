@@ -127,8 +127,10 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 		unchecked int
 		private   int
 		mine      int
-		estimates int
-		firstErr  error
+		// namesakeFork counts a fork dropped on a name match alone.
+		namesakeFork int
+		estimates    int
+		firstErr     error
 	)
 	for _, q := range queries {
 		if ctx.Err() != nil {
@@ -174,8 +176,12 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 			// The account's own repositories, and forks of them, are not a
 			// mention by somebody else. The query says so too, and this
 			// says it again in case the qualifier was not honoured.
-			if strings.EqualFold(owner, t.Target) || c.ownFork(t, repo, it.Repository.Fork) {
+			if strings.EqualFold(owner, t.Target) {
 				mine++
+				continue
+			}
+			if c.ownFork(t, repo, it.Repository.Fork) {
+				namesakeFork++
 				continue
 			}
 			key := strings.ToLower(q.kind + "\x00" + repo + "\x00" + it.Path)
@@ -219,10 +225,19 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 		t.SetCodeMentions(rows)
 	}
 
-	owners, byOwner := 0, map[string]bool{}
+	owners, ownersElsewhere, byOwner := 0, 0, map[string]bool{}
 	for _, r := range rows {
 		if r.Kind == codeKindOwners {
-			owners++
+			// GitHub honours a CODEOWNERS file in three places and nowhere
+			// else. The search matches the name at any path, so a test
+			// fixture, a vendored template or packages/x/CODEOWNERS used to
+			// be counted as a maintainer role the repository states, which
+			// a file GitHub never reads does not state at all.
+			if codeOwnersHonoured(r.Path) {
+				owners++
+			} else {
+				ownersElsewhere++
+			}
 		}
 		if r.Kind == codeKindAddress {
 			byOwner[strings.ToLower(r.Owner)] = true
@@ -231,11 +246,19 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 	t.AddStats(
 		model.Stat{Label: "Code searches run", Value: asked,
 			Note: fmt.Sprintf("of %d planned, out of a budget of %d. Code search allows ten requests a minute and only the first page of each is read", len(queries), budget)},
-		model.Stat{Label: "Files naming the account in other repositories", Value: len(rows)},
 	)
+	// No counter for a read that never happened. A zero here would say the
+	// other repositories name this account nowhere, which is not what a run
+	// of failed searches measured. The same rule unlinked.go states.
+	if asked > failed {
+		t.AddStats(model.Stat{Label: "Files naming the account in other repositories", Value: len(rows)})
+	}
 	if owners > 0 {
 		t.AddStats(model.Stat{Label: "Repositories that make it a code owner", Value: owners,
-			Note: "a CODEOWNERS file naming the account makes it a required reviewer of those paths: a maintainer role the repository itself states"})
+			Note: "a CODEOWNERS file naming the account, at a path GitHub reads one from, makes it a required reviewer of those paths: a maintainer role the repository itself states"})
+	}
+	if ownersElsewhere > 0 {
+		t.Note(c.Name(), "%d file(s) named CODEOWNERS naming this account sit where GitHub does not read one from, which is anywhere but the repository root, .github/ or docs/. They are listed as mentions and not counted as a maintainer role, because a file GitHub never reads states nothing", ownersElsewhere)
 	}
 	if len(byOwner) > 0 {
 		t.AddStats(model.Stat{Label: "Accounts whose repositories carry one of its addresses", Value: len(byOwner)})
@@ -252,7 +275,15 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 		t.Withheld(c.Name(), "%d private repository/repositories matched and were left out: only the token running this scan can see them", private)
 	}
 	if mine > 0 {
-		t.Note(c.Name(), "%d match(es) were in this account's own repositories or forks of them, which is not a mention by somebody else", mine)
+		t.Note(c.Name(), "%d match(es) were in this account's own repositories, which is not a mention by somebody else", mine)
+	}
+	if namesakeFork > 0 {
+		// Said as what it is. The test is "a fork, whose name is the name of
+		// a repository this account owns", with nothing read about what it
+		// was forked from, so a stranger's fork of an unrelated dotfiles or
+		// cli is dropped by the same test. Dropping is the safe direction,
+		// but calling it this account's own would be a claim nobody measured.
+		t.Warn(c.Name(), "%d match(es) were in a fork whose name is the name of a repository this account owns, and were left out as copies of its own work. What the fork descends from was not read, so a fork of somebody else's project that happens to share the name was left out too", namesakeFork)
 	}
 	if failed > 0 {
 		t.Warn(c.Name(), "%d of %d code search(es) failed (the first: %v), so files they would have found are missing", failed, asked, firstErr)
@@ -341,6 +372,14 @@ func codeAddresses(t *Task) []string {
 		}
 		out = append(out, v.addr)
 	}
+	// Said out loud. The addresses are ranked by how often they were seen
+	// and the rest are never asked about, so an account with twelve of them
+	// got a section that looks complete after three questions. An empty
+	// section read as an empty truth is the failure this tool is built to
+	// avoid, and a cap nobody is told about makes one.
+	if left := len(list) - len(out); left > 0 {
+		t.Warn(Code{}.Name(), "%d of this account's %d addresses were not searched for: only the %d most often seen are, to stay inside the ten code searches a minute GitHub allows. Files carrying the others are not in this section", left, len(list), codeAddressQueries)
+	}
 	return out
 }
 
@@ -350,6 +389,18 @@ func (c Code) search(ctx context.Context, t *Task, q string, out *codeResult) er
 	v.Set("q", q)
 	v.Set("per_page", fmt.Sprint(codePageSize))
 	return t.Client.GetAcceptJSON(ctx, "/search/code?"+v.Encode(), codeTextMatch, out)
+}
+
+// codeOwnersHonoured reports whether a CODEOWNERS file at this path is one
+// GitHub reads. It reads the repository root, .github/ and docs/, and
+// nothing else: a file anywhere else is a fixture, a template or a vendored
+// copy, and it makes nobody a reviewer of anything.
+func codeOwnersHonoured(path string) bool {
+	switch strings.ToUpper(strings.TrimPrefix(path, "/")) {
+	case "CODEOWNERS", ".GITHUB/CODEOWNERS", "DOCS/CODEOWNERS":
+		return true
+	}
+	return false
 }
 
 // ownFork reports whether a repository is a fork of one the account owns.
