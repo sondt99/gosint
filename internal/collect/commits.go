@@ -168,11 +168,28 @@ feed:
 	}
 
 	set := mergeCommits(t, forks, all)
+	// "The real number" was published whatever the walk had managed, and the
+	// walk visits the most active repositories and no others, so on any
+	// account with more repositories than the cut it was a number that had
+	// skipped some by design. It is the real number of what was walked; what
+	// it is the real number of has to be said.
+	uniqueNote := "distinct commit SHAs authored by the target. This is the real number: it is what a human wrote"
+	switch {
+	case dropped > 0 && queued < len(targets):
+		uniqueNote = fmt.Sprintf("distinct commit SHAs authored by the target, across the %d repositories this walk reached. %d more were left out as less active and %d were never started, so this is a floor and not the whole of what the account wrote",
+			queued, dropped, len(targets)-queued)
+	case dropped > 0:
+		uniqueNote = fmt.Sprintf("distinct commit SHAs authored by the target, across the %d most active repositories, which is what this walk visits. %d others were not walked, so this is a floor and not the whole of what the account wrote",
+			len(targets), dropped)
+	case queued < len(targets):
+		uniqueNote = fmt.Sprintf("distinct commit SHAs authored by the target. The walk was stopped after %d of %d repositories, so this is a floor",
+			queued, len(targets))
+	}
 	t.AddStats(
 		model.Stat{
 			Label: "unique authored commits",
 			Value: set.Unique(),
-			Note:  "distinct commit SHAs authored by the target. This is the real number: it is what a human wrote",
+			Note:  uniqueNote,
 		},
 		model.Stat{
 			Label: "fork reach (sightings)",

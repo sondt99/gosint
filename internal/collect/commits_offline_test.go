@@ -138,8 +138,8 @@ func TestCommitSampleReadsPagesUntilAShortOne(t *testing.T) {
 	if len(report.Commits) != 130 {
 		t.Fatalf("commits = %d, want 130", len(report.Commits))
 	}
-	if s, ok := statOf(report, "Public commits attributed by GitHub"); !ok || s.Value != 130 {
-		t.Errorf("total = %d (present %v), want 130", s.Value, ok)
+	if s, ok := statOf(report, "Public commit sightings attributed by GitHub"); !ok || s.Value != 130 {
+		t.Errorf("sightings = %d (present %v), want 130", s.Value, ok)
 	}
 	if s, ok := statOf(report, "Commits read in detail"); !ok || s.Value != 130 {
 		t.Errorf("read in detail = %d (present %v), want 130", s.Value, ok)
@@ -179,8 +179,9 @@ func TestCommitSampleCountsOneHashOnce(t *testing.T) {
 		t.Errorf("Commits read in detail = %d, want 1", s.Value)
 	}
 	// Search counts sightings, so its total is 3 and the report must say
-	// that only part of it is unique work.
-	if !hasGap(report, "commits", "newest 1 of 3") {
+	// that only part of it is unique work, in words that do not call the
+	// two numbers the same kind of thing.
+	if !hasGap(report, "commits", "1 distinct commits read, against 3 sightings") {
 		t.Errorf("the gap between sightings and commits must be stated, got %v", warningsOf(report, "commits"))
 	}
 }
@@ -499,11 +500,11 @@ func TestCommitSampleSearchCeiling(t *testing.T) {
 	if len(gh.requestsTo(commitSearchPath)) != 2 {
 		t.Errorf("the ceiling is final and must not be retried or paged past, got %d requests", len(gh.requestsTo(commitSearchPath)))
 	}
-	if !hasGap(report, "commits", "newest 100 of 1500") {
+	if !hasGap(report, "commits", "100 distinct commits read, against 1500 sightings") {
 		t.Errorf("a history cut off by the ceiling must say how much is missing, got %v", warningsOf(report, "commits"))
 	}
-	if s, _ := statOf(report, "Public commits attributed by GitHub"); s.Value != 1500 {
-		t.Errorf("total = %d, want the 1500 GitHub reported", s.Value)
+	if s, _ := statOf(report, "Public commit sightings attributed by GitHub"); s.Value != 1500 {
+		t.Errorf("sightings = %d, want the 1500 GitHub reported", s.Value)
 	}
 }
 
@@ -525,7 +526,7 @@ func TestCommitSampleSpentSearchAllowance(t *testing.T) {
 	if !hasGap(report, "commits", "search allowance ran out after 1 page") {
 		t.Errorf("a sample cut short by the rate limit must say so, got %v", warningsOf(report, "commits"))
 	}
-	if !hasGap(report, "commits", "newest 100 of 900") {
+	if !hasGap(report, "commits", "100 distinct commits read, against 900 sightings") {
 		t.Errorf("the report must say how much is missing, got %v", warningsOf(report, "commits"))
 	}
 }
@@ -588,7 +589,7 @@ func TestCommitSampleFailedSearchPublishesNoTotal(t *testing.T) {
 	task.AddCommits(model.Commit{SHA: "kept", Repo: "target/app"})
 	_ = runCollector(task, Commits{})
 
-	if s, ok := statOf(task.Report(), "Public commits attributed by GitHub"); ok {
+	if s, ok := statOf(task.Report(), "Public commit sightings attributed by GitHub"); ok {
 		t.Errorf("the search never answered, yet the report states %d as %q", s.Value, s.Note)
 	}
 }
@@ -786,6 +787,22 @@ func TestCommitWalkRepositoryCapIsRecorded(t *testing.T) {
 	report := task.Report()
 	if !hasGap(report, "commits", "1 others were not walked") {
 		t.Errorf("repositories left out by the cap must be counted in a warning, got %v", warningsOf(report, "commits"))
+	}
+	// And the count itself must not call what it reached the whole of what
+	// the account wrote. The walk visits the most active repositories and no
+	// others, so on any account past the cut the number has skipped some by
+	// design, and "this is the real number: it is what a human wrote" was
+	// published beside it whatever the walk had managed. A gap further down
+	// the report is not enough: a reader takes a figure with its own note.
+	s, ok := statOf(report, "unique authored commits")
+	if !ok {
+		t.Fatalf("no count of unique authored commits: %v", report.Stats)
+	}
+	if strings.Contains(s.Note, "This is the real number") {
+		t.Errorf("a count that skipped a repository is called the real number: %q", s.Note)
+	}
+	if !strings.Contains(s.Note, "floor") {
+		t.Errorf("the note does not say the count is a floor: %q", s.Note)
 	}
 }
 
@@ -1043,5 +1060,50 @@ func TestAnUnattributedRowIsNotResolvedInFavourOfAttribution(t *testing.T) {
 		if c.SHA == "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0" {
 			t.Errorf("a row GitHub attributed to nobody was recorded as this account's: %+v", c)
 		}
+	}
+}
+
+// TestTheSearchTotalIsNotCalledACountOfCommits: commit search answers one row
+// per commit per repository it is indexed in, so a commit that reached an
+// indexed fork or was cherry picked elsewhere is counted once for each. The
+// walk path already says this in its own words and names the gap fork
+// pollution, with a note warning that search reports hundreds of thousands of
+// hits for an account with thousands of commits. The sample path published
+// the very same number under "Public commits attributed by GitHub", which
+// reads as a count of what a person wrote, and warned "the newest N of M"
+// comparing distinct hashes against sightings as though they were one kind
+// of number.
+func TestTheSearchTotalIsNotCalledACountOfCommits(t *testing.T) {
+	gh := newFakeGitHub(t)
+	// One commit, indexed in three repositories: the way an account with a
+	// single popular commit reads as an account with three.
+	gh.rest(commitSearchPath).reply(http.StatusOK, commitSearchPage(t, 3,
+		commitHit{Repo: "target/app", SHA: "aaa", Email: "user@example.com", Date: "2026-10-01T09:00:00Z"},
+		commitHit{Repo: "a-fan/app", SHA: "aaa", Email: "user@example.com", Date: "2026-10-01T09:00:00Z", Fork: true},
+		commitHit{Repo: "another/app", SHA: "aaa", Email: "user@example.com", Date: "2026-10-01T09:00:00Z", Fork: true},
+	))
+
+	task := NewTask(tokenClient(t, gh), "target", sampleOptions())
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if _, ok := statOf(report, "Public commits attributed by GitHub"); ok {
+		t.Error("a count of sightings is published under a label that reads as a count of commits")
+	}
+	s, ok := statOf(report, "Public commit sightings attributed by GitHub")
+	if !ok {
+		t.Fatalf("no sightings count: %v", report.Stats)
+	}
+	if s.Value != 3 {
+		t.Errorf("sightings = %d, want the 3 search answered", s.Value)
+	}
+	if !strings.Contains(s.Note, "once per repository") {
+		t.Errorf("the note does not say what search counts: %q", s.Note)
+	}
+	// And the account wrote one commit.
+	if read, _ := statOf(report, "Commits read in detail"); read.Value != 1 {
+		t.Errorf("commits read in detail = %d, want 1: one hash, three sightings", read.Value)
 	}
 }

@@ -910,8 +910,8 @@ func (d Declared) fromRepos(t *Task, links *declaredLinks) {
 		// was fetched, and a repository of this name with Pages turned off
 		// serves nothing.
 		lk := link{kind: linkWebsite, platform: "website", handle: site, host: site, url: "https://" + site}
-		links.add("repository homepages", lk.presence("repository "+t.Target+"/"+site, Prov(source, model.Inferred,
-			"the account owns a repository of this name, which is where GitHub serves a personal site from. The site was not opened, so it may not be published")))
+		links.add("repository homepages", lk.presenceAs("repository "+t.Target+"/"+site, model.BasisSameName, Prov(source, model.Inferred,
+			"the account owns a repository of this name, which is where GitHub serves a personal site from. The site was not opened, so it may not be published, and the account does not link to it anywhere this scan read")))
 	}
 }
 
@@ -987,7 +987,12 @@ func (l *declaredLinks) add(place string, p model.Presence) {
 // statNote says how many rows each place handed over.
 func (l *declaredLinks) statNote() string {
 	if len(l.places) == 0 {
-		return "nothing the account links to was found in its profile, its profile README, its funding files or its repository homepages"
+		// Which of those four were read is not known here, and any of them
+		// can fail on its own: a README that 404s, a funding file that is
+		// not there, a repository list that stopped part way. Each failure
+		// records its own gap, and this sentence used to read over the top
+		// of them as a finding about the account.
+		return "no link was found in what this scan read of the account's profile, its profile README, its funding files and its repository homepages. Any of those that could not be read is recorded as a gap, and an empty list here is not by itself evidence that the account links to nothing"
 	}
 	parts := make([]string, 0, len(l.places))
 	for _, place := range l.places {
@@ -1028,7 +1033,19 @@ type link struct {
 }
 
 func (lk link) presence(via string, prov model.Provenance) model.Presence {
-	return model.Presence{Platform: lk.platform, Handle: lk.handle, URL: lk.url, Detail: lk.detail, Basis: model.BasisDeclared, Via: via, Prov: prov}
+	return lk.presenceAs(via, model.BasisDeclared, prov)
+}
+
+// presenceAs is presence for a row this collector worked out rather than
+// read. Everything here used to carry BasisDeclared, whose own definition is
+// "the account itself links to it, in its profile, its profile README or a
+// funding file", and one row in this file is none of those: a personal site
+// guessed from the name of a repository the account owns. Nobody wrote that
+// address anywhere. The basis is the strongest thing a report says about a
+// presence, it is what the comparison of two scans ranks, and the row sat at
+// the top of the list beside addresses the account had actually published.
+func (lk link) presenceAs(via, basis string, prov model.Provenance) model.Presence {
+	return model.Presence{Platform: lk.platform, Handle: lk.handle, URL: lk.url, Detail: lk.detail, Basis: basis, Via: via, Prov: prov}
 }
 
 // linkSub says what a subdomain of a service's host is.

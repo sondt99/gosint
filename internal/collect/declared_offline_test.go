@@ -1084,27 +1084,31 @@ func TestDeclaredRestatesWhatTheReportHolds(t *testing.T) {
 	}
 	report := task.Report()
 	got := presenceBy(report)
-	want := map[string]string{
-		"website example.com":                "profile",
-		"twitter target":                     "profile, profile readme",
-		"linkedin target-dev":                "profile",
-		"mastodon target@social.example.org": "profile",
-		"website portfolio.example.net":      "profile",
-		"website docs.example.com":           "profile readme, homepage of target/app",
-		"website lib.example.com":            "homepage of target/lib",
-		"website target.github.io":           "repository target/target.github.io",
+	// The basis is per row, not one for the lot. BasisDeclared means the
+	// account itself links to it, which is true of every row below but the
+	// last: that one is a site worked out from the name of a repository the
+	// account owns, and nobody wrote its address anywhere.
+	want := map[string]struct{ via, basis string }{
+		"website example.com":                {"profile", model.BasisDeclared},
+		"twitter target":                     {"profile, profile readme", model.BasisDeclared},
+		"linkedin target-dev":                {"profile", model.BasisDeclared},
+		"mastodon target@social.example.org": {"profile", model.BasisDeclared},
+		"website portfolio.example.net":      {"profile", model.BasisDeclared},
+		"website docs.example.com":           {"profile readme, homepage of target/app", model.BasisDeclared},
+		"website lib.example.com":            {"homepage of target/lib", model.BasisDeclared},
+		"website target.github.io":           {"repository target/target.github.io", model.BasisSameName},
 	}
 	if keys := presenceKeys(report); len(keys) != len(want) {
 		t.Errorf("rows = %v, want %d: not a fork's homepage, not another owner's, not a GitHub address", keys, len(want))
 	}
-	for key, via := range want {
+	for key, w := range want {
 		p, ok := got[key]
 		if !ok {
 			t.Errorf("no row for %q", key)
 			continue
 		}
-		if !strings.EqualFold(p.Via, via) || p.Basis != model.BasisDeclared {
-			t.Errorf("%s is recorded via %q as %q, want via %q", key, p.Via, p.Basis, via)
+		if !strings.EqualFold(p.Via, w.via) || p.Basis != w.basis {
+			t.Errorf("%s is recorded via %q as %q, want via %q as %q", key, p.Via, p.Basis, w.via, w.basis)
 		}
 	}
 	// GitHub's own word for the service settles what the address only
@@ -1333,5 +1337,79 @@ func TestDeclaredSponsorshipPageRefusesARowThatIsNotOne(t *testing.T) {
 	}
 	if r := task.Report(); r.Extras != nil && len(r.Extras.Sponsoring) != 0 {
 		t.Errorf("sponsoring = %v, want none of it", r.Extras.Sponsoring)
+	}
+}
+
+// TestASiteNobodyLinkedToIsNotRecordedAsDeclared: the basis is the strongest
+// thing a report says about a presence, it is what a comparison of two scans
+// ranks, and every row this collector made carried BasisDeclared because the
+// constructor wrote it in. One row is not declared: a personal site worked
+// out from the name of a repository the account owns. Nobody wrote that
+// address anywhere, nothing was fetched, and a repository of that name with
+// Pages turned off serves nothing. It sat at the top of the list beside
+// addresses the account had actually published.
+func TestASiteNobodyLinkedToIsNotRecordedAsDeclared(t *testing.T) {
+	gh := newFakeGitHub(t)
+	sponsorTab(gh, "target", http.StatusOK, "")
+	gh.rest(declaredReadmePath).reply(http.StatusNotFound, `{"message":"Not Found"}`)
+
+	task := NewTask(anonymousClient(t, gh), "target", DefaultOptions().Anonymous())
+	task.SetProfile(model.Profile{Login: "target"})
+	task.SetRepos([]model.Repo{
+		{FullName: "target/target.github.io", Owner: "target", Name: "target.github.io", Relation: "owned"},
+	})
+	if err := runCollector(task, Declared{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+
+	p, ok := presenceBy(task.Report())["website target.github.io"]
+	if !ok {
+		t.Fatalf("no row for the site: %v", presenceKeys(task.Report()))
+	}
+	if p.Basis == model.BasisDeclared {
+		t.Error("a site the account never linked to is recorded as one it declared")
+	}
+	if p.Basis != model.BasisSameName {
+		t.Errorf("basis = %q, want %q: a repository name matching a host and nothing else", p.Basis, model.BasisSameName)
+	}
+	if p.Prov.Confidence != model.Inferred {
+		t.Errorf("confidence = %q, want %q", p.Prov.Confidence, model.Inferred)
+	}
+}
+
+// TestAnEmptyLinkListDoesNotClaimTheSourcesWereRead: the note under an empty
+// list said "nothing the account links to was found in its profile, its
+// profile README, its funding files or its repository homepages", which
+// states an absence in four places. Any of them can fail on its own, each
+// failure records its own gap, and this sentence read over the top of them
+// as a finding about the account.
+func TestAnEmptyLinkListDoesNotClaimTheSourcesWereRead(t *testing.T) {
+	gh := newFakeGitHub(t)
+	sponsorTab(gh, "target", http.StatusOK, "")
+	// The README is one of the four the sentence speaks for, and it failed.
+	gh.rest(declaredReadmePath).reply(http.StatusServiceUnavailable, `{"message":"Server Error"}`)
+
+	task := NewTask(anonymousClient(t, gh), "target", DefaultOptions().Anonymous())
+	task.SetProfile(model.Profile{Login: "target"})
+	if err := runCollector(task, Declared{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if len(report.Presence) != 0 {
+		t.Fatalf("presence = %v, want none", presenceKeys(report))
+	}
+	s, ok := statOf(report, "Links the account declares")
+	if !ok {
+		t.Fatalf("no counter for the links: %v", report.Stats)
+	}
+	if strings.HasPrefix(s.Note, "nothing the account links to was found") {
+		t.Errorf("an empty list is published as an absence in four places: %q", s.Note)
+	}
+	if !strings.Contains(s.Note, "what this scan read") {
+		t.Errorf("the note does not limit itself to what was read: %q", s.Note)
+	}
+	if report.Gaps() == 0 {
+		t.Errorf("a source failed and nothing records it: %v", report.Warnings)
 	}
 }

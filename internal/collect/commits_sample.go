@@ -288,22 +288,34 @@ func (c Commits) sampleBySearch(ctx context.Context, t *Task, alongsideWalk bool
 		// the sample against.
 		return nil
 	}
-	// Not "exact count in public repositories". It is what commit search
-	// answers for author:{login}, which counts a commit only where GitHub
-	// has tied the authoring address to this account and only in what it
-	// has indexed. A commit written under an address never added to the
-	// profile is not in it, and that is the ordinary case for anyone who
-	// has used a work laptop. The number is a floor with a name on it.
-	t.AddStats(model.Stat{Label: "Public commits attributed by GitHub", Value: total,
-		Note: "what commit search answers for this account as the author. It counts a commit only where GitHub tied the authoring address to the account, so commits written under an address never added to the profile are not in it"})
+	// Two things this is not. Not "exact count in public repositories": it
+	// is what commit search answers for author:{login}, which counts a
+	// commit only where GitHub has tied the authoring address to this
+	// account and only in what it has indexed, so a commit written under an
+	// address never added to the profile is not in it, which is the ordinary
+	// case for anyone who has used a work laptop.
+	//
+	// And not a count of commits. Search answers one row per commit per
+	// repository it is indexed in, so a commit that reached an indexed fork
+	// or was cherry picked into another repository is counted once for each.
+	// The walk path states this in its own words and calls the gap fork
+	// pollution; this path published the same number under a label that
+	// reads as a count of what a person wrote. The label says sightings now,
+	// which is what it is.
+	t.AddStats(model.Stat{Label: "Public commit sightings attributed by GitHub", Value: total,
+		Note: "what commit search answers for this account as the author, counted once per repository a commit is indexed in rather than once per commit. It counts a commit only where GitHub tied the authoring address to the account, so commits written under an address never added to the profile are not in it"})
 	if alongsideWalk {
 		return nil
 	}
+	// len(commits) is distinct hashes and total is sightings, so the two
+	// are not the same kind of number and the comparison between them only
+	// says the sample stopped short, never by how much.
 	if total > len(commits) {
-		t.Warn(c.Name(), "commit history is a sample: the newest %d of %d commits GitHub attributes to this account. Older commits, and their addresses, are not in this report", len(commits), total)
+		t.Warn(c.Name(), "commit history is a sample: %d distinct commits read, against %d sightings GitHub attributes to this account. A sighting is one commit in one repository and the same commit can be several, so the sample is short by somewhere between one commit and %d. Older commits, and their addresses, are not in this report",
+			len(commits), total, total-len(commits))
 	}
 	t.AddStats(model.Stat{Label: "Commits read in detail", Value: len(commits),
-		Note: "the newest ones, counted once per hash"})
+		Note: "distinct commit hashes, counted once each however many repositories they were seen in"})
 	return nil
 }
 
