@@ -280,8 +280,21 @@ type Task struct {
 	// to control.
 	answers map[string]any
 	// privateDropped counts private repositories refused at the door.
+	//
+	// The notice about them used to be written in Finish, and a checkpoint
+	// is written from Report, which runs long before Finish does. So a scan
+	// that was cut short and resumed saved a report with nothing in it about
+	// the repositories it had withheld, the resumed run never saw those
+	// repositories again because their collector did not run again, and the
+	// finished report said nothing had been kept out. The one statement a
+	// reader needs in order to know the report is not the whole picture is
+	// the one a resume dropped.
+	//
+	// It is written as it happens now, and privateNotice is where in the
+	// report it sits so the count can be brought up to date in place rather
+	// than said once per batch.
 	privateDropped int
-	privateWarned  bool
+	privateNotice  int
 
 	// Progress is an optional hook the UIs use for live status.
 	Progress func(collector, message string)
@@ -323,12 +336,6 @@ func (t *Task) Finish() model.Report {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.report.FinishedAt = time.Now().UTC()
-	if t.privateDropped > 0 && !t.privateWarned {
-		t.privateWarned = true
-		t.report.AddNotice(model.KindWithheld, "runner", fmt.Sprintf(
-			"%d private repository/repositories were kept out of this report. The token running the scan could see them, an outside observer cannot, and a report on public exposure must read the same whoever runs it",
-			t.privateDropped))
-	}
 	// A real copy, as Report gives: the task is not finished with in the
 	// sense of unreachable, and the caller owns what it is handed.
 	return t.report.Clone()
@@ -352,7 +359,32 @@ func (t *Task) publicOnlyLocked(in []model.Repo) []model.Repo {
 		}
 		out = append(out, r)
 	}
+	t.notePrivateLocked()
 	return out
+}
+
+// notePrivateLocked keeps the report's statement about withheld private
+// repositories level with the count, writing it the first time and rewriting
+// that same entry afterwards. The caller holds mu.
+//
+// A resumed scan starts with privateNotice at nought, so it writes an entry
+// of its own and leaves the one the earlier run saved where it is. Two
+// entries, each true of the run that wrote it, is the honest shape: there is
+// no way to add the two counts without reading a number back out of a
+// sentence, and a reader is told about both.
+func (t *Task) notePrivateLocked() {
+	if t.privateDropped == 0 {
+		return
+	}
+	msg := fmt.Sprintf(
+		"%d private repository/repositories were kept out of this report. The token running the scan could see them, an outside observer cannot, and a report on public exposure must read the same whoever runs it",
+		t.privateDropped)
+	if t.privateNotice > 0 {
+		t.report.Warnings[t.privateNotice-1].Message = msg
+		return
+	}
+	t.report.AddNotice(model.KindWithheld, "runner", msg)
+	t.privateNotice = len(t.report.Warnings)
 }
 
 // Anonymous reports whether the scan is running without a GitHub credential.
@@ -375,6 +407,10 @@ func (t *Task) Restore(saved model.Report) {
 	// The id belongs to the run that stored the report, never to a run that
 	// continues from it.
 	t.report.RunID = 0
+	// The restored report's own notice about withheld repositories, if it
+	// carries one, belongs to the run that wrote it and stays where it is.
+	// This run counts from nought and writes its own.
+	t.privateDropped, t.privateNotice = 0, 0
 }
 
 // SetPlan records how this scan was asked to run: the options as applied,

@@ -341,7 +341,7 @@ func (c Contribs) Collect(ctx context.Context, t *Task) error {
 
 	// The cross check runs even when years failed, because it is one cheap
 	// call and it is the only other place a non owned repository surfaces.
-	crossed := c.crossCheck(ctx, t, seenRepos)
+	crossed, crossRan := c.crossCheck(ctx, t, seenRepos)
 
 	t.AddStats(
 		model.Stat{
@@ -367,7 +367,7 @@ func (c Contribs) Collect(ctx context.Context, t *Task) error {
 		model.Stat{
 			Label: "distinct repos contributed to",
 			Value: len(seenRepos),
-			Note:  fmt.Sprintf("distinct repositories named by the year walk, including %d found only by the repositoriesContributedTo cross check", crossed),
+			Note:  contribCrossNote(crossed, crossRan),
 		},
 	)
 	return nil
@@ -460,7 +460,12 @@ func contribWalk(ctx context.Context, t *Task, w slice.Window, depth int, tally 
 			contribMergeTally(tally, sub)
 			return col, saturated, nil
 		}
-		t.Warn("contribs", "bisection of %s recovered %d repositories against %d in the capped page, keeping the capped page: repositories are missing from this window", w, len(sub), capped)
+		// contribPublicCount and not len: the comparison four lines up is
+		// between public counts, and printing the raw length put a number
+		// in the sentence that the decision never used. On a token that can
+		// see private work it read "recovered 12 against 10, keeping the
+		// capped page", which looks like the tool contradicting itself.
+		t.Warn("contribs", "bisection of %s recovered %d public repositories against %d in the capped page, keeping the capped page: repositories are missing from this window", w, contribPublicCount(sub), capped)
 	} else if saturated {
 		t.Warn("contribs", "window %s is still saturated at bisection depth %d, repositories are missing from this window", w, depth)
 	}
@@ -589,19 +594,22 @@ func contribYearNote(w slice.Window, private int, saturated bool) string {
 }
 
 // crossCheck runs repositoriesContributedTo once and adds anything the year
-// walk never named. It returns how many repositories only this query found.
-func (c Contribs) crossCheck(ctx context.Context, t *Task, seen map[string]struct{}) int {
+// walk never named. It returns how many repositories only this query found,
+// and whether it ran at all: nought from a query that failed and nought from
+// a query that answered and added nothing are different facts, and the
+// counter's note states one of them.
+func (c Contribs) crossCheck(ctx context.Context, t *Task, seen map[string]struct{}) (int, bool) {
 	if err := ctx.Err(); err != nil {
-		return 0
+		return 0, false
 	}
 	var out contribReposResult
 	if err := graphQL(ctx, t, c.Name(), "the cross check of repositories contributed to", contribReposQuery, map[string]any{"u": t.Target}, &out); err != nil {
 		t.Warn(c.Name(), "repositoriesContributedTo cross check failed, the repository list is the year walk alone: %v", err)
-		return 0
+		return 0, false
 	}
 	if out.User == nil {
 		t.Warn(c.Name(), "repositoriesContributedTo returned no user node for %q", t.Target)
-		return 0
+		return 0, false
 	}
 	list := out.User.RepositoriesContributedTo
 	if list.TotalCount > len(list.Nodes) {
@@ -651,13 +659,24 @@ func (c Contribs) crossCheck(ctx context.Context, t *Task, seen map[string]struc
 		found++
 	}
 	if len(add) == 0 {
-		return 0
+		return 0, true
 	}
 	t.AddRepos(add...)
 	if found > 0 {
 		t.Say(c.Name(), "cross check added %d repositories the year walk missed", found)
 	}
-	return found
+	return found, true
+}
+
+// contribCrossNote words the repository count against what the cross check
+// managed. A cross check that failed returned nought like one that answered
+// and added nothing, and the note then read "including 0 found only by the
+// cross check", which says the query ran.
+func contribCrossNote(crossed int, ran bool) string {
+	if !ran {
+		return "distinct repositories named by the year walk. The repositoriesContributedTo cross check, which is the only other place a repository the account does not own surfaces, did not answer, so repositories it would have added are missing from this number"
+	}
+	return fmt.Sprintf("distinct repositories named by the year walk, including %d found only by the repositoriesContributedTo cross check", crossed)
 }
 
 // contribRepoToModel converts a GraphQL repository node into the report type.

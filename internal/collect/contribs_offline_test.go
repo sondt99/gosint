@@ -760,3 +760,40 @@ func TestContribsPartialGraphQLAnswerIsRecorded(t *testing.T) {
 		t.Error("GitHub said part of the answer is missing and nothing in report.Warnings records it")
 	}
 }
+
+// TestACrossCheckThatNeverRanIsNotACrossCheckThatFoundNothing: the count of
+// distinct repositories carries a note saying how many of them only the
+// repositoriesContributedTo query named. A failed query returned nought like
+// one that answered and added nothing, so the note read "including 0 found
+// only by the cross check", which states that the query ran and came back
+// empty. It is the only other place a repository the account does not own
+// surfaces, so its silence changes what the number beside it means.
+func TestACrossCheckThatNeverRanIsNotACrossCheckThatFoundNothing(t *testing.T) {
+	now := thisYear()
+	gh := newFakeGitHub(t)
+	gh.graphql(contribYearField).replyFunc(calendar(t, map[int]calYear{
+		now: {Commits: 45, PRs: 4, CommitRepos: []calRepo{{Name: "target/app", Count: 45}}},
+	}))
+	gh.graphql(contribCrossField).reply(http.StatusBadGateway, `{"message":"Server Error"}`)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	createdIn(task, now)
+	if err := runCollector(task, Contribs{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	s, ok := statOf(report, "distinct repos contributed to")
+	if !ok {
+		t.Fatalf("no count of distinct repositories: %v", report.Stats)
+	}
+	if strings.Contains(s.Note, "including 0 found only by") {
+		t.Errorf("a query that never answered is reported as one that found nothing: %q", s.Note)
+	}
+	if !strings.Contains(s.Note, "did not answer") {
+		t.Errorf("the note does not say the cross check failed: %q", s.Note)
+	}
+	if report.Gaps() == 0 {
+		t.Errorf("the cross check failed and no gap records it: %v", report.Warnings)
+	}
+}
