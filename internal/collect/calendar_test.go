@@ -218,6 +218,7 @@ func TestJoinUpTo(t *testing.T) {
 		}
 	}
 }
+
 // TestCalendarRunsAreMeasuredAgainstTheCalendar. A run is a run of
 // consecutive dates. The days used to be counted by their place in the
 // slice, so a year read from a page that dropped a week, or two years
