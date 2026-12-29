@@ -729,6 +729,12 @@ type StoredScans struct {
 	Used   int       `json:"used"`
 	Limit  int       `json:"limit"`
 	NextAt time.Time `json:"next_at,omitempty"`
+	// UsedRead says whether Used is a count somebody read back. The count
+	// comes from a second query, and a failed one used to be written out as
+	// nought: "no readings of this account have been taken today", which is a
+	// measurement nobody took. pgstore.TooSoonError carries the same flag for
+	// the same reason.
+	UsedRead bool `json:"used_read"`
 }
 
 // storedScans answers which readings of an account are kept.
@@ -738,10 +744,10 @@ type StoredScans struct {
 // there and unreachable, which is worse than not keeping them, because the
 // page would show one photograph and give no sign that others exist.
 func storedScans(w http.ResponseWriter, r *http.Request, login string) {
-	answer := func(scans []pgstore.ScanInfo, used int, nextAt time.Time) {
+	answer := func(scans []pgstore.ScanInfo, used int, nextAt time.Time, usedRead bool) {
 		writeJSON(w, StoredScans{
 			Mode: "stored", Login: login, Scans: scans,
-			Used: used, Limit: pgstore.ScansPerDay, NextAt: nextAt,
+			Used: used, Limit: pgstore.ScansPerDay, NextAt: nextAt, UsedRead: usedRead,
 		})
 	}
 	s, err := storeFor(r.Context())
@@ -749,7 +755,9 @@ func storedScans(w http.ResponseWriter, r *http.Request, login string) {
 		if storingOff(err) {
 			// An empty list, not a failure: a deployment that keeps nothing
 			// has no readings of this account, which is a true answer.
-			answer([]pgstore.ScanInfo{}, 0, time.Time{})
+			// Nothing kept, so nothing has been used: a count, not a
+			// failure to count one.
+			answer([]pgstore.ScanInfo{}, 0, time.Time{}, true)
 			return
 		}
 		fail(w, http.StatusServiceUnavailable, "the store for kept scans could not be reached: "+pgstore.Safe(err))
@@ -767,8 +775,10 @@ func storedScans(w http.ResponseWriter, r *http.Request, login string) {
 	}
 	// How the cap stands is read from the same store in the same breath. A
 	// failure here is not a failure of the list: the list is what was asked
-	// for, and a cap nobody could count is reported as nothing used.
-	used, nextAt, _ := s.DayUsed(ctx, login)
+	// for, so it is still answered. What the failure must not do is report a
+	// cap nobody could count as nothing used, which is the one shape of
+	// answer this whole tool exists to refuse.
+	used, nextAt, dayErr := s.DayUsed(ctx, login)
 	// Not cached, where the reading itself is. This answer carries how the
 	// cap stands, and that changes the moment anybody scans: a reader who
 	// has just been refused a scan would be shown, on the same page, a
@@ -778,7 +788,10 @@ func storedScans(w http.ResponseWriter, r *http.Request, login string) {
 	// It is cheap to leave uncached, which is why the choice is easy. The
 	// read behind it is thirty small rows and one count, not the 1.8 MB
 	// report that made caching worth having in the first place.
-	answer(scans, used, nextAt)
+	if dayErr != nil {
+		used, nextAt = 0, time.Time{}
+	}
+	answer(scans, used, nextAt, dayErr == nil)
 }
 
 // roomForAnother reports whether this deployment will take another scan of an

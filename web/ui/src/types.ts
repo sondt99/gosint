@@ -757,6 +757,12 @@ export interface StoredScanList {
   scans: StoredScanInfo[];
   /** How many readings of the account are inside the window. */
   used?: number;
+  /**
+   * Whether `used` is a count somebody read back. It comes from a second
+   * query, and a failed one used to arrive as nought, which reads as "none
+   * taken today" rather than "nobody could count".
+   */
+  used_read?: boolean;
   /** How many it may have in that window. */
   limit?: number;
   /** When another becomes possible, empty when none is due. */

@@ -15,7 +15,6 @@ import (
 	"io/fs"
 	"net"
 	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
 	"sync"
@@ -242,7 +241,10 @@ func localOnly(next http.Handler) http.Handler {
 			http.Error(w, "gosint only answers to a loopback address", http.StatusForbidden)
 			return
 		}
-		if strings.HasPrefix(r.URL.Path, "/api/") && crossSite(r) {
+		// The same rule the public deployment applies, and the same code:
+		// two copies of a refusal drift apart, and the one that drifts is
+		// the one nobody is looking at.
+		if strings.HasPrefix(r.URL.Path, "/api/") && hosted.CrossSite(r) {
 			http.Error(w, "gosint does not take requests from other sites", http.StatusForbidden)
 			return
 		}
@@ -271,46 +273,6 @@ func loopbackName(hostport string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// crossSite reports whether a browser says the request was made by a page
-// from somewhere else. A request with neither header is not from a browser
-// page at all (curl, a script), and is let through: the checks above already
-// tie it to this machine.
-func crossSite(r *http.Request) bool {
-	// "none" is a person typing the address or following a bookmark.
-	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
-		return true
-	}
-	if origin := r.Header.Get("Origin"); origin != "" {
-		u, err := url.Parse(origin)
-		return err != nil || !strings.EqualFold(u.Host, r.Host)
-	}
-	// Neither header. A browser that sends no Sec-Fetch-Site and no Origin
-	// on a sub-resource GET can still be made to issue one by an <img> on a
-	// hostile page, and the Host would be the loopback address this server
-	// answers to. The ones that do send Sec-Fetch headers send them here
-	// too, so a browser-shaped request with neither is the case to refuse,
-	// while curl and a script carry no Accept of this kind and go through.
-	if looksLikeABrowser(r) {
-		return true
-	}
-	return false
-}
-
-// looksLikeABrowser reports whether a request carries the marks of a page
-// loading a sub-resource rather than a script calling an endpoint.
-func looksLikeABrowser(r *http.Request) bool {
-	accept := r.Header.Get("Accept")
-	switch {
-	case strings.Contains(accept, "text/html"),
-		strings.Contains(accept, "image/"),
-		r.Header.Get("Sec-Fetch-Dest") != "",
-		r.Header.Get("Sec-Fetch-Mode") != "",
-		r.Header.Get("Referer") != "":
-		return true
-	}
-	return false
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {

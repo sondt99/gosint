@@ -189,6 +189,48 @@ func setHeaders(w http.ResponseWriter) {
 	w.Header().Set("Cache-Control", "no-store")
 }
 
+// CrossSite reports whether a browser says this request was made by a page
+// somewhere else.
+//
+// It guards the routes that do something rather than answer something: a scan
+// spends this deployment's shared GitHub allowance, which an anonymous caller
+// gets sixty requests an hour of for the whole site, and a scan that a
+// publishing deployment keeps puts a dossier about a named person on the open
+// web. Neither should be startable by somebody else's page.
+//
+// A request with no Sec-Fetch-Site and no Origin is the one to think about. A
+// script calling this endpoint sends neither; so does an <img src> on a
+// hostile page in a browser old enough to lack the Sec-Fetch headers, and so
+// does a link unfurler. The ones that send Sec-Fetch headers send them here
+// too, so a request that carries the marks of a page loading a sub-resource
+// and neither header is refused, while curl and a script go through.
+func CrossSite(r *http.Request) bool {
+	// "none" is a person typing the address or following a bookmark.
+	if site := r.Header.Get("Sec-Fetch-Site"); site != "" && site != "same-origin" && site != "none" {
+		return true
+	}
+	if origin := r.Header.Get("Origin"); origin != "" {
+		u, err := url.Parse(origin)
+		return err != nil || !strings.EqualFold(u.Host, r.Host)
+	}
+	return LooksLikeABrowser(r)
+}
+
+// LooksLikeABrowser reports whether a request carries the marks of a page
+// loading a sub-resource rather than a script calling an endpoint.
+func LooksLikeABrowser(r *http.Request) bool {
+	accept := r.Header.Get("Accept")
+	switch {
+	case strings.Contains(accept, "text/html"),
+		strings.Contains(accept, "image/"),
+		r.Header.Get("Sec-Fetch-Dest") != "",
+		r.Header.Get("Sec-Fetch-Mode") != "",
+		r.Header.Get("Referer") != "":
+		return true
+	}
+	return false
+}
+
 func fail(w http.ResponseWriter, code int, msg string) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -314,6 +356,16 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusMethodNotAllowed, "use GET or POST")
 		return
 	}
+	// Before the target is even read. A scan spends the shared allowance and,
+	// on a deployment that publishes, puts a page about a named person on the
+	// open web. Somebody else's page must not be able to start one: an <img
+	// src> pointing here, or this address pasted where an unfurler will fetch
+	// it, would do both, charged to whoever loaded that page rather than to
+	// whoever wrote it.
+	if CrossSite(r) {
+		fail(w, http.StatusForbidden, "a scan cannot be started by another site: open this deployment and ask for it here")
+		return
+	}
 	target := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("target"), "@"))
 	if !ValidTarget(target) {
 		fail(w, http.StatusBadRequest, "target must be a valid GitHub username")
@@ -409,6 +461,12 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	setHeaders(w)
 	if r.Method != http.MethodPost {
 		fail(w, http.StatusMethodNotAllowed, "use POST")
+		return
+	}
+	// A step runs a collector and opens a row in the run table. POST alone is
+	// not the guard it looks like: a form on another page can send one.
+	if CrossSite(r) {
+		fail(w, http.StatusForbidden, "a step cannot be started by another site: open this deployment and ask for it here")
 		return
 	}
 	target := strings.TrimSpace(strings.TrimPrefix(r.URL.Query().Get("target"), "@"))

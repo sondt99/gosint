@@ -339,6 +339,10 @@ function readingsOfDay(days: Map<string, StoredScanInfo[]>, current: number, hre
  * on every visit would be making a rule sound like a warning.
  */
 function capLine(held: StoredScanList): string {
+  // A count nobody could read is not a count of nought. Saying nothing is
+  // the honest answer here: the sentence this builds is about how much room
+  // is left, and a guess at that is worse than silence.
+  if (held?.used_read === false) return "";
   const used = typeof held?.used === "number" ? held.used : 0;
   const limit = typeof held?.limit === "number" ? held.limit : 0;
   if (limit <= 0 || used < limit - 1) return "";

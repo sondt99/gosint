@@ -72,6 +72,11 @@ func cardTagsFor(ctx context.Context, login string, id int64) (ogcard.Card, int6
 	if err != nil {
 		return ogcard.Card{}, 0, false
 	}
+	// Tags for an unpublished account turn a link to it into an unfurled card
+	// in any chat window it is pasted into. See cardFor.
+	if !info.Published {
+		return ogcard.Card{}, 0, false
+	}
 	return ogcard.Card{
 		Login:     info.Login,
 		Name:      info.DisplayName,
@@ -102,6 +107,15 @@ func cardFor(ctx context.Context, login string, id int64) (card ogcard.Card, ver
 	if err != nil || report == nil {
 		return ogcard.Card{}, 0, false
 	}
+	// A card is a picture of a page, and a page nobody published is nobody's
+	// public document. This route used to draw one anyway: on a deployment
+	// that stores every scan and publishes none, the login, the display name
+	// and the avatar of a quiet account were served to anyone who asked, with
+	// a public cache header on them, while the route that serves the report
+	// itself answered the same account no-store.
+	if !info.Published {
+		return ogcard.Card{}, 0, false
+	}
 	card = ogcard.Card{
 		Login:     info.Login,
 		Name:      info.DisplayName,
@@ -117,6 +131,23 @@ func cardFor(ctx context.Context, login string, id int64) (card ogcard.Card, ver
 	// reading is written once and never changes, and scanning again makes a
 	// new one. See cardURL for why the picture's address carries it.
 	return card, info.ID, true
+}
+
+// cardVersion reads the v parameter: which stored reading the card is of.
+// Empty asks for the newest. Anything that is not a positive whole number is
+// refused rather than quietly read as the newest, so a crawler holding a
+// mangled address is told so instead of being handed a different picture
+// under the address of the one it asked for.
+func cardVersion(raw string) (int64, error) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n <= 0 {
+		return 0, fmt.Errorf("v is not the id of a stored reading")
+	}
+	return n, nil
 }
 
 // cardURL is where a card lives, and it carries the id of the scan it was
@@ -210,11 +241,28 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, "login must be a valid GitHub username")
 		return
 	}
-	card, _, ok := cardFor(r.Context(), login, 0)
+	// v names the reading the card was drawn from, and it is read, not
+	// ignored. Ignoring it meant every spelling of v was a separate address
+	// that always missed the cache, and every miss fetched the account's whole
+	// compressed report out of Postgres, inflated it, fetched the avatar from
+	// GitHub and drew a PNG. Nothing counted those, so one address asking for
+	// v=1, v=2, v=3 drove unbounded database egress and function time through
+	// the most expensive read this package has.
+	//
+	// The cost of reading it: a crawler holding the address of a reading that
+	// has since been replaced now gets a refusal rather than the current
+	// card. The page's own tags always carry the current address, so a
+	// crawler that re-reads the page recovers on its own.
+	want, err := cardVersion(r.URL.Query().Get("v"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, "v must be the id of a stored reading")
+		return
+	}
+	card, _, ok := cardFor(r.Context(), login, want)
 	if !ok {
-		// No picture for an account nothing is stored for. A 404 is what the
-		// crawlers expect and what stops them caching an empty frame.
-		fail(w, http.StatusNotFound, "nothing is stored for that account, so there is no card for it")
+		// No picture for an account nothing is published for. A 404 is what
+		// the crawlers expect and what stops them caching an empty frame.
+		fail(w, http.StatusNotFound, "no published reading of that account, so there is no card for it")
 		return
 	}
 	blob, err := card.PNG()
@@ -223,15 +271,17 @@ func OGImage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")
-	// Held for a day, and a week stale while a new copy is fetched behind
-	// it. That is safe to be generous with because the address carries the
-	// scan's id: a card that changed has a different address, so nothing
-	// here is ever asked to expire a picture that is out of date.
-	//
-	// The v parameter is not read. A crawler holding an older address is
-	// handed the current card rather than a refusal, which is the better of
-	// the two answers: the alternative is a broken image.
-	cacheAs(w, "public, max-age=86400, stale-while-revalidate=604800")
+	// The same windows the stored report is held for, and for the same
+	// reason. A card does not change once its reading is named, but the page
+	// behind it can be taken down, and taking a page down has to mean
+	// something. storedRemove promises that a removed account's newest
+	// reading outlives the removal by a minute fresh and ten more stale, and
+	// says in as many words that this is why those numbers are minutes and
+	// not hours. A day fresh with a week stale behind it, which is what this
+	// route sent, broke that promise by two orders of magnitude: the card of
+	// a page somebody had removed went on being served from the edge for a
+	// week, and there is nothing here that purges it.
+	cacheAs(w, freshFor(true, want))
 	w.Header().Set("Content-Length", fmt.Sprint(len(blob)))
 	if r.Method == http.MethodHead {
 		return

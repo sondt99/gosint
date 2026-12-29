@@ -221,3 +221,90 @@ func TestAClaimScanThatFailedFillsNoPage(t *testing.T) {
 		t.Error("a failure with nothing to act on")
 	}
 }
+
+// TestAScanCannotBeStartedByAnotherPage: a scan spends the GitHub allowance
+// this whole deployment shares, which is sixty requests an hour for an
+// anonymous caller against about twenty eight for one scan. On a deployment
+// that publishes what it scans, it also puts a page about a named person on
+// the open web. Neither is something somebody else's page gets to do.
+//
+// The request that proves it is an <img src> pointing here: the browser loads
+// it as a sub-resource, so the allowance is spent by whoever opened the
+// hostile page rather than by whoever wrote it, and the per visitor throttle
+// never sees the same address twice. The sibling local server was hardened
+// against this; the copy anyone on the internet can reach was not.
+func TestAScanCannotBeStartedByAnotherPage(t *testing.T) {
+	quiet(t)
+	ran := false
+	useRunner(t, func(context.Context, *ghclient.Client, string, scan.Options) (model.Report, error) {
+		ran = true
+		return scanOK("octocat")(context.Background(), nil, "octocat", scan.Options{})
+	})
+
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"an image on another site", map[string]string{
+			"Sec-Fetch-Site": "cross-site",
+			"Sec-Fetch-Dest": "image",
+			"Accept":         "image/avif,image/webp,*/*",
+		}},
+		{"a form posted from another origin", map[string]string{
+			"Origin": "https://elsewhere.example",
+		}},
+		// No Sec-Fetch headers at all, which is what an older browser and a
+		// link unfurler send. The Accept is the tell: a script asking this
+		// endpoint for JSON does not ask for images.
+		{"an older browser loading it as an image", map[string]string{
+			"Accept": "image/png,*/*;q=0.8",
+		}},
+		{"a page that only leaks where it came from", map[string]string{
+			"Referer": "https://elsewhere.example/post",
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ran = false
+			req := httptest.NewRequest(http.MethodGet, "/api/scan?target=octocat", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			Scan(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Errorf("status = %d, want 403: %s", rec.Code, rec.Body.String())
+			}
+			if ran {
+				t.Error("the allowance was spent on a scan another site asked for")
+			}
+		})
+	}
+
+	// The deployment's own page, and a person typing the address, still work.
+	for _, tc := range []struct {
+		name    string
+		headers map[string]string
+	}{
+		{"the deployment's own front end", map[string]string{"Sec-Fetch-Site": "same-origin", "Accept": "application/json"}},
+		{"a person typing the address", map[string]string{"Sec-Fetch-Site": "none"}},
+		{"a script with no browser headers at all", nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ran = false
+			req := httptest.NewRequest(http.MethodGet, "/api/scan?target=octocat", nil)
+			for k, v := range tc.headers {
+				req.Header.Set(k, v)
+			}
+			rec := httptest.NewRecorder()
+			Scan(rec, req)
+
+			if rec.Code != http.StatusOK {
+				t.Errorf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if !ran {
+				t.Error("a request this deployment serves was refused")
+			}
+		})
+	}
+}

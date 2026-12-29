@@ -3,12 +3,12 @@ package hosted
 import (
 	"net/http"
 	"net/http/httptest"
-	neturl "net/url"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sondt99/gosint/internal/ogcard"
+	"github.com/sondt99/gosint/internal/pgstore"
 )
 
 // Every platform that unfurls a link caches the picture by its address,
@@ -104,15 +104,23 @@ func TestADisplayNameCannotBreakOutOfAnAttribute(t *testing.T) {
 	}
 }
 
-// TestTheCardIsHeldLongBecauseItsAddressChanges: the two decisions are one,
-// and a long life would be wrong without the version in the address.
-func TestTheCardIsHeldLongBecauseItsAddressChanges(t *testing.T) {
+// TestACardIsHeldOnlyAsLongAsTheRemovalPromiseAllows: a card does not change
+// once its reading is named, so an unbounded cache looks free. It is not. The
+// page behind the card can be taken down, and storedRemove promises that a
+// removed account's newest reading outlives the removal by a minute fresh and
+// ten more stale, saying in as many words that this is why those numbers are
+// minutes and not hours. This route sent a day fresh with a week stale behind
+// it and nothing purges the edge, so a removed page's card went on being
+// served for a week.
+func TestACardIsHeldOnlyAsLongAsTheRemovalPromiseAllows(t *testing.T) {
 	quiet(t)
 	f := newFakeDB()
-	f.info.ID, f.info.Login = 7, "octocat"
+	f.info.ID, f.info.Login, f.info.Published = 7, "octocat", true
 	f.report = finished("octocat")
+	f.scans = []pgstore.ScanInfo{f.info}
 	useStore(t, f, nil)
 
+	// Asked for by its own id: that reading never changes again.
 	rec := httptest.NewRecorder()
 	OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login=octocat&v=7", nil))
 	if rec.Code != http.StatusOK {
@@ -121,47 +129,83 @@ func TestTheCardIsHeldLongBecauseItsAddressChanges(t *testing.T) {
 	if got := rec.Header().Get("Content-Type"); got != "image/png" {
 		t.Errorf("content type = %q", got)
 	}
-	if got := rec.Header().Get("Cache-Control"); !strings.Contains(got, "max-age=86400") {
-		t.Errorf("Cache-Control = %q, want a day", got)
+	if got := rec.Header().Get("Cache-Control"); got != freshByID {
+		t.Errorf("Cache-Control = %q, want the window a named reading gets, %q", got, freshByID)
 	}
-	// An older address is answered with the current card rather than a
-	// refusal: a crawler holding one should see a picture, not a broken
-	// image.
+	// Asked for without one: the newest, which scanning again replaces.
 	rec = httptest.NewRecorder()
-	OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login=octocat&v=1", nil))
-	if rec.Code != http.StatusOK {
-		t.Errorf("an older address gave %d, want the current card", rec.Code)
-	}
-}
-
-func TestNoCardForAnAccountNothingIsStoredFor(t *testing.T) {
-	quiet(t)
-	useStore(t, newFakeDB(), nil)
-	rec := httptest.NewRecorder()
 	OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login=octocat", nil))
-	if rec.Code != http.StatusNotFound {
-		t.Errorf("status = %d, want 404", rec.Code)
+	if got := rec.Header().Get("Cache-Control"); got != freshNewest {
+		t.Errorf("Cache-Control = %q, want the window the newest reading gets, %q", got, freshNewest)
 	}
 }
 
-func TestTheCardRouteRefusesANameThatCannotBeALogin(t *testing.T) {
+// TestAnUnreadableVersionIsNotAFreeReadOfTheWholeReport: v used to be
+// accepted and discarded. Every spelling of it was therefore a separate
+// address that always missed the edge cache, and every miss pulled the
+// account's whole compressed report out of Postgres, inflated it, fetched the
+// avatar from GitHub and drew a PNG. No route here charges anything, so
+// asking for v=1, v=2, v=3 was unbounded database egress and function time
+// from one address, through the most expensive read in the package.
+func TestAnUnreadableVersionIsNotAFreeReadOfTheWholeReport(t *testing.T) {
 	quiet(t)
-	useStore(t, newFakeDB(), nil)
-	for _, bad := range []string{"", "not a login", "a--b", "-x", "x/y", "'; DROP TABLE scans; --"} {
+	f := newFakeDB()
+	f.info.ID, f.info.Login, f.info.Published = 7, "octocat", true
+	f.report = finished("octocat")
+	f.scans = []pgstore.ScanInfo{f.info}
+	useStore(t, f, nil)
+
+	for _, v := range []string{"1", "99999", "0", "-3", "abc", "7x"} {
+		before := f.reads
 		rec := httptest.NewRecorder()
-		OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login="+neturl.QueryEscape(bad), nil))
-		if rec.Code != http.StatusBadRequest {
-			t.Errorf("login %q gave %d, want 400", bad, rec.Code)
+		OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login=octocat&v="+v, nil))
+		if rec.Code == http.StatusOK {
+			t.Errorf("v=%s was served a card drawn from a reading it did not ask for", v)
+		}
+		if v == "abc" || v == "7x" || v == "0" || v == "-3" {
+			if f.reads != before {
+				t.Errorf("v=%s read a report before noticing it is not an id", v)
+			}
 		}
 	}
 }
 
-// TestThePageCarriesItsTagsAndNothingElseChanges: the HTML handed in comes
-// back whole, with the tags spliced into its head.
+// TestNoCardForAPageNobodyPublished: a card is a picture of a page, and a page
+// nobody published is nobody's public document. On a deployment that stores
+// every scan and publishes none, this route drew the login, the display name
+// and the avatar of a quiet account for anyone who asked, and marked the
+// answer publicly cacheable, while the route that serves the report itself
+// answered the same account no-store.
+func TestNoCardForAPageNobodyPublished(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	f.info.ID, f.info.Login, f.info.Published = 7, "octocat", false
+	f.report = finished("octocat")
+	f.scans = []pgstore.ScanInfo{f.info}
+	useStore(t, f, nil)
+
+	rec := httptest.NewRecorder()
+	OGImage(rec, httptest.NewRequest(http.MethodGet, "/api/og?login=octocat&v=7", nil))
+	if rec.Code != http.StatusNotFound {
+		t.Errorf("status = %d, want 404: a card was drawn for a page nobody published", rec.Code)
+	}
+	if got := rec.Header().Get("Cache-Control"); strings.Contains(got, "public") {
+		t.Errorf("Cache-Control = %q: the refusal is publicly cacheable", got)
+	}
+	// And the tags, which turn a pasted link into an unfurled card in any
+	// chat window it is posted to, are not emitted either.
+	index := []byte("<!doctype html><html><head><title>gosint</title></head><body>page</body></html>")
+	rec = httptest.NewRecorder()
+	Page(rec, httptest.NewRequest(http.MethodGet, "/api/page?login=octocat", nil), index)
+	if out := rec.Body.String(); strings.Contains(out, "og:title") {
+		t.Errorf("an unpublished account carries meta tags:\n%s", out)
+	}
+}
+
 func TestThePageCarriesItsTagsAndNothingElseChanges(t *testing.T) {
 	quiet(t)
 	f := newFakeDB()
-	f.info.ID, f.info.Login = 7, "octocat"
+	f.info.ID, f.info.Login, f.info.Published = 7, "octocat", true
 	f.report = finished("octocat")
 	useStore(t, f, nil)
 
@@ -199,6 +243,7 @@ func TestThePageDoesNotReadAWholeReportToPrintAName(t *testing.T) {
 	quiet(t)
 	f := newFakeDB()
 	f.info.ID, f.info.Login, f.info.DisplayName = 7, "octocat", "The Octocat"
+	f.info.Published = true
 	// No report in the fake at all. The page must still carry its tags,
 	// which it cannot do if it is reading one.
 	f.report = nil
