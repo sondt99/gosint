@@ -97,6 +97,13 @@ type relBuilder struct {
 	mu     sync.Mutex
 	target string
 	by     map[string]*relAccount
+	// followsUnread is set when a follow list could not be read. Every
+	// record carries three follow fields, and with no list they are all
+	// false, which reads as "this account does not follow them and is not
+	// followed back". That is the unmeasured zero the mutual follow stat
+	// already refuses to publish, restated once per row, so the records
+	// say so too.
+	followsUnread bool
 }
 
 func newRelBuilder(target string) *relBuilder {
@@ -136,9 +143,25 @@ func (b *relBuilder) add(login, signal string, n int, repo string) {
 		return
 	}
 	a.counts[signal] += n
-	if repo != "" {
+	// Only work. The column is read as repositories the two both worked
+	// in, and every signal used to put its repository here: a star, a
+	// thread the target commented in, a thread that merely names them. A
+	// reader of shared_repos was shown repositories they had never both
+	// touched, under a name saying they had.
+	if repo != "" && relSharedWork[signal] {
 		a.repos[repo] = struct{}{}
 	}
+}
+
+// relSharedWork is the signals that mean both accounts worked in the
+// repository, as against ones that mean one of them read it or wrote about
+// it. Shared code, a pull request into theirs, a review of one, and being
+// named on the same commit: those put a repository in shared_repos.
+var relSharedWork = map[string]bool{
+	sigCoAuthor:      true,
+	sigCoContributor: true,
+	sigPRIntoTheirs:  true,
+	sigReviewed:      true,
 }
 
 func (b *relBuilder) meta(login, name, avatar, kind string) {
@@ -244,6 +267,7 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	following, moreFollowing, err := readList[relUser](ctx, t, r.Name(), "the following list", fmt.Sprintf("/users/%s/following", t.Target), followPages)
 	if err != nil {
 		followsRead = false
+		b.followsUnread = true
 		t.Warn(r.Name(), "following list failed: %v", err)
 	}
 	if moreFollowing {
@@ -256,6 +280,7 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	followers, moreFollowers, err := readList[relUser](ctx, t, r.Name(), "the followers list", fmt.Sprintf("/users/%s/followers", t.Target), followPages)
 	if err != nil {
 		followsRead = false
+		b.followsUnread = true
 		t.Warn(r.Name(), "followers list failed: %v", err)
 	}
 	for _, u := range followers {
@@ -335,7 +360,11 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	// already in commit messages the commits collector fetched.
 	// pending holds trailers written with a real address, by address, with
 	// the repositories they were seen in. Those need a lookup to resolve.
-	pending := make(map[string][]string)
+	pending := make(map[string][]relCoAuthorSeen)
+	// creditedPairs is every (login, commit) the login path already
+	// credited. An address resolved to one of those logins is the same
+	// person on the same commit and must not be counted again.
+	creditedPairs := make(map[string]struct{})
 	unreadable := 0
 	// tools counts commits a tool co-signed, by the tool's name.
 	tools := make(map[string]int)
@@ -372,6 +401,13 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 					continue
 				}
 				b.add(login, sigCoAuthor, 1, c.Repo)
+				// Keyed on the commit, so only a commit that names itself
+				// can be deduplicated against. A record with no SHA cannot
+				// be told from another, and collapsing those would lose
+				// real commits rather than double counted ones.
+				if c.SHA != "" {
+					creditedPairs[strings.ToLower(login)+"\x00"+c.SHA] = struct{}{}
+				}
 				continue
 			}
 			addr := relAddressFromTrailer(trailer)
@@ -392,10 +428,10 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 				tools[name]++
 				continue
 			}
-			pending[addr] = append(pending[addr], c.Repo)
+			pending[addr] = append(pending[addr], relCoAuthorSeen{repo: c.Repo, sha: c.SHA})
 		}
 	}
-	relResolveCoAuthors(ctx, t, b, pending, unreadable, tools)
+	relResolveCoAuthors(ctx, t, b, pending, creditedPairs, unreadable, tools)
 	if len(tools) > 0 {
 		names := make([]string, 0, len(tools))
 		total := 0
@@ -687,12 +723,24 @@ func (b *relBuilder) rankAll(top int) ([]model.Relation, int) {
 		// A score built only from stars or a one way follow is a weak lead, so
 		// it is labelled inferred. Anything involving shared code or a mutual
 		// follow is a directly observed interaction.
+		//
+		// Not co-contributor. That signal is "this login also appeared on
+		// /repos/X/contributors", which is two separate facts of GitHub's
+		// put side by side, not an interaction GitHub states: the two may
+		// have contributed years apart and never exchanged a word. One
+		// such row used to be enough to mark the whole record verified,
+		// while shared_org, which GitHub does state outright, was left
+		// inferred. It is a strong lead and it is scored as one; it is not
+		// GitHub's word that these two know each other.
 		conf := model.Inferred
-		if a.counts[sigCoAuthor] > 0 || a.counts[sigCoContributor] > 0 || a.counts[sigPRIntoTheirs] > 0 ||
+		if a.counts[sigCoAuthor] > 0 || a.counts[sigPRIntoTheirs] > 0 ||
 			a.counts[sigReviewed] > 0 || a.counts[sigCommented] > 0 || rel.Mutual {
 			conf = model.Verified
 		}
 		note := "score is a weighted sum of the signals listed on this record, not a measurement of a real world relationship"
+		if b.followsUnread {
+			note += ". A follow list could not be read in this scan, so the three follow fields on this record are not measurements: they are false because nothing was read, not because nobody follows anybody"
+		}
 		// Named in commit trailers and connected in no other way at all.
 		// A person one writes commits with nearly always shows up somewhere
 		// else too: as a contributor to the same repository, a follow, a

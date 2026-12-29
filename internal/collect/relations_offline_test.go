@@ -171,13 +171,21 @@ func relScan(t *testing.T, task *Task) model.Report {
 // can be recomputed from the signals published on it, the list is in rank
 // order with the login as the tie break, the target is not in it, and the
 // confidence follows from the kind of evidence. A relationship built only on
-// stars, a one way follow, a shared organization or being named is a lead and
-// is marked inferred. Shared code, a review, a comment or a mutual follow is
-// an interaction somebody observed, and is marked verified.
+// stars, a one way follow, a shared organization, being named, or appearing
+// on the same contributors list is a lead and is marked inferred. Shared
+// code, a pull request into theirs, a review, a comment or a mutual follow
+// is an interaction somebody observed, and is marked verified.
+//
+// Not co_contributor. "This login also appeared on /repos/X/contributors"
+// is two facts of GitHub's put side by side, not an interaction GitHub
+// states: the two may have contributed years apart and never exchanged a
+// word. One such row used to mark the whole record verified while
+// shared_org, which GitHub does state outright, stayed inferred, and that
+// asymmetry is what gave it away.
 func relCheckRecords(t *testing.T, target string, report model.Report) {
 	t.Helper()
 	observed := map[string]bool{
-		"co_author": true, "co_contributor": true, "pr_into_their_repo": true,
+		"co_author": true, "pr_into_their_repo": true,
 		"reviewed_their_pr": true, "commented_on_their_thread": true, "mutual_follow": true,
 	}
 	for i, rel := range report.Relations {
@@ -644,11 +652,15 @@ func TestRelationsCoContributors(t *testing.T) {
 	if got, want := relOrder(report), []string{"a-friend", "b-colleague"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ranking = %v, want %v: no bot and not the target", got, want)
 	}
-	friend := relWant(t, report, "a-friend", model.Verified, "co_contributor=3")
+	// Inferred, not verified. Appearing on the same contributors list is
+	// two facts of GitHub's put side by side, not an interaction GitHub
+	// states: the two may have contributed years apart and never
+	// exchanged a word. It is a strong lead and it is scored as one.
+	friend := relWant(t, report, "a-friend", model.Inferred, "co_contributor=3")
 	if friend.Score != 15 || !reflect.DeepEqual(friend.SharedRepos, []string{"a-friend/side-project", "acme-corp/platform", "target/app"}) {
 		t.Errorf("co-contributor = %+v", friend)
 	}
-	relWant(t, report, "b-colleague", model.Verified, "co_contributor=1")
+	relWant(t, report, "b-colleague", model.Inferred, "co_contributor=1")
 
 	for _, repo := range []string{"acme-corp/platform", "a-friend/side-project", "target/app"} {
 		reqs := gh.requestsTo(relContributorsPath(repo))
@@ -684,7 +696,7 @@ func TestRelationsContributorRepoCap(t *testing.T) {
 	if !hasGap(report, "relations", "co-contributor scan capped at 2 repositories, 2 lower ranked repositories were not read") {
 		t.Errorf("the cap is not recorded: %v", report.Warnings)
 	}
-	relWant(t, report, "a-friend", model.Verified, "co_contributor=2")
+	relWant(t, report, "a-friend", model.Inferred, "co_contributor=2")
 }
 
 // TestRelationsEmptyRepositoryIsAnEmptyList: for a repository with no commits
@@ -706,7 +718,7 @@ func TestRelationsEmptyRepositoryIsAnEmptyList(t *testing.T) {
 	if hasWarning(report, "relations", "target/empty") {
 		t.Errorf("an empty repository is reported as a problem: %v", report.Warnings)
 	}
-	relWant(t, report, "a-friend", model.Verified, "co_contributor=1")
+	relWant(t, report, "a-friend", model.Inferred, "co_contributor=1")
 }
 
 // TestRelationsContributorRefusalDoesNotCloseThePool: GitHub refuses the
@@ -738,7 +750,7 @@ func TestRelationsContributorRefusalDoesNotCloseThePool(t *testing.T) {
 	if n := len(gh.requestsTo(relContributorsPath("target/huge"))); n != 1 {
 		t.Errorf("a refused list was asked for %d times", n)
 	}
-	relWant(t, report, "a-friend", model.Verified, "co_contributor=2")
+	relWant(t, report, "a-friend", model.Inferred, "co_contributor=2")
 	relWant(t, report, "d-fan", model.Inferred, "starred_their_repos=3")
 	if n := len(gapsOf(report, "relations")); n != 1 {
 		t.Errorf("%d gaps, want the refused list and nothing else: %v", n, gapsOf(report, "relations"))
@@ -1132,8 +1144,11 @@ func TestRelationsStargazers(t *testing.T) {
 	if got, want := relOrder(report), []string{"d-fan", "a-friend"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ranking = %v, want %v", got, want)
 	}
+	// No shared repositories. Starring is reading, not working: the column
+	// is read as repositories the two both worked in, and a star put one
+	// there under a name that says they had.
 	fan := relWant(t, report, "d-fan", model.Inferred, "starred_their_repos=2")
-	if fan.Score != 2 || !reflect.DeepEqual(fan.SharedRepos, []string{"target/app", "target/lib"}) {
+	if fan.Score != 2 || len(fan.SharedRepos) != 0 {
 		t.Errorf("stargazer = %+v", fan)
 	}
 	relWant(t, report, "a-friend", model.Inferred, "starred_their_repos=1")
@@ -1506,8 +1521,11 @@ func TestRelationsComments(t *testing.T) {
 	if got, want := relOrder(report), []string{"a-friend", "octocat"}; !reflect.DeepEqual(got, want) {
 		t.Fatalf("ranking = %v, want %v: no bot and not the target", got, want)
 	}
+	// Commenting on a thread is an interaction, which is why this is
+	// verified, but it is not work in the repository the thread is in, so
+	// the repository is not shared work.
 	friend := relWant(t, report, "a-friend", model.Verified, "commented_on_their_thread=62")
-	if friend.Score != 124 || !reflect.DeepEqual(friend.SharedRepos, []string{"a-friend/side-project", "acme-corp/platform"}) {
+	if friend.Score != 124 || len(friend.SharedRepos) != 0 {
 		t.Errorf("comments = %+v", friend)
 	}
 	relWant(t, report, "octocat", model.Verified, "commented_on_their_thread=37")
@@ -2230,4 +2248,53 @@ func TestToolAccountsAreRecognisedExactly(t *testing.T) {
 			t.Errorf("entry %q is malformed: %+v", login, tool)
 		}
 	}
+}
+
+// TestRelationsCoAuthorCountedOncePerCommitAcrossBothPaths. One person can be
+// named twice on a single commit: once by a privacy address, which carries
+// their login and is credited without asking GitHub anything, and once by an
+// ordinary address, which is credited only after a search says whose it is.
+// The two paths used to keep separate books, so one commit scored two
+// co-authored commits at the heaviest weight the ranking has, and a person
+// who writes with a second address outranked one who does not.
+func TestRelationsCoAuthorCountedOncePerCommitAcrossBothPaths(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(relAuthorPath).whereContains("q", "a.friend@example.com").reply(http.StatusOK, relAttributed(t, "a-friend"))
+	gh.rest(relAuthorPath).reply(http.StatusOK, `{"total_count":0,"items":[]}`)
+	relQuiet(gh)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	one := relCoAuthored("acme-corp/platform",
+		"A Friend <12345+a-friend@users.noreply.github.com>",
+		"A Friend <a.friend@example.com>")
+	one.SHA = "1111111111111111111111111111111111111111"
+	two := relCoAuthored("target/app", "A Friend <a.friend@example.com>")
+	two.SHA = "2222222222222222222222222222222222222222"
+	task.SetCommits([]model.Commit{one, two})
+	report := relScan(t, task)
+
+	// Two commits, two co-authored commits, not three.
+	friend := relWant(t, report, "a-friend", model.Inferred, "co_author=2")
+	if !reflect.DeepEqual(friend.SharedRepos, []string{"acme-corp/platform", "target/app"}) {
+		t.Errorf("shared repositories = %v", friend.SharedRepos)
+	}
+}
+
+// TestRelationsCoAuthorWithNoSHAIsNotCollapsed. The commit is what tells one
+// sighting from another, and a record carrying no SHA cannot be told from any
+// other. Those are credited as they were: collapsing them would lose real
+// commits rather than double counted ones, which is the costlier mistake.
+func TestRelationsCoAuthorWithNoSHAIsNotCollapsed(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(relAuthorPath).whereContains("q", "a.friend@example.com").reply(http.StatusOK, relAttributed(t, "a-friend"))
+	gh.rest(relAuthorPath).reply(http.StatusOK, `{"total_count":0,"items":[]}`)
+	relQuiet(gh)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	task.SetCommits([]model.Commit{
+		relCoAuthored("acme-corp/platform", "A Friend <a.friend@example.com>"),
+		relCoAuthored("acme-corp/platform", "A Friend <a.friend@example.com>"),
+	})
+	report := relScan(t, task)
+	relWant(t, report, "a-friend", model.Inferred, "co_author=2")
 }

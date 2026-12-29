@@ -124,7 +124,17 @@ var placeholderLogins = map[string]struct{}{
 // unreadable counts trailers whose address is not one a lookup can be made
 // for. They are co-authors the ranking does not have, and are reported with
 // the rest.
-func relResolveCoAuthors(ctx context.Context, t *Task, b *relBuilder, pending map[string][]string, unreadable int, tools map[string]int) {
+// relCoAuthorSeen is one sighting of a co-author address: the repository it
+// was seen in, and the commit it was on. The commit is kept because one
+// person can be named twice on a commit, once by a privacy address that
+// carries their login and once by an ordinary one, and the two used to be
+// credited separately at the heaviest weight in the tool.
+type relCoAuthorSeen struct {
+	repo string
+	sha  string
+}
+
+func relResolveCoAuthors(ctx context.Context, t *Task, b *relBuilder, pending map[string][]relCoAuthorSeen, creditedPairs map[string]struct{}, unreadable int, tools map[string]int) {
 	if len(pending) == 0 && unreadable == 0 {
 		return
 	}
@@ -188,8 +198,20 @@ func relResolveCoAuthors(ctx context.Context, t *Task, b *relBuilder, pending ma
 			continue // the target's own second address, not a collaborator
 		}
 		matched++
-		for _, repo := range pending[addr] {
-			b.add(login, sigCoAuthor, 1, repo)
+		key := strings.ToLower(login)
+		for _, seen := range pending[addr] {
+			// Once per person per commit, however many trailers name them
+			// and in however many spellings. A record carrying no SHA
+			// cannot be told from another, so it is credited as it was:
+			// collapsing those would lose real commits.
+			if seen.sha != "" {
+				pair := key + "\x00" + seen.sha
+				if _, dup := creditedPairs[pair]; dup {
+					continue
+				}
+				creditedPairs[pair] = struct{}{}
+			}
+			b.add(login, sigCoAuthor, 1, seen.repo)
 		}
 	}
 	if matched > 0 {
