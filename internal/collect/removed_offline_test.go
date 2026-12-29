@@ -1104,3 +1104,83 @@ func TestRemoved404WithoutAMessageIsNotTakenForAWipe(t *testing.T) {
 		}
 	}
 }
+
+// TestAWipedBranchDoesNotSayTheCommitsLeftTheRepository: a push that replaces
+// a branch with an unrelated history removes those commits from that branch,
+// which is all this collector can see. It read them from where the branch
+// stood before the push and looked nowhere else.
+//
+// The commonest way to produce this shape is a deployment branch pointed at
+// another branch's tip and then force pushed away from it, and every one of
+// those commits is still sitting on the branch it came from. The row said
+// "every commit the branch held was removed", marked verified, which is a
+// claim about the repository made from a read of one branch. The comparison
+// path, which is the same collector two cases up, words the same uncertainty
+// correctly and says the commit may still be on another branch.
+func TestAWipedBranchDoesNotSayTheCommitsLeftTheRepository(t *testing.T) {
+	gh := newFakeGitHub(t)
+	before, head := commitID(10), commitID(11)
+	gh.rest(eventsPath).reply(http.StatusOK, toJSON(t, []any{
+		pushEvent("target/app", "gh-pages", before, head, "2026-11-07T10:00:00Z"),
+	}))
+	gh.rest(comparePath("target/app", before, head)).reply(http.StatusNotFound,
+		`{"message":"No common ancestor between `+head+` and `+before+`.","status":"404"}`)
+	gh.rest("/repos/target/app/commits").whereContains("sha", before).reply(http.StatusOK, toJSON(t, []any{
+		goneCommit(commitID(90), "target", "T. Arget", "user@example.com", "still on main"),
+	}))
+
+	task := anonymousRemoved(t, gh, 30)
+	if err := runCollector(task, Removed{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+	if len(report.Removed) != 1 {
+		t.Fatalf("removed = %v, want the one commit read off the old tip", removedIDs(report))
+	}
+	rec := report.Removed[0]
+
+	// Nothing here was compared, so nothing here is GitHub's word.
+	if rec.Prov.Confidence != model.Inferred {
+		t.Errorf("confidence = %q, want %q: no comparison was served and no other branch was looked at",
+			rec.Prov.Confidence, model.Inferred)
+	}
+	if strings.Contains(rec.Prov.Note, "every commit the branch held was removed") {
+		t.Errorf("a read of one branch is published as a fact about the repository: %q", rec.Prov.Note)
+	}
+	if !strings.Contains(rec.Prov.Note, "another branch") {
+		t.Errorf("the provenance does not say what was not checked: %q", rec.Prov.Note)
+	}
+}
+
+// TestTheRemovedTotalDoesNotCallThisToolsOwnCountGitHubs: the total adds
+// GitHub's own figure for the pushes it could compare to this scan's page
+// count for the ones it could not, and the note called the sum "GitHub's
+// count over those pushes". For a scan whose pushes all wiped a branch, every
+// number in it was read here, capped at one page a branch.
+func TestTheRemovedTotalDoesNotCallThisToolsOwnCountGitHubs(t *testing.T) {
+	gh := newFakeGitHub(t)
+	before, head := commitID(10), commitID(11)
+	gh.rest(eventsPath).reply(http.StatusOK, toJSON(t, []any{
+		pushEvent("target/app", "gh-pages", before, head, "2026-11-07T10:00:00Z"),
+	}))
+	gh.rest(comparePath("target/app", before, head)).reply(http.StatusNotFound,
+		`{"message":"No common ancestor between `+head+` and `+before+`.","status":"404"}`)
+	gh.rest("/repos/target/app/commits").whereContains("sha", before).reply(http.StatusOK, toJSON(t, []any{
+		goneCommit(commitID(90), "target", "T. Arget", "user@example.com", "one"),
+	}))
+
+	task := anonymousRemoved(t, gh, 30)
+	if err := runCollector(task, Removed{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	s, ok := statOf(task.Report(), "Removed commits")
+	if !ok {
+		t.Fatal("no count of removed commits")
+	}
+	if strings.HasPrefix(s.Note, "GitHub's count") {
+		t.Errorf("a number this scan counted is attributed to GitHub: %q", s.Note)
+	}
+	if !strings.Contains(s.Note, "this scan read") {
+		t.Errorf("the note does not say which part of the total was read here: %q", s.Note)
+	}
+}

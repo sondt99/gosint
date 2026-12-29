@@ -401,12 +401,21 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 		reasons     = map[string]int{}
 		unreadable  int
 		browser     int
+		notChecked  int
 	)
 	for _, c := range commits {
 		if c.Verified == nil && c.SigReason == "" {
 			// Nothing was measured about this commit's signature: it came
 			// from search. Counting it would make the share of signed
 			// commits a fraction of the wrong number.
+			continue
+		}
+		// Two of GitHub's reasons mean its own check did not execute, which
+		// is not a verdict on the signature. Counting them made "commits
+		// GitHub gave a verdict on" larger than the number of verdicts, and
+		// the share of signed commits a fraction of the wrong total.
+		if signingUnchecked[c.SigReason] {
+			notChecked++
 			continue
 		}
 		withVerdict++
@@ -550,6 +559,19 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 	if unreadable > 0 {
 		t.Warn(collector, "%d signed commit(s) carry a signature this tool could not read a key out of, so the keys below cover fewer commits than were signed", unreadable)
 	}
+	if notChecked > 0 {
+		t.Warn(collector, "%d commit(s) came back with GitHub saying its own signature check did not run, so nothing is known about those signatures either way and they are left out of the counts below", notChecked)
+	}
+}
+
+// signingUnchecked is GitHub's wording for "my own check did not execute".
+// Those commits arrive with verified false and one of these reasons, which
+// looks exactly like a verdict and is not one: nothing was checked, so a
+// commit signed perfectly well and one signed with nothing are
+// indistinguishable among them.
+var signingUnchecked = map[string]bool{
+	"gpgverify_error":       true,
+	"gpgverify_unavailable": true,
 }
 
 // signingListed reads what the profile shows now, once per kind and only
@@ -591,9 +613,21 @@ func signingGPGKeys(ctx context.Context, t *Task, collector string) (map[string]
 	// and a key past the thirtieth used to be invisible, which made a key
 	// the profile does list read as one it no longer shows. The failure
 	// ran toward a false claim rather than toward a gap.
-	raw, _, err := readList[gpgKeyListJSON](ctx, t, collector, "the GPG keys this account lists", "/users/"+t.Target+"/gpg_keys", 0)
+	raw, whole, err := readList[gpgKeyListJSON](ctx, t, collector, "the GPG keys this account lists", "/users/"+t.Target+"/gpg_keys", 0)
 	if err != nil {
 		t.Warn(collector, "the GPG keys this account lists could not be read (%v), so whether it still shows the keys it signs with is not known", err)
+		return nil, false
+	}
+	// A list read in part is worse than one that failed, because it reads
+	// like a whole one. A key sitting on the page that never arrived would
+	// be marked "the profile does not list this key now", sorted to the top
+	// of the table as the finding of the section, counted under "signing
+	// keys the profile no longer lists", and stamped verified. The comment
+	// above says the failure must run toward a gap and not toward a false
+	// claim; that was true of the depth of the walk and not of a walk that
+	// broke off inside it.
+	if !whole {
+		t.Warn(collector, "the GPG keys this account lists were not read in full, so whether it still shows the keys it signs with is not known")
 		return nil, false
 	}
 	out := map[string]bool{}
@@ -616,9 +650,15 @@ type sshSigningKeyJSON struct {
 
 func signingSSHKeys(ctx context.Context, t *Task, collector string) (map[string]bool, bool) {
 	// Paginated, for the same reason as the GPG list above.
-	raw, _, err := readList[sshSigningKeyJSON](ctx, t, collector, "the SSH signing keys this account lists", "/users/"+t.Target+"/ssh_signing_keys", 0)
+	raw, whole, err := readList[sshSigningKeyJSON](ctx, t, collector, "the SSH signing keys this account lists", "/users/"+t.Target+"/ssh_signing_keys", 0)
 	if err != nil {
 		t.Warn(collector, "the SSH signing keys this account lists could not be read (%v), so whether it still shows the keys it signs with is not known", err)
+		return nil, false
+	}
+	// See the GPG list: a short list reads like a whole one, and a key on
+	// the page that never arrived becomes a key the profile no longer shows.
+	if !whole {
+		t.Warn(collector, "the SSH signing keys this account lists were not read in full, so whether it still shows the keys it signs with is not known")
 		return nil, false
 	}
 	out := map[string]bool{}

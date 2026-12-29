@@ -292,7 +292,7 @@ pushes:
 			len(unserved), removedNames(unserved))
 	}
 	if wiped > 0 {
-		t.Note(r.Name(), "%d push(es) replaced a branch with a history sharing no commit with the old one, which removes every commit the branch held. GitHub cannot compare the two sides, so what they removed was read from the old tip instead, newest first", wiped)
+		t.Note(r.Name(), "%d push(es) replaced a branch with a history sharing no commit with the old one. GitHub cannot compare the two sides, so the commits listed for those pushes were read from where the branch stood before each one, newest first. They left that branch; whether any of them is still on another branch of the same repository was not checked, and a branch that merely pointed at another branch's tip leaves all of them where they were", wiped)
 	}
 	if wipedCapped > 0 {
 		t.Warn(r.Name(), "%d branch(es) that a push replaced outright held more than the newest %d commits listed here. GitHub does not say how many, so the rest are missing and uncounted", wipedCapped, removedWipedPage)
@@ -326,7 +326,8 @@ pushes:
 		model.Stat{Label: "Pushes that removed commits", Value: removing,
 			Note: "a force push, an amend or a reset: the branch no longer reaches where it was"},
 		model.Stat{Label: "Removed commits", Value: total,
-			Note: fmt.Sprintf("GitHub's count over those pushes, %d of them listed. A removed commit may have been pushed again under another id", len(out))},
+			Note: fmt.Sprintf("%d of them listed. For a push GitHub could compare, this is GitHub's own count; for one that replaced a branch outright it is how many this scan read off the old tip, which is capped at %d a branch, so the two are added and only the first is GitHub's. A removed commit may have been pushed again under another id",
+				len(out), removedWipedPage)},
 	)
 	return ctx.Err()
 }
@@ -590,8 +591,8 @@ func (r Removed) readWiped(ctx context.Context, t *Task, p removedPush, out *[]m
 		// Not the comparison's provenance: this commit was reachable from
 		// the old tip, which is a different measurement and a different
 		// caveat.
-		rec.Prov = Prov(removedWipedSource, model.Verified,
-			"the push replaced this branch with a history sharing no commit with the old one, so every commit the branch held was removed. This is one of them, read from the old tip of the branch. It may have been rewritten and pushed again under another id")
+		rec.Prov = Prov(removedWipedSource, model.Inferred,
+			"the push replaced this branch with a history sharing no commit with the old one, so this commit is no longer reachable from that branch. It was read from where the branch stood before the push, and nothing here looked anywhere else: a branch pointed at another branch's tip, then force pushed away from it, leaves every one of these commits exactly where it was. It may also have been rewritten and pushed again under another id")
 		*out = append(*out, rec)
 		listed++
 	}

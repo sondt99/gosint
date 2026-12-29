@@ -523,3 +523,76 @@ func TestSigningCountsASignatureItCouldNotRead(t *testing.T) {
 		t.Errorf("the unreadable signature is not recorded: %v", gapsOf(report, "commits"))
 	}
 }
+
+// TestAKeyListReadInPartSaysSoRatherThanCallingAKeyGone: a list that failed
+// outright is already handled above, and a short one is worse, because it
+// reads like a whole one. readList keeps the pages it got and returns no
+// error when any rows came back, so a key sitting on the page that never
+// arrived was simply absent from the set the comparison runs against.
+//
+// That key then carries "the profile does not list this key now: it was
+// rotated, removed, never uploaded, or belongs to whoever committed", is
+// sorted to the top of the table as the finding of the section, counted
+// under "signing keys the profile no longer lists", and stamped verified.
+// The comment on the pagination says the failure must run toward a gap and
+// not toward a false claim; that held for the depth of the walk and not for
+// a walk that broke off inside it.
+func TestAKeyListReadInPartSaysSoRatherThanCallingAKeyGone(t *testing.T) {
+	gh := newFakeGitHub(t)
+	// Page one lists a different key, page two never answers. The key the
+	// commit was signed with would be on page two.
+	gh.rest("/users/target/gpg_keys").where("page", "2").reply(http.StatusInternalServerError, `{"message":"boom"}`)
+	gh.rest("/users/target/gpg_keys").replyWith(http.StatusOK,
+		linkNext("https://api.github.com/users/target/gpg_keys?per_page=100&page=2"),
+		`[{"key_id":"BBBB222233334444","subkeys":[]}]`)
+
+	task := signingTask(t, gh, signedCommit("a1", sigPGP, "AAAA111122223333", "valid", ""))
+	report := task.Report()
+
+	k := keysOf(report)["AAAA111122223333"]
+	if k.Listed != nil {
+		t.Errorf("listed = %v, want nil: the list was not read to the end, so nobody knows", k.Listed)
+	}
+	if s, ok := statOf(report, "Signing keys the profile no longer lists"); ok {
+		t.Errorf("a key nobody could look for was counted as one the profile dropped: %+v", s)
+	}
+	if report.Gaps() == 0 {
+		t.Errorf("the list stopped part way and the report says nothing: %v", report.Warnings)
+	}
+}
+
+// TestACheckThatDidNotRunIsNotAVerdict: GitHub answers gpgverify_error and
+// gpgverify_unavailable when its own signature check did not execute. Those
+// commits arrive with verified false and one of those reasons, which looks
+// exactly like a verdict and is not one: a commit signed perfectly well and
+// one signed with nothing are indistinguishable among them.
+//
+// Counting them made "commits GitHub gave a verdict on" larger than the
+// number of verdicts, so the share of signed commits was a fraction of the
+// wrong total, and nothing anywhere was a gap.
+func TestACheckThatDidNotRunIsNotAVerdict(t *testing.T) {
+	for _, reason := range []string{"gpgverify_error", "gpgverify_unavailable"} {
+		t.Run(reason, func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			gh.rest("/users/target/gpg_keys").reply(http.StatusOK, `[{"key_id":"AAAA111122223333","subkeys":[]}]`)
+
+			task := signingTask(t, gh,
+				signedCommit("a1", sigPGP, "AAAA111122223333", "valid", ""),
+				signedCommit("a2", "", "", reason, ""),
+				signedCommit("a3", "", "", reason, ""),
+			)
+			report := task.Report()
+
+			s, ok := statOf(report, "Commits read for a signature")
+			if !ok {
+				t.Fatal("no count of commits read for a signature")
+			}
+			if s.Value != 1 {
+				t.Errorf("commits read for a signature = %d, want 1: GitHub gave a verdict on one of the three", s.Value)
+			}
+			if !hasGap(report, "commits", "its own signature check did not run") {
+				t.Errorf("two commits were never checked and no gap says so: %v", report.Warnings)
+			}
+		})
+	}
+}

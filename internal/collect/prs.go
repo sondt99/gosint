@@ -343,8 +343,21 @@ func (p PullRequests) sampleNewest(ctx context.Context, t *Task) error {
 	}
 	merged := -1
 	if total > 0 {
-		if res, err := prSearchPage(ctx, t, base+" is:merged", 1, 1); err == nil {
+		// The error was discarded here, so a failed count simply made the
+		// row vanish: the report showed a pull request total and no merged
+		// total beside it, with nothing anywhere saying why. A reader
+		// comparing two scans sees a counter disappear and has to guess. It
+		// is a second search, and on an anonymous scan it is the eleventh
+		// request in a minute against a limit of ten, so it fails for an
+		// ordinary reason and should say so.
+		res, err := prSearchPage(ctx, t, base+" is:merged", 1, 1)
+		switch {
+		case err == nil:
 			merged = res.TotalCount
+		case ctx.Err() != nil:
+			// The scan was stopped under it. The runner records that.
+		default:
+			t.Warn(p.Name(), "how many of these pull requests were merged could not be read (%v), so that count is missing from this report", err)
 		}
 	}
 	if total > len(out) {

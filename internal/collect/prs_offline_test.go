@@ -908,3 +908,36 @@ func TestPRHistoryRecordsTheStandingAsThePublicSeesIt(t *testing.T) {
 		}
 	}
 }
+
+// TestAMergedCountThatFailedIsSaidRatherThanDropped: the merged total is a
+// second search, and on an anonymous scan it is the eleventh request in a
+// minute against a limit of ten, so it fails for an ordinary reason. Its
+// error was discarded, so the row simply vanished: the report showed a pull
+// request total with no merged total beside it and nothing anywhere saying
+// why. Every other failure in this file is recorded.
+func TestAMergedCountThatFailedIsSaidRatherThanDropped(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(prSearchPath).whereContains("q", "is:merged").reply(http.StatusServiceUnavailable, `{"message":"Server Error"}`)
+	gh.rest(prSearchPath).reply(http.StatusOK, prSearchBody(t, 3,
+		prHit{Repo: "acme-corp/platform", Number: 41, Title: "Fix the build", State: "closed",
+			Created: "2026-11-03T08:00:00Z", ClosedAt: "2026-11-04T09:00:00Z", MergedAt: "2026-11-04T09:00:00Z"},
+	))
+
+	task := NewTask(tokenClient(t, gh), "target", sampleOptions())
+	if err := runCollector(task, PullRequests{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	// The total that was read still stands.
+	if s, ok := statOf(report, "Pull requests"); !ok || s.Value != 3 {
+		t.Errorf("pull requests = %d (present %v), want 3", s.Value, ok)
+	}
+	// The one that was not read is absent, and said.
+	if s, ok := statOf(report, "Merged pull requests"); ok {
+		t.Errorf("a merged total was published by a query that failed: %+v", s)
+	}
+	if !hasGap(report, "prs", "how many of these pull requests were merged could not be read") {
+		t.Errorf("the merged count failed and the report is silent: %v", report.Warnings)
+	}
+}
