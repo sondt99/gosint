@@ -153,12 +153,21 @@ func parseStarLists(body []byte, login string) starListPage {
 			piece = starListText(piece, starListTextMax)
 			if c := starListCount.FindStringSubmatch(piece); c != nil {
 				if n, err := strconv.Atoi(strings.ReplaceAll(c[1], ",", "")); err == nil {
-					list.Repos, counted = n, true
+					list.Repos, counted = &n, true
 				}
 			} else if strings.Contains(strings.ToLower(piece), "repositor") {
 				mentioned = true
 			}
 		}
+		// The word is a sharper signal and still worth a gap of its own: a
+		// count was plainly there and this did not read it.
+		//
+		// But a list with no count is left with none, rather than nought.
+		// The tab prints nothing for a list holding nothing, and it would
+		// print nothing this parser recognised if GitHub reworded the line
+		// or served it in another language. Those two are not the same
+		// fact, nothing on the page tells them apart, and the one that was
+		// published said a list of five hundred repositories was empty.
 		if mentioned && !counted {
 			page.uncounted++
 		}

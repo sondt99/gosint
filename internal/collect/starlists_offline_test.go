@@ -105,7 +105,7 @@ func TestStarListsAreReadFromTheStarsTab(t *testing.T) {
 		t.Fatalf("lists = %v, want %v", got, want)
 	}
 	first := report.StarLists[0]
-	if first.Name != "Tools I use" || first.Description != "Command line & editor" || first.Repos != 38 {
+	if first.Name != "Tools I use" || first.Description != "Command line & editor" || deref(first.Repos) != 38 {
 		t.Errorf("list = %+v", first)
 	}
 	if first.URL != "https://github.com/stars/target/lists/tools-i-use" {
@@ -114,12 +114,15 @@ func TestStarListsAreReadFromTheStarsTab(t *testing.T) {
 	if first.Prov.Confidence != model.Verified || first.Prov.Source == "" {
 		t.Errorf("provenance = %+v", first.Prov)
 	}
-	if one := report.StarLists[1]; one.Repos != 1 || one.Description != "" {
+	if one := report.StarLists[1]; deref(one.Repos) != 1 || one.Description != "" {
 		t.Errorf("a list of one repository and no description = %+v", one)
 	}
-	// The tab prints no count for a list with nothing in it.
-	if empty := report.StarLists[2]; empty.Repos != 0 || empty.Name != "Someday" {
-		t.Errorf("an empty list = %+v", empty)
+	// The tab prints no count for a list with nothing in it, and it would
+	// print nothing this parser recognised if GitHub reworded the line.
+	// Those are not the same fact and the page does not tell them apart, so
+	// the count is left unread rather than published as nought.
+	if empty := report.StarLists[2]; empty.Repos != nil || empty.Name != "Someday" {
+		t.Errorf("a list the page printed no count for = %+v, want no count rather than nought", empty)
 	}
 	if s, ok := statOf(report, "Star lists"); !ok || s.Value != 3 {
 		t.Errorf("counter = %+v (found %v), want 3", s, ok)
@@ -306,13 +309,13 @@ func TestStarListsTextIsPlainAndBounded(t *testing.T) {
 		t.Fatalf("lists = %+v, uncounted = %d", got.lists, got.uncounted)
 	}
 	one, two, three := got.lists[0], got.lists[1], got.lists[2]
-	if one.Name != "Tools & toys" || one.Description != "my top 5 repositories" || one.Repos != 0 {
+	if one.Name != "Tools & toys" || one.Description != "my top 5 repositories" || one.Repos != nil {
 		t.Errorf("a description that mentions repositories = %+v", one)
 	}
-	if len([]rune(two.Name)) != starListNameMax+3 || len([]rune(two.Description)) != starListTextMax+3 || two.Repos != 1204 {
-		t.Errorf("a long name is %d characters, its description %d, its count %d", len([]rune(two.Name)), len([]rune(two.Description)), two.Repos)
+	if len([]rune(two.Name)) != starListNameMax+3 || len([]rune(two.Description)) != starListTextMax+3 || deref(two.Repos) != 1204 {
+		t.Errorf("a long name is %d characters, its description %d, its count %d", len([]rune(two.Name)), len([]rune(two.Description)), deref(two.Repos))
 	}
-	if three.Description != "" || three.Repos != 12 {
+	if three.Description != "" || deref(three.Repos) != 12 {
 		t.Errorf("a count written where the description goes = %+v", three)
 	}
 }

@@ -36,6 +36,25 @@ func TestADiscussionNamingALongerLoginDoesNotAddressThisOne(t *testing.T) {
 		{"no mention here", "ben", false},
 		{"", "ben", false},
 		{"@ben", "", false},
+
+		// A scoped package name is not a mention. A login holds letters,
+		// digits and hyphens and nothing else, so only those characters
+		// used to say the @ had started some other word, and a slash went
+		// straight through: every discussion quoting @babel/core read as
+		// the babel organization being addressed, marked verified, with a
+		// note saying the quoted passage addresses the account by name.
+		// babel, types and vue are all real organizations on GitHub.
+		{"upgrade @babel/core to 7", "babel", false},
+		{"install @types/node", "types", false},
+		{"we use @vue/cli here", "vue", false},
+		// A team is not the account either.
+		{"cc @acme/platform-team", "acme", false},
+		// An underscore cannot be in a login, so the word is not the login.
+		{"the @ben_old account", "ben", false},
+		{"see https://example.com/@ben", "ben", false},
+		// The scope itself, addressed on its own, still is one.
+		{"thanks @babel", "babel", true},
+		{"@babel.", "babel", true},
 	} {
 		if got := textAddressesAccount(c.text, c.login); got != c.want {
 			t.Errorf("textAddressesAccount(%q, %q) = %v, want %v", c.text, c.login, got, c.want)

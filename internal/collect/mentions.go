@@ -243,6 +243,18 @@ func textAddressesAccount(text, login string) bool {
 	isName := func(c byte) bool {
 		return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'
 	}
+	// A login holds letters, digits and hyphens and nothing else, so any
+	// other character that can carry on a word tells us the @ started
+	// something that is not this account's name.
+	//
+	// The slash is the one that mattered. A scoped package is written
+	// @babel/core, @types/node, @vue/cli, and all three of those scopes are
+	// real GitHub organizations. With only the login's own characters
+	// blocked, every discussion quoting a package name read as that
+	// organization being addressed, and the row went out marked verified
+	// with a note saying the passage addresses the account. A slash after a
+	// login is a team on GitHub, which is not this account either.
+	carriesOn := func(c byte) bool { return isName(c) || c == '_' || c == '/' }
 	for from := 0; ; {
 		i := strings.Index(lower[from:], "@"+want)
 		if i < 0 {
@@ -250,10 +262,10 @@ func textAddressesAccount(text, login string) bool {
 		}
 		at := from + i
 		from = at + 1
-		if at > 0 && (isName(lower[at-1]) || lower[at-1] == '.') {
+		if at > 0 && (isName(lower[at-1]) || lower[at-1] == '.' || lower[at-1] == '_' || lower[at-1] == '/') {
 			continue
 		}
-		if end := at + 1 + len(want); end < len(lower) && isName(lower[end]) {
+		if end := at + 1 + len(want); end < len(lower) && carriesOn(lower[end]) {
 			continue
 		}
 		return true

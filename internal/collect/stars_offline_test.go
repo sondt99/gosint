@@ -220,3 +220,68 @@ func TestStarsLaterPageFailureKeepsWhatWasRead(t *testing.T) {
 		t.Errorf("a list that broke off must say so, got %v", report.Warnings)
 	}
 }
+
+// TestAPageOfStarsThatKeptNothingStillSaysItStoppedShort: the warning about
+// a walk that stopped at its cap sat after an early return taken when
+// nothing had been kept. A page read in full whose every row was private,
+// or unreadable, therefore returned in silence: no stars listed, no counter,
+// and no word that there were more pages. A reader takes that for an
+// account that stars nothing.
+func TestAPageOfStarsThatKeptNothingStillSaysItStoppedShort(t *testing.T) {
+	page := fullStarPage()
+	for i := range page {
+		page[i] = starFixture("acme-corp/unreleased-"+itoa(i), "2026-10-02T16:30:00Z", true)
+	}
+	gh := starsFake(t)
+	gh.rest(starredPath).replyWith(http.StatusOK,
+		linkNext("https://api.github.com/user/1/starred?sort=created&direction=desc&per_page=100&page=2"),
+		toJSON(t, page))
+
+	opts := DefaultOptions()
+	opts.StarPages = 1
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	if err := runCollector(task, Stars{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if len(report.Starred) != 0 {
+		t.Fatalf("starred = %d, want none kept", len(report.Starred))
+	}
+	if !hasGap(report, "stars", "older stars are not in this report") {
+		t.Errorf("a walk that stopped at its cap says nothing because it kept nothing: %v", report.Warnings)
+	}
+}
+
+// TestACountOverACappedWalkSaysItIsAFloor: both counters are taken over what
+// was read, and when the walk stopped at its cap that is a part of the
+// account's stars. "Distinct owners starred" especially reads as a finding
+// about the account's interests, and "this account stars the work of 31
+// people" is a different statement from "the newest 100 of its stars were
+// spread over 31 people".
+func TestACountOverACappedWalkSaysItIsAFloor(t *testing.T) {
+	gh := starsFake(t)
+	gh.rest(starredPath).replyWith(http.StatusOK,
+		linkNext("https://api.github.com/user/1/starred?sort=created&direction=desc&per_page=100&page=2"),
+		toJSON(t, fullStarPage()))
+
+	opts := DefaultOptions()
+	opts.StarPages = 1
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	if err := runCollector(task, Stars{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	owners, ok := statOf(report, "Distinct owners starred")
+	if !ok {
+		t.Fatalf("no count of owners: %v", report.Stats)
+	}
+	if !strings.Contains(owners.Note, "floor") {
+		t.Errorf("a count over a capped walk is published without qualification: %q", owners.Note)
+	}
+	read, _ := statOf(report, "Starred repositories read")
+	if !strings.Contains(read.Note, "stopped at its cap") {
+		t.Errorf("the count read does not say the walk was cut short: %q", read.Note)
+	}
+}

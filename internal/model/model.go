@@ -670,12 +670,19 @@ type Deployment struct {
 
 // StarList is one of the named lists the account sorts its stars into.
 type StarList struct {
-	Name        string     `json:"name"`
-	Slug        string     `json:"slug"`
-	URL         string     `json:"url"`
-	Description string     `json:"description,omitempty"`
-	Repos       int        `json:"repos,omitempty"`
-	Prov        Provenance `json:"_prov"`
+	Name        string `json:"name"`
+	Slug        string `json:"slug"`
+	URL         string `json:"url"`
+	Description string `json:"description,omitempty"`
+	// Repos is how many repositories the list holds, as the page states it.
+	// Nil when the page did not, which it does not when GitHub words the
+	// count in a form the parser does not know. It was a plain int, so such
+	// a list was published as holding nothing, and a reader cannot tell a
+	// list someone emptied from one nobody could count.
+	//
+	// Repo.Watchers and Org.RepoCount are pointers for the same reason.
+	Repos *int       `json:"repos,omitempty"`
+	Prov  Provenance `json:"_prov"`
 }
 
 // CodeMention is a file in somebody else's repository that names the

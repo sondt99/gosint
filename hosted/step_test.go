@@ -216,7 +216,7 @@ func outsideRows() *model.Report {
 			{Repo: "octocat/widget.py", Environment: "github-pages", Host: "octocat.example.com", By: "pages-build-deployment", Count: 1},
 		},
 		StarLists: []model.StarList{
-			{Name: "Tools I use", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Description: "day to day", Repos: 21},
+			{Name: "Tools I use", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Description: "day to day", Repos: starListCount21},
 			{Name: "To read", Slug: "to-read_2", URL: "https://github.com/stars/octocat/lists/to-read_2"},
 		},
 		CodeMentions: []model.CodeMention{
@@ -733,3 +733,6 @@ func TestStepRefusesAReportThatInflatesTooFar(t *testing.T) {
 		t.Errorf("the refusal does not say what to do instead: %s", rec.Body.String())
 	}
 }
+
+// starListCount21 is a repository count somebody read. Nil would mean nobody did.
+var starListCount21 = func() *int { n := 21; return &n }()

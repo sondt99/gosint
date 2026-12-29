@@ -494,6 +494,11 @@ export interface StarList {
   slug: string;
   url: string;
   description?: string;
+  /**
+   * How many repositories the list holds, as the page states it. Absent when
+   * the page did not state it in a form the parser knows: a list someone
+   * emptied and one nobody could count are different facts.
+   */
   repos?: number;
   _prov: Provenance;
 }

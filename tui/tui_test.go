@@ -643,7 +643,7 @@ func TestReportTextCannotDriveTheTerminal(t *testing.T) {
 			Calendar:     []model.CalendarDay{{Date: text, Count: 1}},
 			Circle:       &model.Circle{FollowingTotal: 1, FollowingRead: 1, FollowingLocations: []model.Tally{{Value: text, Count: 1}}},
 			Deployments:  []model.Deployment{{Repo: text, Environment: text, Host: text, By: text, Count: 1, LastAt: when}},
-			StarLists:    []model.StarList{{Name: text, Slug: text, Description: text, URL: text, Repos: 1}},
+			StarLists:    []model.StarList{{Name: text, Slug: text, Description: text, URL: text, Repos: listCount(1)}},
 			CodeMentions: []model.CodeMention{{Kind: "codeowners", Repo: text, Owner: text, Path: text, Excerpt: text, URL: text}},
 		}
 		return m
@@ -667,3 +667,7 @@ func TestReportTextCannotDriveTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+// listCount is a star list's repository count that somebody read. Nil would
+// mean nobody did.
+func listCount(n int) *int { return &n }

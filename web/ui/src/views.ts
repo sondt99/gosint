@@ -1978,7 +1978,7 @@ function starLists(r: Report, layout: Layout): string {
       // The name and the description are the account's own words, so neither
       // is read as anything but text.
       raw(link(l.url, l.name || l.slug)),
-      count(l.repos),
+      countRead(l.repos),
       text(l.description),
     ],
   }));

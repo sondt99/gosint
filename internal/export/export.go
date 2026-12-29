@@ -511,7 +511,7 @@ var csvTables = []csvTable{
 		[]string{"name", "slug", "repos", "description", "url"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.StarLists {
-				out = append(out, []string{v.Name, v.Slug, itoa(v.Repos), v.Description, v.URL})
+				out = append(out, []string{v.Name, v.Slug, countOrBlank(v.Repos), v.Description, v.URL})
 			}
 			return out
 		}},
@@ -2029,8 +2029,11 @@ func mdStarLists(p printer, in []model.StarList) {
 			break
 		}
 		line := "- " + mdLink(escape(orElse(v.Name, "(no name recorded)")), v.URL)
-		if v.Repos > 0 {
-			line += ", " + plural(v.Repos, "repository", "repositories")
+		switch {
+		case v.Repos == nil:
+			line += ", repository count not read"
+		case *v.Repos > 0:
+			line += ", " + plural(*v.Repos, "repository", "repositories")
 		}
 		p("%s", line)
 		if v.Description != "" {

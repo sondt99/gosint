@@ -48,7 +48,7 @@ func (d Discussions) Collect(ctx context.Context, t *Task) error {
 
 	var all []model.Discussion
 	for _, r := range roles {
-		hits, total, source, err := d.read(ctx, t, r.query, r.what, pages)
+		hits, total, private, source, err := d.read(ctx, t, r.query, r.what, pages)
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -75,7 +75,17 @@ func (d Discussions) Collect(ctx context.Context, t *Task) error {
 		if total > len(hits) {
 			t.Warn(d.Name(), "read %d of %d %s, so the rest are not listed. The total is what the search reports", len(hits), total, r.what)
 		}
-		t.AddStats(model.Stat{Label: r.label, Value: total, Note: "in public repositories, as the search reports it"})
+		// "In public repositories" is a claim about every thread the search
+		// counted, and the search answered with private ones in it: the
+		// query asks for public threads and this collector keeps a backstop
+		// for the day that qualifier stops doing what it says. Where the
+		// backstop fired, the public number is somewhere below GitHub's
+		// count and nothing here can say where.
+		note := "in public repositories, as the search reports it"
+		if private > 0 {
+			note = fmt.Sprintf("what the search reports as matching. At least %d of them are in private repositories and were left out of the list, so the number of public ones is lower, and by how much is not known: this scan read %d of the matches", private, len(hits))
+		}
+		t.AddStats(model.Stat{Label: r.label, Value: total, Note: note})
 	}
 
 	sort.SliceStable(all, func(i, j int) bool { return all[i].UpdatedAt.After(all[j].UpdatedAt) })
@@ -88,25 +98,24 @@ func (d Discussions) Collect(ctx context.Context, t *Task) error {
 // read searches for one role's discussions and says which source answered.
 // With a token it asks the API, and falls back to the page if that fails.
 // Without one the page is all there is.
-func (d Discussions) read(ctx context.Context, t *Task, query, what string, pages int) (hits []discussionHit, total int, source string, err error) {
+func (d Discussions) read(ctx context.Context, t *Task, query, what string, pages int) (hits []discussionHit, total, private int, source string, err error) {
 	if !t.Anonymous() {
-		var private int
 		hits, total, private, err = searchDiscussionsGraph(ctx, t, d.Name(), "the search for "+what, query, pages*discussionsPerRequest)
 		if err == nil {
 			if private > 0 {
 				t.Withheld(d.Name(), "%d of the %s are in private repositories and were left out: only the scanning token can see them", private, what)
 			}
-			return hits, total, discussionGraphSource, nil
+			return hits, total, private, discussionGraphSource, nil
 		}
 		if ctx.Err() != nil {
-			return nil, 0, "", err
+			return nil, 0, 0, "", err
 		}
 	}
 	for page := 1; page <= pages; page++ {
 		batch, count, offered, perr := searchDiscussionsPage(ctx, t, query, page)
 		if perr != nil {
 			if page == 1 {
-				return nil, 0, "", perr
+				return nil, 0, 0, "", perr
 			}
 			// Later pages failing leaves the earlier ones, and the total
 			// against them says the list is short.
@@ -117,5 +126,5 @@ func (d Discussions) read(ctx context.Context, t *Task, query, what string, page
 			break
 		}
 	}
-	return hits, total, discussionPageSource, nil
+	return hits, total, 0, discussionPageSource, nil
 }

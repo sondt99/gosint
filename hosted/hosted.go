@@ -977,7 +977,7 @@ func validDeployment(v model.Deployment) bool {
 func validStarList(v model.StarList) bool {
 	return starListSlug.MatchString(v.Slug) && onGitHub(v.URL) &&
 		strings.TrimSpace(v.Name) != "" && shown(v.Name, maxFreeText) &&
-		shown(v.Description, maxFreeText) && v.Repos >= 0
+		shown(v.Description, maxFreeText) && (v.Repos == nil || *v.Repos >= 0)
 }
 
 func validCodeMention(v model.CodeMention) bool {

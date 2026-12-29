@@ -113,7 +113,22 @@ func searchDiscussionsGraph(ctx context.Context, t *Task, collector, what, query
 			URL: node.URL, Created: node.CreatedAt, Updated: node.UpdatedAt,
 		})
 	}
-	return hits, res.Search.DiscussionCount - private, private, nil
+	// GitHub's discussionCount is the whole result set; private counts only
+	// the nodes this call asked for. Subtracting one from the other made a
+	// page's worth of private threads stand for every page's, so a search
+	// of five hundred discussions whose first hundred held three private
+	// ones published four hundred and ninety seven as the public total, and
+	// an answer with more private nodes than its own count went negative.
+	//
+	// The subtraction is right only when every node was read.
+	total = res.Search.DiscussionCount
+	if private > 0 && len(res.Search.Nodes) >= total {
+		total -= private
+	}
+	if total < 0 {
+		total = 0
+	}
+	return hits, total, private, nil
 }
 
 // discussionPagePayload is the JSON the search page carries for its own script.

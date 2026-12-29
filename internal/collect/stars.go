@@ -99,17 +99,21 @@ func (s Stars) starred(ctx context.Context, t *Task, pages int) error {
 	if private > 0 {
 		t.Withheld(s.Name(), "%d starred private repository/repositories were left out: only the scanning token can see them", private)
 	}
+	// Asked of GitHub, not worked out from the rows kept. A page with one
+	// private star on it keeps 99, and counting rows then missed the cut.
+	//
+	// Before the empty check below, not after it: a walk that stopped at
+	// the cap having kept nothing, because every row it read was private or
+	// unreadable, returned in silence. The section then said nothing at
+	// all, which a reader takes for an account that stars nothing.
+	if more {
+		t.Warn(s.Name(), "read the newest %d starred repositories and stopped there, so older stars are not in this report", len(out))
+	}
 	if len(out) == 0 {
 		return nil
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].StarredAt.After(out[j].StarredAt) })
 	t.SetStarred(out)
-
-	// Asked of GitHub, not worked out from the rows kept. A page with one
-	// private star on it keeps 99, and counting rows then missed the cut.
-	if more {
-		t.Warn(s.Name(), "read the newest %d starred repositories and stopped there, so older stars are not in this report", len(out))
-	}
 
 	// Whose work the account stars most often, counted by owner.
 	byOwner := make(map[string]int)
@@ -118,9 +122,20 @@ func (s Stars) starred(ctx context.Context, t *Task, pages int) error {
 			byOwner[st.Owner]++
 		}
 	}
+	// Both of these are counted over what was read. When the walk stopped
+	// at the cap that is a part of the account's stars, and the owners
+	// number especially reads as a finding about the account's interests:
+	// "this account stars the work of 31 people" is a different statement
+	// from "the newest 300 of its stars were spread over 31 people".
+	ownersNote := "accounts and organizations whose repositories this account starred"
+	readNote := "newest first, each with the date it was starred"
+	if more {
+		ownersNote += ", counted over the newest stars this scan read and not over all of them, so it is a floor"
+		readNote += ". The walk stopped at its cap, so this is not how many the account has starred"
+	}
 	t.AddStats(
-		model.Stat{Label: "Starred repositories read", Value: len(out), Note: "newest first, each with the date it was starred"},
-		model.Stat{Label: "Distinct owners starred", Value: len(byOwner), Note: "accounts and organizations whose repositories this account starred"},
+		model.Stat{Label: "Starred repositories read", Value: len(out), Note: readNote},
+		model.Stat{Label: "Distinct owners starred", Value: len(byOwner), Note: ownersNote},
 	)
 	return nil
 }

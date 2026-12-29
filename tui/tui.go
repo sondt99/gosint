@@ -1213,7 +1213,7 @@ func (m *uiModel) paneLines(key string) []string {
 			add("%s", sHead.Render(fmt.Sprintf("  %-34s %7s  %s", "NAME", "REPOS", "ADDRESS")))
 		}
 		for _, v := range r.StarLists {
-			add("  %-34s %7s  %s", oneLine(v.Name), humanInt(v.Repos), oneLine(v.URL))
+			add("  %-34s %7s  %s", oneLine(v.Name), countText(v.Repos), oneLine(v.URL))
 			if v.Description != "" {
 				add("%s", sMuted.Render("    "+oneLine(v.Description)))
 			}

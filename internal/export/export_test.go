@@ -191,7 +191,7 @@ func TestEverySectionWritesItsHeaderAndRows(t *testing.T) {
 		Calendar:     []model.CalendarDay{{Date: "2024-03-05", Count: 2}},
 		Circle:       &model.Circle{FollowingTotal: 1, FollowingRead: 1, FollowingLocations: []model.Tally{{Value: "Hanoi", Count: 1}}},
 		Deployments:  []model.Deployment{{Repo: "octocat/one", Environment: "production", Host: "one.example.com", By: "a-hosting-app", Count: 5, LastAt: when}},
-		StarLists:    []model.StarList{{Name: "Tools", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Repos: 7}},
+		StarLists:    []model.StarList{{Name: "Tools", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Repos: listCount(7)}},
 		CodeMentions: []model.CodeMention{{Repo: "acme-corp/app", Owner: "acme-corp", Path: "CODEOWNERS", Kind: "codeowners", URL: "https://github.com/acme-corp/app/blob/HEAD/CODEOWNERS"}},
 	}
 	for _, section := range Sections() {
@@ -1091,7 +1091,7 @@ func TestDeploymentsAndStarListsAreListed(t *testing.T) {
 			{Repo: "octocat/one", Environment: "github-pages", Host: "octocat.example.com", By: "pages-build-deployment", Count: 2, LastAt: march(1)},
 		},
 		StarLists: []model.StarList{
-			{Name: "Tools I use", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Description: "day to day", Repos: 21},
+			{Name: "Tools I use", Slug: "tools", URL: "https://github.com/stars/octocat/lists/tools", Description: "day to day", Repos: listCount(21)},
 		}}
 	out := markdown(t, rep)
 	inOrder(t, out, "### octocat/site", "production", "preview", "### octocat/one")
@@ -1534,3 +1534,7 @@ func TestAWindowReadsItsEndpointsOffTheTimestamps(t *testing.T) {
 		t.Errorf("the window does not read %q: %s", want, md.String())
 	}
 }
+
+// listCount is a star list's repository count that somebody read. Nil would
+// mean nobody did.
+func listCount(n int) *int { return &n }

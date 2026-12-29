@@ -81,12 +81,22 @@ func TestDiscussionsWithATokenAsksTheAPI(t *testing.T) {
 	if !hasWithheld(report, "discussions", "private repositories and were left out") {
 		t.Errorf("the private discussion was dropped without a word: %v", report.Warnings)
 	}
-	if s, _ := statOf(report, "Discussions commented in"); s.Value != 2 {
-		t.Errorf("commented total = %d, want 2: the private one is not part of a public count", s.Value)
+	// GitHub reports three matches and the page carried two of them, one of
+	// those private. Subtracting the private one found on a page from the
+	// count of every page made a page's worth of private threads stand for
+	// every page's. Three is what the search said; how many of the three
+	// are public is not known, and the counter says so rather than naming a
+	// number nobody measured.
+	s, ok := statOf(report, "Discussions commented in")
+	if !ok || s.Value != 3 {
+		t.Errorf("commented total = %d (present %v), want the 3 the search reported", s.Value, ok)
 	}
-	// One of the two it could list is missing from the first page: said.
-	if !hasGap(report, "discussions", "read 1 of 2 discussions this account commented in") {
-		t.Errorf("the unread discussion is not recorded: %v", gapsOf(report, "discussions"))
+	if !strings.Contains(s.Note, "is not known") {
+		t.Errorf("the counter claims a public total nobody measured: %q", s.Note)
+	}
+	// Two of the three are missing from what was listed: said.
+	if !hasGap(report, "discussions", "read 1 of 3 discussions this account commented in") {
+		t.Errorf("the unread discussions are not recorded: %v", gapsOf(report, "discussions"))
 	}
 	if len(gh.requestsTo(mentionPagePath)) != 0 {
 		t.Error("the search page was read although the API answered")
