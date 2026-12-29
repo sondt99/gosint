@@ -286,11 +286,40 @@ func crossSite(r *http.Request) bool {
 		u, err := url.Parse(origin)
 		return err != nil || !strings.EqualFold(u.Host, r.Host)
 	}
+	// Neither header. A browser that sends no Sec-Fetch-Site and no Origin
+	// on a sub-resource GET can still be made to issue one by an <img> on a
+	// hostile page, and the Host would be the loopback address this server
+	// answers to. The ones that do send Sec-Fetch headers send them here
+	// too, so a browser-shaped request with neither is the case to refuse,
+	// while curl and a script carry no Accept of this kind and go through.
+	if looksLikeABrowser(r) {
+		return true
+	}
+	return false
+}
+
+// looksLikeABrowser reports whether a request carries the marks of a page
+// loading a sub-resource rather than a script calling an endpoint.
+func looksLikeABrowser(r *http.Request) bool {
+	accept := r.Header.Get("Accept")
+	switch {
+	case strings.Contains(accept, "text/html"),
+		strings.Contains(accept, "image/"),
+		r.Header.Get("Sec-Fetch-Dest") != "",
+		r.Header.Get("Sec-Fetch-Mode") != "",
+		r.Header.Get("Referer") != "":
+		return true
+	}
 	return false
 }
 
 func writeJSON(w http.ResponseWriter, code int, v any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	// These answers are whole reports: addresses, commit history and the
+	// ranked relations of a real person. Without this the browser's disk
+	// cache may keep them, which is the same body the sibling renderer
+	// marks no-store for.
+	w.Header().Set("Cache-Control", "no-store")
 	w.WriteHeader(code)
 	_ = json.NewEncoder(w).Encode(v)
 }

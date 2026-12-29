@@ -9,6 +9,7 @@ import (
 	"os"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unicode"
 
@@ -107,6 +108,13 @@ type uiModel struct {
 
 	input  string
 	events chan scan.Event
+	// dropped counts the progress lines the interface could not keep up
+	// with. Written from the scan goroutine and read from the render loop,
+	// so it is atomic. Failures are never counted here: they wait.
+	dropped atomic.Int64
+	// said is how many of those the log has already mentioned, so the note
+	// appears when the number grows and not on every event after the first.
+	said   int64
 	result chan doneMsg
 	log    []string
 	spin   int
@@ -156,6 +164,20 @@ func (m *uiModel) startScan() tea.Cmd {
 					select {
 					case m.events <- e:
 					default:
+						// The buffer is full and the scan must not block on
+						// the interface. A line of progress lost is nothing;
+						// a collector FAILING is the one thing the live log
+						// exists to show, so that one waits its turn. The
+						// context is what stops this if the scan is
+						// abandoned.
+						if e.Err != nil {
+							select {
+							case m.events <- e:
+							case <-m.ctx.Done():
+							}
+							return
+						}
+						m.dropped.Add(1)
 					}
 				},
 			}
@@ -202,6 +224,15 @@ func (m *uiModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.log = append(m.log, line)
 		if len(m.log) > 400 {
 			m.log = m.log[len(m.log)-400:]
+		}
+		// Said rather than left to look like the whole of it. The log is
+		// trimmed and progress lines are dropped when the interface falls
+		// behind; failures are not, and that is the distinction worth
+		// printing.
+		if n := m.dropped.Load(); n > m.said {
+			m.said = n
+			m.log = append(m.log, fmt.Sprintf("%-12s %s", "tui",
+				fmt.Sprintf("%d progress line(s) not shown, the interface fell behind; no failure was dropped", n)))
 		}
 		return m, waitEvent(m.events)
 
@@ -316,7 +347,10 @@ func (m *uiModel) writeExport(format string) string {
 	if m.report.Target == "" {
 		return "nothing to export yet"
 	}
-	name := fmt.Sprintf("gosint-%s.%s", m.report.Target, format)
+	// Dated, so a second export does not silently destroy the first. The
+	// name was fixed per account, and a rescan plus another export replaced
+	// a report of data nobody can collect again at that moment.
+	name := fmt.Sprintf("gosint-%s-%s.%s", m.report.Target, time.Now().UTC().Format("20060102-150405"), format)
 	f, err := os.Create(name)
 	if err != nil {
 		return "export failed: " + err.Error()

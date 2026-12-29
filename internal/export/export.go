@@ -559,9 +559,14 @@ func Sections() []CSVSection {
 // section: a report is not a single flat table and pretending otherwise loses
 // data.
 //
-// The header row is written even when the section is empty, so a file with
-// only a header means "this section held nothing" and an unknown section is
-// the only case that writes nothing at all.
+// The header row is written even when the section is empty, and an unknown
+// section is the only case that writes nothing at all.
+//
+// A file with only a header does NOT mean the section held nothing. A
+// collector that never ran and one that ran and found nothing both yield no
+// rows, and this format carries no warnings to tell them apart. That is
+// what the warnings section is for, and why a reader who needs to know
+// which should export it beside whatever else they take.
 func CSV(w io.Writer, r *model.Report, section CSVSection) error {
 	for _, t := range csvTables {
 		if t.section != section {

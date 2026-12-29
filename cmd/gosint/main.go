@@ -355,6 +355,13 @@ func cmdScan(ctx context.Context, args []string) error {
 func writeReport(r *model.Report, format, section, outPath string) error {
 	out := os.Stdout
 	if outPath != "" {
+		// A report is of data nobody can collect again at the same moment
+		// in time, so replacing one is worth a word. The file is still
+		// replaced: saying so is the whole of it.
+		if info, err := os.Stat(outPath); err == nil && info.Mode().IsRegular() {
+			fmt.Fprintf(os.Stderr, "replacing %s (%d bytes, last written %s)\n",
+				outPath, info.Size(), info.ModTime().UTC().Format(time.RFC3339))
+		}
 		f, err := os.Create(outPath)
 		if err != nil {
 			return err
@@ -461,7 +468,7 @@ func cmdServe(ctx context.Context, args []string) error {
 func cmdRuns(args []string) error {
 	fs := flag.NewFlagSet("runs", flag.ContinueOnError)
 	cachePath := fs.String("cache", "", "cache database path")
-	limit := fs.Int("limit", 20, "how many runs to list")
+	limit := fs.Int("limit", 20, "how many runs to list (0 or less means the default of 20)")
 	pos, err := parsePositional(fs, args)
 	if err != nil {
 		return helpIsNotAnError(err)

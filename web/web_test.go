@@ -495,3 +495,50 @@ func TestTheScanEndpointRefusesAnythingThatIsNotALogin(t *testing.T) {
 		t.Errorf("a refused scan left %d run(s) behind", len(runs))
 	}
 }
+
+// TestAnAnswerCarryingAReportIsNotLeftInTheBrowserCache. These answers are
+// whole reports: addresses, commit history and the ranked relations of a
+// real person. Without a no-store the browser's disk cache may keep them,
+// and the sibling renderer marks the identical body no-store already.
+func TestAnAnswerCarryingAReportIsNotLeftInTheBrowserCache(t *testing.T) {
+	f := newFixture(t)
+	id := f.stored("octocat", "octocat/alpha")
+	for _, path := range []string{"/api/runs", "/api/report", "/api/run?id=" + itoa(id)} {
+		rec := f.get(path)
+		if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+			t.Errorf("%s: Cache-Control = %q, want no-store", path, got)
+		}
+	}
+}
+
+// TestASideEffectingRequestWithNeitherHeaderIsRefused. /api/scan spends the
+// operator's GitHub allowance, writes a run into the local store and
+// replaces the report the page holds. The defence is the loopback checks
+// plus crossSite, and crossSite deliberately let through a request with
+// neither Sec-Fetch-Site nor Origin, on the reasoning that it is not from a
+// browser page at all. A browser that sends neither can still be made to
+// issue one by an <img> on a hostile page, so a request that looks like a
+// page loading a sub-resource is refused; curl and a script still go
+// through, which is what that reasoning was protecting.
+func TestASideEffectingRequestWithNeitherHeaderIsRefused(t *testing.T) {
+	f := newFixture(t)
+	for _, c := range []struct {
+		name, header, value string
+		want                int
+	}{
+		{"an image tag", "Accept", "image/webp,*/*", http.StatusForbidden},
+		{"a page navigation", "Accept", "text/html,application/xhtml+xml", http.StatusForbidden},
+		{"a sub-resource", "Sec-Fetch-Dest", "image", http.StatusForbidden},
+		{"a page that linked here", "Referer", "https://example.com/hostile", http.StatusForbidden},
+		// A script or curl carries none of those marks and is let through,
+		// which is the whole point of the loopback checks above it.
+		{"a script", "Accept", "application/json", http.StatusBadRequest},
+	} {
+		rec := f.get("/api/scan?target=not--valid", func(r *http.Request) {
+			r.Header.Set(c.header, c.value)
+		})
+		if rec.Code != c.want {
+			t.Errorf("%s: /api/scan answered %d, want %d (%s)", c.name, rec.Code, c.want, rec.Body.String())
+		}
+	}
+}
