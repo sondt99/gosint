@@ -3,7 +3,6 @@ package pgstore
 import (
 	"context"
 	"fmt"
-	"time"
 )
 
 // migration is one numbered step. Steps are applied in order, each inside a
@@ -284,7 +283,10 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if !s.ready() {
 		return ErrNotConfigured
 	}
-	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	// Not longer than the HTTP client will wait, which is what actually
+	// cuts the request off: asking for more here only described a patience
+	// nothing had.
+	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
 	defer cancel()
 
 	done, err := s.applied(ctx)

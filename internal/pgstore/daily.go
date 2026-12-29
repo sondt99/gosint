@@ -45,8 +45,13 @@ type TooSoonError struct {
 	Login string
 	// Used is how many scans of the account are inside the window, and Limit
 	// is how many it may have.
-	Used  int
-	Limit int
+	//
+	// Used is only a count when UsedRead is true. The refusal itself stands
+	// either way: it came from the database's own condition, not from this
+	// number.
+	Used     int
+	UsedRead bool
+	Limit    int
 	// NextAt is when the oldest of those leaves the window, which is the
 	// first moment another scan is possible. Zero when that is not known.
 	NextAt time.Time
@@ -56,6 +61,13 @@ func (e *TooSoonError) Error() string {
 	when := "shortly"
 	if !e.NextAt.IsZero() {
 		when = e.NextAt.UTC().Format("15:04 MST on 2 Jan 2006")
+	}
+	if !e.UsedRead {
+		// How many there have been could not be read back. Printing the
+		// limit in its place would state a count nobody measured, inside
+		// the one package whose job is to not do that.
+		return fmt.Sprintf("pgstore: %s has had as many scans in the last %s as this deployment keeps, so the next one is possible at %s. "+
+			"How many there have been could not be read back", e.Login, DayWindow, when)
 	}
 	return fmt.Sprintf("pgstore: %s has been scanned %d times in the last %s, which is the most this deployment keeps; the next one is possible at %s",
 		e.Login, e.Used, DayWindow, when)
@@ -111,8 +123,10 @@ func (s *Store) tooSoon(ctx context.Context, login string) error {
 	used, nextAt, err := s.DayUsed(ctx, login)
 	if err != nil {
 		// The count could not be read back. The refusal still stands, and it
-		// is the part the caller has to act on.
-		return &TooSoonError{Login: login, Used: ScansPerDay, Limit: ScansPerDay}
+		// is the part the caller has to act on. What is NOT known is how
+		// many there have been, and filling that in with the limit stated
+		// an unmeasured number as a measurement.
+		return &TooSoonError{Login: login, Limit: ScansPerDay}
 	}
-	return &TooSoonError{Login: login, Used: used, Limit: ScansPerDay, NextAt: nextAt}
+	return &TooSoonError{Login: login, Used: used, UsedRead: true, Limit: ScansPerDay, NextAt: nextAt}
 }

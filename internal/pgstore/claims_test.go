@@ -3,6 +3,7 @@ package pgstore
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"strings"
 	"testing"
@@ -377,5 +378,77 @@ func TestLiveClaims(t *testing.T) {
 	// account at any point above, and all of it worked.
 	if _, _, err := s.Latest(ctx, login); !errors.Is(err, ErrNoRow) {
 		t.Errorf("this test stored a scan it did not mean to: %v", err)
+	}
+}
+
+// TestRemovingAnAccountTakesItsClaimAndItsRunsWithIt. Deleting the profile
+// alone left the claim standing for up to its full life, so whoever still
+// held its private half could republish the page somebody had just asked to
+// have taken down, and a half finished run held a copy of the report inside
+// the deletion.
+//
+// One transaction: a removal that half happened is worse than one that did
+// not, because the caller is told it failed while the page is already gone.
+func TestRemovingAnAccountTakesItsClaimAndItsRunsWithIt(t *testing.T) {
+	f := newFakeDB(t)
+	f.answer = func(map[string]any) (int, string) {
+		// Three answers in one batch; the last is the profile, and its row
+		// count is what says the account was there at all.
+		return http.StatusOK, `{"results":[{"rows":[],"rowCount":1},{"rows":[],"rowCount":0},{"rows":[],"rowCount":1}]}`
+	}
+	s := f.store(madeUp)
+	if err := s.Delete(context.Background(), "octocat"); err != nil {
+		t.Fatalf("Delete: %v", err)
+	}
+	if len(f.seen) != 1 {
+		t.Fatalf("the removal was %d requests, want one transaction", len(f.seen))
+	}
+	stmts := statements(f.seen[0])
+	for _, table := range []string{"claims", "runs", "profiles"} {
+		found := false
+		for _, q := range stmts {
+			if strings.Contains(q, "DELETE FROM "+table) {
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("removal left %s behind: %v", table, stmts)
+		}
+	}
+}
+
+// TestAListingOfAnImpossibleAccountIsNotAnEmptyList. Answering nil, nil said
+// "this account has no scans", which is a fact about an account, and no such
+// account was named. Every sibling lookup here answers ErrNoRow.
+func TestAListingOfAnImpossibleAccountIsNotAnEmptyList(t *testing.T) {
+	f := newFakeDB(t)
+	s := f.store(madeUp)
+	for _, login := range []string{"", "-nope", strings.Repeat("a", 40), "a/b"} {
+		got, err := s.ListScans(context.Background(), login, 10)
+		if !errors.Is(err, ErrNoRow) {
+			t.Errorf("ListScans(%q) = %v, %v; want ErrNoRow", login, got, err)
+		}
+	}
+	if len(f.seen) != 0 {
+		t.Errorf("a login that cannot exist was sent to the database %d time(s)", len(f.seen))
+	}
+}
+
+// TestARefusalDoesNotStateACountNobodyRead. The daily cap is enforced by the
+// database's own condition, so the refusal stands whether or not the count
+// behind it can be read back. Filling the count in with the limit stated an
+// unmeasured number as a measurement, inside the one package whose job is
+// not to do that.
+func TestARefusalDoesNotStateACountNobodyRead(t *testing.T) {
+	unread := &TooSoonError{Login: "octocat", Limit: ScansPerDay}
+	if strings.Contains(unread.Error(), fmt.Sprint(ScansPerDay)+" times") {
+		t.Errorf("a count nobody read was published as one: %s", unread.Error())
+	}
+	if !strings.Contains(unread.Error(), "could not be read back") {
+		t.Errorf("nothing says the count was not read: %s", unread.Error())
+	}
+	read := &TooSoonError{Login: "octocat", Used: 3, UsedRead: true, Limit: ScansPerDay}
+	if !strings.Contains(read.Error(), "scanned 3 times") {
+		t.Errorf("a count that WAS read is not stated: %s", read.Error())
 	}
 }

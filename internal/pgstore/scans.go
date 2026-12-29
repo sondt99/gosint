@@ -514,7 +514,10 @@ func (s *Store) ListScans(ctx context.Context, login string, limit int) ([]ScanI
 		return nil, ErrNotConfigured
 	}
 	if !ValidLogin(login) {
-		return nil, nil
+		// Not an empty list: that reads "this account has no scans", which
+		// is a fact about an account, and no such account was named. Every
+		// sibling lookup in this file answers ErrNoRow here.
+		return nil, ErrNoRow
 	}
 	if limit <= 0 || limit > KeepPerAccount {
 		limit = KeepPerAccount
@@ -620,7 +623,12 @@ func (s *Store) ListProfiles(ctx context.Context, limit int, publishedOnly bool)
 	if !s.ready() {
 		return nil, ErrNotConfigured
 	}
-	if limit <= 0 || limit > 200 {
+	// A caller asking for 201 gets 200, the most this will serve, rather
+	// than 50, which is a quarter of what they asked for and silently so.
+	if limit > 200 {
+		limit = 200
+	}
+	if limit <= 0 {
 		limit = 50
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
@@ -671,9 +679,19 @@ func (s *Store) SetPublished(ctx context.Context, login string, published bool) 
 	return nil
 }
 
-// Delete removes an account and every scan of it. This is the removal route
-// a published page has to have, so it really deletes rather than hiding: the
-// foreign key takes the scans with the profile.
+// Delete removes an account and everything this deployment holds about it.
+// This is the removal route a published page has to have, so it really
+// deletes rather than hiding: the foreign key takes the scans with the
+// profile.
+//
+// The claim and any half finished run go in the same transaction. Left
+// behind, a claim that had already been proved went on standing for up to
+// its full life, so whoever still held its private half could republish the
+// page somebody had just asked to have taken down, and a resumable run held
+// a copy of the report inside the deletion.
+//
+// One transaction, because a removal that half happened is worse than one
+// that did not: the caller is told it failed and the page is gone.
 func (s *Store) Delete(ctx context.Context, login string) error {
 	if !s.ready() {
 		return ErrNotConfigured
@@ -683,11 +701,17 @@ func (s *Store) Delete(ctx context.Context, login string) error {
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
-	n, err := s.c.Exec(ctx, `DELETE FROM profiles WHERE login = $1`, login)
+	out, err := s.c.Batch(ctx, []statement{
+		{Query: `DELETE FROM claims WHERE login = $1`, Params: []any{login}},
+		{Query: `DELETE FROM runs WHERE login = $1`, Params: []any{login}},
+		{Query: `DELETE FROM profiles WHERE login = $1`, Params: []any{login}},
+	})
 	if err != nil {
 		return err
 	}
-	if n == 0 {
+	// The profile is the last of the three, and whether it was there is what
+	// says the account was known at all.
+	if len(out) != 3 || out[2].RowCount == 0 {
 		return ErrNoRow
 	}
 	return nil

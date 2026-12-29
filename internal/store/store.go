@@ -85,7 +85,12 @@ const legacyDir = "git-o-sint"
 func DefaultPath() string {
 	base, err := os.UserCacheDir()
 	if err != nil || base == "" {
-		return filepath.Join(os.TempDir(), "gosint", "cache.db")
+		// A per user name under the shared temporary directory. The plain
+		// name is one every account on the machine would reach for, and
+		// MkdirAll leaves the mode of a directory that already exists
+		// alone, so whoever created it first chooses who can read the
+		// scans of everybody after.
+		return filepath.Join(os.TempDir(), fmt.Sprintf("gosint-%d", os.Getuid()), "cache.db")
 	}
 	dir := filepath.Join(base, "gosint")
 	if _, err := os.Stat(dir); errors.Is(err, os.ErrNotExist) {
@@ -108,9 +113,14 @@ func Open(path string) (*Store, error) {
 	if path == "" {
 		path = DefaultPath()
 	}
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("store: create dir: %w", err)
 	}
+	// MkdirAll does nothing to a directory that is already there, so a
+	// directory made by an earlier version, or by another account under the
+	// temporary directory, keeps whatever mode it had.
+	_ = os.Chmod(dir, 0o700)
 	// Two processes opening a new database at the same moment both try to
 	// switch it to write ahead logging, and SQLite answers the loser "busy"
 	// at once, without consulting the busy timeout. It is a matter of
@@ -128,6 +138,11 @@ func Open(path string) (*Store, error) {
 			// already there, so a database written by an older version still
 			// has the old columns and has to be brought forward.
 			if err = migrate(db); err == nil {
+				// Now that the files exist. SQLite creates them with the
+				// process umask, 0644 on a common setup, which leaves every
+				// account on the machine able to read the scans. The two
+				// sidecar files hold the same contents.
+				ownerOnly(path)
 				return &Store{db: db, path: path}, nil
 			}
 		}
@@ -481,4 +496,17 @@ func (s *Store) LoadProgress(target, collector string) (string, error) {
 func (s *Store) ClearProgress(target string) error {
 	_, err := s.db.Exec(`DELETE FROM progress WHERE run_target = ?`, target)
 	return err
+}
+
+// ownerOnly takes the group and world bits off the database and its two
+// sidecar files, which hold the same contents.
+//
+// Best effort: on a filesystem that does not carry Unix modes there is
+// nothing to do, and a cache that cannot be tightened is still a cache.
+func ownerOnly(path string) {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		if _, err := os.Stat(path + suffix); err == nil {
+			_ = os.Chmod(path+suffix, 0o600)
+		}
+	}
 }

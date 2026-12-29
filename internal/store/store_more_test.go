@@ -1649,8 +1649,47 @@ func TestDefaultPathFallsBackToTheTempDir(t *testing.T) {
 	if os.TempDir() != tmp {
 		t.Skipf("the temporary directory cannot be redirected on this platform (%q)", os.TempDir())
 	}
-	if got, want := DefaultPath(), filepath.Join(tmp, "gosint", "cache.db"); got != want {
+	// Named for this user, not "gosint": the temporary directory is shared
+	// with every account on the machine, MkdirAll leaves the mode of one
+	// that already exists alone, and the plain name is the one everybody
+	// else reaches for too. Whoever created it first would otherwise choose
+	// who can read the scans of everybody after.
+	want := filepath.Join(tmp, fmt.Sprintf("gosint-%d", os.Getuid()), "cache.db")
+	if got := DefaultPath(); got != want {
 		t.Errorf("DefaultPath() = %q, want %q", got, want)
+	}
+}
+
+// TestTheCacheIsNotReadableByOtherAccounts. A scan holds addresses, commit
+// history and the ranked relations of a real person. SQLite creates its
+// files with the process umask, which is 0644 on a common setup, so without
+// this every account on the machine can read them.
+func TestTheCacheIsNotReadableByOtherAccounts(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "nested")
+	path := filepath.Join(dir, "cache.db")
+	st, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	// Something written, so the write ahead log exists too.
+	if _, err := st.StartRun("octocat"); err != nil {
+		t.Fatal(err)
+	}
+
+	if info, err := os.Stat(dir); err != nil {
+		t.Fatal(err)
+	} else if mode := info.Mode().Perm(); mode&0o077 != 0 {
+		t.Errorf("the cache directory is %04o, want nothing for group or world", mode)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		info, err := os.Stat(path + suffix)
+		if err != nil {
+			continue // not every setup writes both sidecars
+		}
+		if mode := info.Mode().Perm(); mode&0o077 != 0 {
+			t.Errorf("%s is %04o, want nothing for group or world", filepath.Base(path+suffix), mode)
+		}
 	}
 }
 
