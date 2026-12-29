@@ -50,6 +50,35 @@ const avatarHost = "avatars.githubusercontent.com"
 
 // cardFor builds the card for one account, or reports that there is nothing
 // to draw.
+// cardTagsFor is cardFor without the report and without the picture: the
+// fields the meta tags use, read from the scan's own row.
+//
+// The name is the one the listing holds rather than the one on the profile
+// inside the report. They are written from the same place and agree; this
+// one costs a column instead of a whole document.
+func cardTagsFor(ctx context.Context, login string, id int64) (ogcard.Card, int64, bool) {
+	s, err := storeFor(ctx)
+	if err != nil {
+		return ogcard.Card{}, 0, false
+	}
+	ctx, cancel := context.WithTimeout(ctx, ogTimeout)
+	defer cancel()
+	// The same branch as the page's own read: the store refuses One with no
+	// id rather than answering with the newest, so zero asks for the newest.
+	if id < 0 {
+		return ogcard.Card{}, 0, false
+	}
+	info, err := s.Info(ctx, login, id)
+	if err != nil {
+		return ogcard.Card{}, 0, false
+	}
+	return ogcard.Card{
+		Login:     info.Login,
+		Name:      info.DisplayName,
+		ScannedAt: info.FinishedAt,
+	}, info.ID, true
+}
+
 func cardFor(ctx context.Context, login string, id int64) (card ogcard.Card, version int64, ok bool) {
 	s, err := storeFor(ctx)
 	if err != nil {
@@ -305,7 +334,13 @@ func Page(w http.ResponseWriter, r *http.Request, index []byte) {
 		_, _ = w.Write(index)
 		return
 	}
-	card, version, ok := cardFor(r.Context(), login, id)
+	// The tags need a login, a name and a date. Reading the whole report
+	// for them meant gunzipping and decoding megabytes of JSON, and
+	// fetching the account's picture over the network, on every request to
+	// every account page: the picture is never looked at here, because
+	// what goes in a meta tag is the card's address and the card is drawn
+	// at /api/og when something asks for it.
+	card, version, ok := cardTagsFor(r.Context(), login, id)
 	_, _ = w.Write(withOG(index, OGTags(card, version, ok, originOf(r), id)))
 }
 

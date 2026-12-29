@@ -9,10 +9,28 @@ import (
 	"github.com/sondt99/gosint/internal/reqbody"
 )
 
-// maxRenderBody bounds a posted report. A deep scan of a prolific account is a
-// few megabytes of JSON; this leaves generous room without letting a client
-// hold the server's memory hostage.
-const maxRenderBody = 64 << 20
+// The two caps a posted report passes. They are separate because they bound
+// different things: how much is read off the wire, and how much that may
+// inflate to once gunzipped. One number used to serve as both, which made
+// the inflated cap the dangerous one. Gzipped JSON runs well past ten to one
+// on a report, so 64 MB on the wire meant hundreds of megabytes inflated,
+// and decoding that into Go structs costs several times again.
+//
+// A report built at every ceiling the hosted preset allows, with long
+// strings in every field, measures 3.01 MB of JSON. A local scan has no such
+// ceilings, which is why the local server is given the generous pair and the
+// hosted function a tight one.
+const (
+	// maxRenderWire bounds the request body as it arrives.
+	maxRenderWire = 64 << 20
+	// maxRenderBody bounds what that may inflate to.
+	maxRenderBody = 64 << 20
+	// hostedRenderWire and hostedRenderBody are the pair for a function
+	// with 512 MB to its name, sized against the 3.01 MB measurement
+	// above: eight times it on the wire, sixteen times inflated.
+	hostedRenderWire = 24 << 20
+	hostedRenderBody = 48 << 20
+)
 
 // ServeRendered renders a report the caller already holds.
 //
@@ -23,6 +41,17 @@ const maxRenderBody = 64 << 20
 // The handler is stateless, which is also what lets it run as a serverless
 // function with no memory of the scan that produced the report.
 func ServeRendered(w http.ResponseWriter, r *http.Request) {
+	serveRendered(w, r, maxRenderWire, maxRenderBody)
+}
+
+// ServeRenderedHosted is ServeRendered with the caps a serverless function
+// can afford. Separate entry point rather than a flag on the handler,
+// because the mux wants an http.HandlerFunc either way.
+func ServeRenderedHosted(w http.ResponseWriter, r *http.Request) {
+	serveRendered(w, r, hostedRenderWire, hostedRenderBody)
+}
+
+func serveRendered(w http.ResponseWriter, r *http.Request, wire, inflated int64) {
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Cache-Control", "no-store")
 
@@ -30,9 +59,9 @@ func ServeRendered(w http.ResponseWriter, r *http.Request) {
 		renderFail(w, http.StatusMethodNotAllowed, "post a report to render it")
 		return
 	}
-	// The page gzips the report it posts. The same number bounds what is
-	// read off the wire and what it may inflate to.
-	posted, err := reqbody.Open(w, r, maxRenderBody, maxRenderBody)
+	// The page gzips the report it posts, so what arrives and what it
+	// becomes are bounded apart.
+	posted, err := reqbody.Open(w, r, wire, inflated)
 	if err != nil {
 		renderFail(w, http.StatusBadRequest, "the posted report could not be read: "+err.Error())
 		return

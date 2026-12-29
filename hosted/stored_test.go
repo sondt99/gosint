@@ -53,9 +53,11 @@ type fakeDB struct {
 	// reads counts the full reads, heads the questions answered without one,
 	// and marked the reads written down. A 304 that read a report, or a read
 	// counted twice, is exactly what the tests here are about.
-	reads  int
-	heads  int
-	marked []string
+	reads int
+	// infoReads counts reads that never touched the report blob.
+	infoReads int
+	heads     int
+	marked    []string
 	// unchanged makes Save answer the way it does for a scan that found
 	// what a reading of the same day had already found.
 	unchanged bool
@@ -110,6 +112,23 @@ func (f *fakeDB) Latest(_ context.Context, _ string) (pgstore.ScanInfo, *model.R
 		return pgstore.ScanInfo{}, nil, f.readErr
 	}
 	return f.info, f.report, nil
+}
+
+// Info is the row without the report, which is what the meta tags on an
+// account page read. It counts as a read like any other, so a test can see
+// that the page stopped fetching a whole report to print a name.
+func (f *fakeDB) Info(_ context.Context, _ string, id int64) (pgstore.ScanInfo, error) {
+	if id < 0 {
+		return pgstore.ScanInfo{}, pgstore.ErrNoRow
+	}
+	f.infoReads++
+	if f.readErr != nil {
+		return pgstore.ScanInfo{}, f.readErr
+	}
+	if f.report == nil && f.info.ID == 0 {
+		return pgstore.ScanInfo{}, pgstore.ErrNoRow
+	}
+	return f.info, nil
 }
 
 // One is held to the store's own contract: an id of zero is not an id, and

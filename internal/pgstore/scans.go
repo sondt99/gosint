@@ -446,6 +446,32 @@ func (s *Store) One(ctx context.Context, login string, id int64) (ScanInfo, *mod
 	return s.one(ctx, login, id)
 }
 
+// Info returns what is known about one stored scan without reading the
+// report itself: the same row One and Latest read, minus the blob.
+//
+// It exists because the page at /{login} needs a title, a name and a date to
+// put in its meta tags, and used to get them by fetching the whole report,
+// gunzipping it and decoding megabytes of JSON for three fields, on every
+// request from every crawler. Zero and below mean the newest, as with
+// Latest; an id names a particular reading, as with One.
+func (s *Store) Info(ctx context.Context, login string, id int64) (ScanInfo, error) {
+	if !s.ready() {
+		return ScanInfo{}, ErrNotConfigured
+	}
+	if !ValidLogin(login) || id < 0 {
+		return ScanInfo{}, ErrNoRow
+	}
+	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
+	defer cancel()
+	where, args := pick(login, id)
+	r, err := s.c.QueryOne(ctx, `SELECT `+infoColumns+`
+		FROM scans s LEFT JOIN profiles p ON p.login = s.login `+where, args...)
+	if err != nil {
+		return ScanInfo{}, err
+	}
+	return readInfo(r), nil
+}
+
 func (s *Store) one(ctx context.Context, login string, id int64) (ScanInfo, *model.Report, error) {
 	if !s.ready() {
 		return ScanInfo{}, nil, ErrNotConfigured

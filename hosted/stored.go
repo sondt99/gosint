@@ -140,6 +140,10 @@ type scanStore interface {
 	// One reads a particular stored scan of an account, by the id its listing
 	// gives it: what a reader opens from the list of earlier readings.
 	One(ctx context.Context, login string, id int64) (pgstore.ScanInfo, *model.Report, error)
+	// Info is One's row without the report: what the meta tags on an
+	// account page need, which is a name and a date and not megabytes of
+	// JSON. Zero and below mean the newest, as with Latest.
+	Info(ctx context.Context, login string, id int64) (pgstore.ScanInfo, error)
 	// ListScans is that list: every reading this deployment holds of one
 	// account, newest first, and no report with it.
 	ListScans(ctx context.Context, login string, limit int) ([]pgstore.ScanInfo, error)

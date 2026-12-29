@@ -187,3 +187,34 @@ func TestThePageCarriesItsTagsAndNothingElseChanges(t *testing.T) {
 		t.Errorf("the page was changed for an account with no scan:\n%s", rec.Body.String())
 	}
 }
+
+// TestThePageDoesNotReadAWholeReportToPrintAName. The meta tags need a
+// login, a name and a date. Getting them used to mean fetching the stored
+// report, gunzipping it and decoding megabytes of JSON, then fetching the
+// account's picture over the network, on every request from every crawler
+// to every account page. The picture is never looked at here: what goes in
+// a meta tag is the card's address, and the card is drawn at /api/og when
+// something asks for it.
+func TestThePageDoesNotReadAWholeReportToPrintAName(t *testing.T) {
+	quiet(t)
+	f := newFakeDB()
+	f.info.ID, f.info.Login, f.info.DisplayName = 7, "octocat", "The Octocat"
+	// No report in the fake at all. The page must still carry its tags,
+	// which it cannot do if it is reading one.
+	f.report = nil
+	useStore(t, f, nil)
+
+	index := []byte("<!doctype html><html><head><title>gosint</title></head><body>page</body></html>")
+	rec := httptest.NewRecorder()
+	Page(rec, httptest.NewRequest(http.MethodGet, "/api/page?login=octocat", nil), index)
+	out := rec.Body.String()
+	if !strings.Contains(out, "og:title") || !strings.Contains(out, "The Octocat") {
+		t.Errorf("the page carries no tags without a report to read:\n%s", out)
+	}
+	if f.reads != 0 {
+		t.Errorf("the report was read %d time(s) to print three fields", f.reads)
+	}
+	if f.infoReads != 1 {
+		t.Errorf("rows read without the report = %d, want 1", f.infoReads)
+	}
+}

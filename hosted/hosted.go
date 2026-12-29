@@ -24,6 +24,7 @@ package hosted
 
 import (
 	"context"
+	"crypto/subtle"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -129,7 +130,18 @@ func Token(r *http.Request) string {
 		return v
 	}
 	if v := strings.TrimSpace(r.Header.Get("Authorization")); v != "" {
-		return strings.TrimSpace(strings.TrimPrefix(v, "Bearer "))
+		bearer := strings.TrimSpace(strings.TrimPrefix(v, "Bearer "))
+		// One header, two credentials. The write and removal routes read
+		// Authorization as the deployment's own admin token, and this
+		// reads it as a visitor's GitHub token, so an operator who sends
+		// the admin token to a scan route would have the deployment's
+		// secret forwarded to api.github.com. It is refused here instead:
+		// a token for GitHub goes in X-GitHub-Token, which means only
+		// that.
+		if isAdminToken(bearer) {
+			return ""
+		}
+		return bearer
 	}
 	for _, k := range []string{"GITHUB_TOKEN", "GH_TOKEN", "GOSINT_TOKEN"} {
 		if v := strings.TrimSpace(os.Getenv(k)); v != "" {
@@ -137,6 +149,18 @@ func Token(r *http.Request) string {
 		}
 	}
 	return ""
+}
+
+// isAdminToken reports whether a value is this deployment's admin token.
+// Constant time, so a caller cannot use the answer to read the token back
+// one character at a time, and false when none is configured so that an
+// empty Authorization header is never mistaken for a match.
+func isAdminToken(v string) bool {
+	want := strings.TrimSpace(os.Getenv(adminTokenVar))
+	if want == "" || v == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(v), []byte(want)) == 1
 }
 
 // ValidTarget applies GitHub's own username rules. Rejecting a malformed
@@ -880,6 +904,53 @@ func validCodeMention(v model.CodeMention) bool {
 		shown(v.Path, maxPath) && shown(v.Excerpt, maxExcerpt)
 }
 
+// The shapes a record carrying a name into a later request must have. Each
+// mirrors what the collector that writes the field would itself have
+// written, and nothing wider.
+var (
+	// hostedAddress is the shape an address must have before a step may be
+	// taken with it. It is the same narrow shape a co-author trailer passes
+	// before it reaches /search/commits, and the one a crafted address used
+	// to get around: an address goes into a code search between quotes, and
+	// one carrying a quote closes it and has the rest read as qualifiers on
+	// the deployment's own token.
+	hostedAddress = regexp.MustCompile(`^[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$`)
+	// hostedGHSA is GitHub's own advisory id, which goes into a path.
+	hostedGHSA = regexp.MustCompile(`^GHSA(-[23456789cfghjmpqrvwx]{4}){3}$`)
+	// hostedBranch is a git ref safe to write into a path or a query. The
+	// forks collector builds comparison links out of these.
+	hostedBranch = regexp.MustCompile(`^[A-Za-z0-9._/-]{1,255}$`)
+)
+
+func validEmail(v model.Email) bool {
+	if !hostedAddress.MatchString(v.Address) || v.Count < 0 || v.UserID < 0 {
+		return false
+	}
+	for _, n := range v.Names {
+		if !shown(n, maxFreeText) {
+			return false
+		}
+	}
+	return true
+}
+
+func validIdentity(v model.Identity) bool {
+	return ValidTarget(v.Login) && shown(v.Name, maxFreeText) &&
+		(v.AvatarURL == "" || onGitHub(v.AvatarURL)) && v.UserID >= 0
+}
+
+func validFork(v model.Fork) bool {
+	return validRepo(v.Repo) && (v.Parent == "" || validRepo(v.Parent)) &&
+		(v.ParentDefault == "" || hostedBranch.MatchString(v.ParentDefault)) &&
+		shown(v.Reason, maxFreeText)
+}
+
+func validAdvisory(v model.Advisory) bool {
+	return hostedGHSA.MatchString(v.GHSAID) &&
+		(v.Repository == "" || validRepo(v.Repository)) &&
+		(v.URL == "" || onGitHub(v.URL)) && shown(v.Summary, maxFreeText)
+}
+
 // Clean removes from a client supplied report every record a collector could
 // turn into a request and whose name is not shaped like a real one, and every
 // repository flagged private. It returns how many records it dropped.
@@ -923,6 +994,41 @@ func Clean(rep *model.Report) int {
 	rep.Deployments = keep(rep.Deployments, &dropped, validDeployment)
 	rep.StarLists = keep(rep.StarLists, &dropped, validStarList)
 	rep.CodeMentions = keep(rep.CodeMentions, &dropped, validCodeMention)
+	// The lists that used to pass through untouched. Each carries a name a
+	// later step turns into a request on the deployment's credential: an
+	// address into a code search, a login into a user lookup, a repository
+	// into a compare, an advisory id into a path. An address is what a
+	// crafted report used to inject search qualifiers with, and it reached
+	// the collector because nothing here looked at it.
+	rep.Emails = keep(rep.Emails, &dropped, validEmail)
+	rep.Identities = keep(rep.Identities, &dropped, validIdentity)
+	rep.Forks = keep(rep.Forks, &dropped, validFork)
+	rep.Advisories = keep(rep.Advisories, &dropped, validAdvisory)
+	rep.Activity = keep(rep.Activity, &dropped, func(v model.Activity) bool {
+		return validRepo(v.Repo) && shown(v.Detail, maxFreeText)
+	})
+	rep.Social = keep(rep.Social, &dropped, func(v model.SocialAccount) bool {
+		return webAddress(v.URL) && shown(v.Provider, maxFreeText)
+	})
+	rep.Relations = keep(rep.Relations, &dropped, func(v model.Relation) bool {
+		if !ValidTarget(v.Login) || !shown(v.Name, maxFreeText) {
+			return false
+		}
+		if v.AvatarURL != "" && !onGitHub(v.AvatarURL) {
+			return false
+		}
+		for _, r := range v.SharedRepos {
+			if !validRepo(r) {
+				return false
+			}
+		}
+		for _, o := range v.SharedOrgs {
+			if !ValidTarget(o) {
+				return false
+			}
+		}
+		return true
+	})
 
 	// What GitHub writes on a record that is about something else. These are
 	// fields and not records: the commit or the thread is worth keeping
@@ -989,7 +1095,7 @@ func keep[T any](in []T, dropped *int, ok func(T) bool) []T {
 // using the same renderer as the command line tool.
 func Render(w http.ResponseWriter, r *http.Request) {
 	setHeaders(w)
-	export.ServeRendered(w, r)
+	export.ServeRenderedHosted(w, r)
 }
 
 // Meta tells the front end which mode it is talking to. The local server
