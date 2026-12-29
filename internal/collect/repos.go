@@ -119,8 +119,15 @@ func (c Repos) Collect(ctx context.Context, t *Task) error {
 		// person's repository lent its stars and its language to the target.
 		relation, note := "owned", "repository owned by the target account"
 		if !strings.EqualFold(owner, t.Target) {
-			relation = "collaborator"
-			note = "listed among the account's repositories as one it was added to. It belongs to " + owner
+			// type=all answers with what the account owns, what it was
+			// added to as a collaborator, and what belongs to an
+			// organization it is a member of. GitHub does not say which,
+			// and calling every one of them "added to as a collaborator"
+			// stated a working arrangement nobody read: an organization's
+			// repository is reached through membership, which is a
+			// different thing and often a far wider one.
+			relation = "listed"
+			note = "listed among the account's repositories, which GitHub answers with what it owns, what it was added to, and what belongs to an organization it is in. Which of those this is was not read. It belongs to " + owner
 		}
 		owned = append(owned, model.Repo{
 			ID:            r.ID,

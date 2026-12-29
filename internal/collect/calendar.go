@@ -86,7 +86,19 @@ func calendarSummary(days []model.CalendarDay) calendarFacts {
 
 	run, runFrom := 0, ""
 	quiet, quietFrom := 0, ""
+	// prev is the date of the day before this one in the list. A run is a
+	// run of consecutive dates, and the list is only consecutive when every
+	// day is in it: a year read from a page that dropped a week, or two
+	// years stitched together with a day missing between them, used to have
+	// the days either side of the hole counted as neighbours. The longest
+	// streak is the one number on this card a reader repeats out loud, so
+	// it is measured against the calendar rather than against the slice.
+	prev := ""
 	for i, d := range days {
+		if i > 0 && !calendarNextDay(prev, d.Date) {
+			run, quiet = 0, 0
+		}
+		prev = d.Date
 		f.Total += d.Count
 		if d.Count > 0 {
 			f.Active++
@@ -135,6 +147,23 @@ func calendarSummary(days []model.CalendarDay) calendarFacts {
 		}
 	}
 	return f
+}
+
+// calendarNextDay reports whether b is the day after a. Both are the
+// yyyy-mm-dd GitHub stamps a day with, read in UTC, which is the zone they
+// were written in. An unreadable date is not a neighbour of anything:
+// saying so breaks a run, which is the safe direction, because a run
+// reported short is a smaller claim than one reported long.
+func calendarNextDay(a, b string) bool {
+	at, err := time.Parse("2006-01-02", a)
+	if err != nil {
+		return false
+	}
+	bt, err := time.Parse("2006-01-02", b)
+	if err != nil {
+		return false
+	}
+	return at.AddDate(0, 0, 1).Equal(bt)
 }
 
 // calendarReport writes the days and says what they add up to. It is called

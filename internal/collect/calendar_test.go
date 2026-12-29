@@ -218,3 +218,34 @@ func TestJoinUpTo(t *testing.T) {
 		}
 	}
 }
+// TestCalendarRunsAreMeasuredAgainstTheCalendar. A run is a run of
+// consecutive dates. The days used to be counted by their place in the
+// slice, so a year read from a page that dropped a week, or two years
+// stitched together with a day missing between them, had the days either
+// side of the hole counted as neighbours. The longest streak is the one
+// number on this card a reader repeats out loud.
+func TestCalendarRunsAreMeasuredAgainstTheCalendar(t *testing.T) {
+	days := map[string]int{}
+	// Three active days, then a hole of one missing day, then three more.
+	for _, d := range []string{"2026-03-01", "2026-03-02", "2026-03-03"} {
+		days[d] = 1
+	}
+	for _, d := range []string{"2026-03-05", "2026-03-06", "2026-03-07"} {
+		days[d] = 1
+	}
+	f := calendarSummary(calendarDays(days))
+	if f.Streak != 3 {
+		t.Errorf("longest run = %d, want 3: the two stretches are not neighbours", f.Streak)
+	}
+	if f.StreakFrom != "2026-03-01" || f.StreakTo != "2026-03-03" {
+		t.Errorf("run from %s to %s", f.StreakFrom, f.StreakTo)
+	}
+	// And a whole unbroken stretch is still measured whole.
+	whole := map[string]int{}
+	for _, d := range []string{"2026-03-01", "2026-03-02", "2026-03-03", "2026-03-04", "2026-03-05"} {
+		whole[d] = 1
+	}
+	if g := calendarSummary(calendarDays(whole)); g.Streak != 5 {
+		t.Errorf("unbroken run = %d, want 5", g.Streak)
+	}
+}

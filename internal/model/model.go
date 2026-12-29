@@ -86,8 +86,15 @@ type Repo struct {
 	// Zero when the source that listed the repository did not give it.
 	ID int64 `json:"id,omitempty"`
 	// Relation records why this repo is in the report: "owned", "org",
-	// "contributed", or "collaborator" for another account's repository the
-	// target was added to.
+	// "contributed", or "listed" for another account's repository that came
+	// back in the account's own listing.
+	//
+	// "listed" and not "collaborator". GitHub answers type=all with what an
+	// account owns, what it was added to, and what belongs to an
+	// organization it is a member of, and does not say which of the three
+	// any row is. Naming one of them stated a working arrangement nobody
+	// read. Reports written before this carry "collaborator" and mean the
+	// same unread thing.
 	Relation string `json:"relation"`
 	// Partial is true when only the repository's name and owner are known,
 	// for example a repository seen in a commit search result. Its stars,

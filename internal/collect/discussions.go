@@ -57,10 +57,19 @@ func (d Discussions) Collect(ctx context.Context, t *Task) error {
 			continue
 		}
 		for _, h := range hits {
+			// Which counting produced the comment number, because the two
+			// searches do not agree: one counts the top level comments, the
+			// other every message in the thread. Without this a reader
+			// compares a thread read one way against a thread read the
+			// other and takes the difference for activity.
+			counted := "comments counts the top level comments on the thread, without replies to them"
+			if h.WithReplies {
+				counted = "comments counts every message in the thread, replies included"
+			}
 			all = append(all, model.Discussion{
 				Role: r.role, Repo: h.Repo, Number: h.Number, Title: h.Title, Author: h.Opener,
 				Comments: h.Comments, CreatedAt: h.Created, UpdatedAt: h.Updated, URL: h.URL,
-				Prov: Prov(source, model.Verified, "returned by a search for "+r.what),
+				Prov: Prov(source, model.Verified, "returned by a search for "+r.what+". Its "+counted),
 			})
 		}
 		if total > len(hits) {

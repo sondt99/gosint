@@ -431,3 +431,43 @@ func TestReposLaterPageFailure(t *testing.T) {
 		t.Errorf("repositories = %v, want the one from the page that was read", got)
 	}
 }
+
+// TestReposDoesNotCallAListingACollaboration. GitHub answers type=all with
+// what an account owns, what it was added to as a collaborator, and what
+// belongs to an organization it is a member of, and does not say which of
+// the three any row is. Every row that was not the account's own used to be
+// filed as "collaborator", at the top of the repositories table, which
+// stated a working arrangement nobody read: an organization's repository is
+// reached through membership, a different thing and often a far wider one.
+func TestReposDoesNotCallAListingACollaboration(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(reposPath).reply(http.StatusOK, toJSON(t, []any{
+		repoFixture("target/app", map[string]any{"stargazers_count": 5}),
+		repoFixture("acme-corp/platform", map[string]any{"stargazers_count": 9}),
+	}))
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	if err := runCollector(task, Repos{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	var other model.Repo
+	for _, r := range report.Repos {
+		if r.FullName == "acme-corp/platform" {
+			other = r
+		}
+		if r.FullName == "target/app" && r.Relation != "owned" {
+			t.Errorf("the account's own repository is %q, want owned", r.Relation)
+		}
+	}
+	if other.Relation != "listed" {
+		t.Errorf("relation = %q, want listed: which of the three it is was not read", other.Relation)
+	}
+	if strings.Contains(other.Prov.Note, "added to") && !strings.Contains(other.Prov.Note, "was not read") {
+		t.Errorf("the note still names a basis nobody read: %q", other.Prov.Note)
+	}
+	if !strings.Contains(other.Prov.Note, "organization it is in") {
+		t.Errorf("the note does not say what the listing can mean: %q", other.Prov.Note)
+	}
+}

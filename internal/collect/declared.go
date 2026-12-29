@@ -419,6 +419,14 @@ func (d Declared) sponsoringPage(ctx context.Context, t *Task) (logins []string,
 		// trusted as complete.
 		if stated, err := strconv.Atoi(n[1]); err == nil && stated != len(logins) {
 			t.Warn(d.Name(), "the page says this account sponsors %d, and %d could be read from it, so the list is incomplete or the page has changed shape", stated, len(logins))
+			// None read where the page states some is not a short list, it
+			// is a list that was not read, and returning it as read would
+			// publish "sponsors nobody" from a page saying otherwise. The
+			// markup here has changed before, which is the whole reason
+			// the count is cross-checked at all.
+			if len(logins) == 0 && stated > 0 {
+				return nil, false, nil
+			}
 		}
 	}
 	return logins, true, nil

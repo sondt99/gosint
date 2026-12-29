@@ -38,10 +38,16 @@ type discussionHit struct {
 	Title    string
 	Opener   string
 	Comments int
-	Excerpt  string
-	URL      string
-	Created  time.Time
-	Updated  time.Time
+	// WithReplies says what Comments counted. GraphQL's comments.totalCount
+	// is the top level comments on a discussion and no replies to them; the
+	// page's num_comments is every message in the thread. The two searches
+	// answer one column, so each says which it gave rather than leaving a
+	// reader to compare a number against one of a different kind.
+	WithReplies bool
+	Excerpt     string
+	URL         string
+	Created     time.Time
+	Updated     time.Time
 }
 
 const discussionSearchQuery = `query($q:String!,$n:Int!){
@@ -103,7 +109,8 @@ func searchDiscussionsGraph(ctx context.Context, t *Task, collector, what, query
 		}
 		hits = append(hits, discussionHit{
 			Repo: node.Repository.NameWithOwner, Number: node.Number, Title: node.Title, Opener: opener,
-			Comments: node.Comments.TotalCount, URL: node.URL, Created: node.CreatedAt, Updated: node.UpdatedAt,
+			Comments: node.Comments.TotalCount, WithReplies: false,
+			URL: node.URL, Created: node.CreatedAt, Updated: node.UpdatedAt,
 		})
 	}
 	return hits, res.Search.DiscussionCount - private, private, nil
@@ -170,7 +177,7 @@ func searchDiscussionsPage(ctx context.Context, t *Task, query string, pageNumbe
 		updated, _ := time.Parse(time.RFC3339, r.Updated)
 		hits = append(hits, discussionHit{
 			Repo: parts[0] + "/" + parts[1], Number: r.Number, Title: r.Title, Opener: r.UserLogin,
-			Comments: r.NumComments, Excerpt: mentionExcerpt(r.Excerpt),
+			Comments: r.NumComments, WithReplies: true, Excerpt: mentionExcerpt(r.Excerpt),
 			URL: "https://github.com/" + strings.Join(parts, "/"), Created: created, Updated: updated,
 		})
 	}

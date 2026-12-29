@@ -712,8 +712,18 @@ function repos(r: Report, layout: Layout): string {
   const list = [...(r.repos ?? [])].sort((a, b) => b.stargazers_count - a.stargazers_count);
   const rows: Row[] = list.map((x) => {
     const flags = [x.fork ? "fork" : "", x.archived ? "archived" : ""].filter(Boolean).join(", ");
+    // "listed" is GitHub answering type=all with what the account owns,
+    // what it was added to, and what belongs to an organization it is in,
+    // without saying which. Older reports spell that "collaborator", which
+    // named one of the three and was read as a working arrangement.
     const relation =
-      x.relation === "org" ? "organization" : x.relation === "contributed" ? "contributed to" : x.relation;
+      x.relation === "org"
+        ? "organization"
+        : x.relation === "contributed"
+          ? "contributed to"
+          : x.relation === "listed" || x.relation === "collaborator"
+            ? "listed, basis not read"
+            : x.relation;
     return {
       prov: x._prov,
       cells: [

@@ -284,8 +284,14 @@ func (c Commits) sampleBySearch(ctx context.Context, t *Task, alongsideWalk bool
 		// the sample against.
 		return nil
 	}
+	// Not "exact count in public repositories". It is what commit search
+	// answers for author:{login}, which counts a commit only where GitHub
+	// has tied the authoring address to this account and only in what it
+	// has indexed. A commit written under an address never added to the
+	// profile is not in it, and that is the ordinary case for anyone who
+	// has used a work laptop. The number is a floor with a name on it.
 	t.AddStats(model.Stat{Label: "Public commits attributed by GitHub", Value: total,
-		Note: "exact count in public repositories, from commit search"})
+		Note: "what commit search answers for this account as the author. It counts a commit only where GitHub tied the authoring address to the account, so commits written under an address never added to the profile are not in it"})
 	if alongsideWalk {
 		return nil
 	}
