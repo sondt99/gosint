@@ -111,8 +111,19 @@ func ReadRepoHistory(ctx context.Context, c *ghclient.Client, full string, opts 
 		h.Repo = repo.FullName
 	}
 	h.RepoID, h.Fork = repo.ID, repo.Fork
-	if repo.Fork && author == "" {
-		warn(model.KindNote, "%s is a fork, so most of its history was written in the repository it was forked from", h.Repo)
+	if repo.Fork {
+		// In author mode too, and there most of all. ?author={login}
+		// answers with every inherited commit that account wrote
+		// upstream, each recorded against this fork with verified
+		// provenance, so the reader is told N commits by this account
+		// were read in owner/fork with no hint that they were not made
+		// there. This is the one path in the tool that does not
+		// deduplicate fork history.
+		what := "%s is a fork, so most of its history was written in the repository it was forked from"
+		if author != "" {
+			what = "%s is a fork, and a search by author answers with the commits that account wrote in the repository this was forked from as well. A commit listed here was not necessarily made in this fork"
+		}
+		warn(model.KindNote, what, h.Repo)
 	}
 
 	limit := opts.MaxCommits
@@ -210,6 +221,11 @@ func ReadRepoHistory(ctx context.Context, c *ghclient.Client, full string, opts 
 			authors[key] = a
 		}
 		a.Commits++
+		// GitHub's verdict, which is not the same as whether the commit
+		// carries a signature: one signed with a key never uploaded here,
+		// or an expired one, or under an unconfirmed address, is signed
+		// and not verified. Counted under GitHub's name because that is
+		// whose answer it is.
 		if r.Commit.Verification.Verified {
 			a.Signed++
 		}

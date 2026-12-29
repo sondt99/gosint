@@ -2222,13 +2222,18 @@ export function renderRepoHistory(h: RepoHistory, layout: Layout): string {
   if (authors.length) {
     parts.push(
       `<h3 class="mb-2 display text-[1.0625rem]">Who committed</h3>
-       <p class="mb-3 text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them.</p>`,
+       <p class="mb-3 text-[0.9375rem] leading-relaxed text-ink-soft">By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person. Their addresses are not read: the tool was not asked about them. The last column is GitHub's verdict on the signature, not whether one is there: a commit signed with a key never uploaded here reads as unverified.</p>`,
       ledger(
         [
           { label: "Author", role: "title" },
           { label: "Commits", role: "aside", num: true, short: "commits" },
           { label: "Share", role: "fact", num: true, short: "share" },
-          { label: "Signed", role: "fact", num: true, short: "signed" },
+          // GitHub's verdict, not whether the commit carries a signature.
+          // A commit signed with a key never uploaded here, or an expired
+          // one, or under an address the account has not confirmed, is
+          // signed and not verified, so somebody who signs everything with
+          // a key GitHub does not hold reads as zero.
+          { label: "Verified by GitHub", role: "fact", num: true, short: "verified" },
           { label: "First", role: "fact", short: "first" },
           { label: "Last", role: "fact", short: "last" },
         ],

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -33,6 +34,19 @@ func cdxList(stamps ...string) string {
 
 // archivedPage is a profile page the way the Wayback Machine presents it:
 // its own script first, naming the address and the capture, then the page.
+// accountID is the number the fixture's profile belongs to. A real profile
+// page carries it in the avatar address, and it is what says whose copy a
+// capture is once a login has been handed on.
+const accountID = 583231
+
+// archivedPageOwnedBy is archivedPage for a capture whose avatar names a
+// different account: the page a login handed on leaves behind.
+func archivedPageOwnedBy(id int64, address, stamp, title string) string {
+	return strings.Replace(archivedPage(address, stamp, title),
+		"/u/"+strconv.FormatInt(accountID, 10),
+		"/u/"+strconv.FormatInt(id, 10), 1)
+}
+
 func archivedPage(address, stamp, title string) string {
 	return `<!DOCTYPE html><html><head><script type="text/javascript" src="https://web-static.archive.org/_static/js/wombat.js"></script>
 <script type="text/javascript">
@@ -40,7 +54,9 @@ func archivedPage(address, stamp, title string) string {
   __wm.wombat("` + address + `","` + stamp + `","https://web.archive.org/","web","https://web-static.archive.org/_static/",
 	      "1374122830");
 </script>
-<meta charset="utf-8"><title>` + title + `</title></head><body><h1>profile</h1></body></html>`
+<meta charset="utf-8"><title>` + title + `</title></head><body>
+<img src="https://web.archive.org/web/` + stamp + `im_/https://avatars.githubusercontent.com/u/` + strconv.FormatInt(accountID, 10) + `?v=4">
+<h1>profile</h1></body></html>`
 }
 
 // storyHit is one story of the Hacker News search answer.
@@ -90,7 +106,7 @@ func webTask(out *fakeOutside, pages int) *Task {
 	opts := DefaultOptions()
 	opts.ArchiveSnapshots = pages
 	task := NewTask(nil, "target", opts)
-	task.SetProfile(model.Profile{Login: "target", CreatedAt: time.Date(2012, 1, 1, 0, 0, 0, 0, time.UTC)})
+	task.SetProfile(model.Profile{ID: accountID, Login: "target", CreatedAt: time.Date(2012, 1, 1, 0, 0, 0, 0, time.UTC)})
 	out.attach(task)
 	return task
 }
@@ -152,9 +168,20 @@ func TestWebReadsArchivedCopiesAndStories(t *testing.T) {
 	if names[2013] != "T. Target" || names[2019] != "Tara Target" || names[2016] != "" || names[2015] != "" {
 		t.Errorf("names by year = %v", names)
 	}
+	// Verified is for a copy that was opened and that says whose it is. A
+	// login is handed on when its holder gives it up, so a capture dated
+	// after this account was created can still be somebody else's; the
+	// date rules out an earlier holder and nothing more. The three copies
+	// opened here carry this account's id in the avatar address and are
+	// settled; the four nobody opened are leads.
+	opened := map[int]bool{2013: true, 2016: true, 2019: true}
 	for _, s := range report.Snapshots {
-		if s.Prov.Confidence != model.Verified {
-			t.Errorf("the copy of %d is recorded as %q", s.At.Year(), s.Prov.Confidence)
+		want := model.Inferred
+		if opened[s.At.Year()] {
+			want = model.Verified
+		}
+		if s.Prov.Confidence != want {
+			t.Errorf("the copy of %d is recorded as %q, want %q", s.At.Year(), s.Prov.Confidence, want)
 		}
 	}
 	if s, ok := statOf(report, "Archived copies of the profile"); !ok || s.Value != 7 || !strings.Contains(s.Note, "3 were opened") {
@@ -792,5 +819,38 @@ func TestWebPick(t *testing.T) {
 			}
 			seen[i] = true
 		}
+	}
+}
+
+// TestWebRefusesACaptureThatNamesAnotherAccount. The date test is one sided:
+// it rules out a copy archived before this account existed, and cannot see a
+// login this account took over later, which is the handoff this collector is
+// built around. A capture from after the creation date used to be stamped
+// verified and its title name counted among the names this account showed,
+// which is another person's name on this account's record.
+func TestWebRefusesACaptureThatNamesAnotherAccount(t *testing.T) {
+	const other = 999111
+	stamp := "20200101000000"
+	page := archivedPageOwnedBy(other, "https://github.com/target", stamp, "target (Somebody Else) \u00b7 GitHub")
+	out := webFake(t, cdxList(stamp), map[string]string{stamp: page}, "")
+	task := webTask(out, 3)
+	if err := runCollector(task, Web{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if len(report.Snapshots) != 1 {
+		t.Fatalf("%d copies, want one", len(report.Snapshots))
+	}
+	sn := report.Snapshots[0]
+	if sn.Prov.Confidence != model.Inferred {
+		t.Errorf("a copy opened by another account is recorded as %q", sn.Prov.Confidence)
+	}
+	if !strings.Contains(sn.Prov.Note, "999111") || !strings.Contains(sn.Prov.Note, "somebody else held the name") {
+		t.Errorf("the note does not say whose copy it is: %q", sn.Prov.Note)
+	}
+	// And the other person's name is not counted among this account's.
+	if st, ok := statOf(report, "Names the archived profile showed"); ok && st.Value != 0 {
+		t.Errorf("another person's name was counted: %+v", st)
 	}
 }

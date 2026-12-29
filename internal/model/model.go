@@ -877,7 +877,12 @@ type RepoAuthor struct {
 	Login   string    `json:"login,omitempty"`
 	Names   []string  `json:"names,omitempty"`
 	Commits int       `json:"commits"`
-	Signed  int       `json:"signed"`
+	// Signed counts commits GitHub says it verified, which is not the same
+	// as commits that carry a signature: a commit signed with a key never
+	// uploaded to GitHub, or with an expired one, or under an address the
+	// account has not confirmed, is signed and not verified. Somebody who
+	// signs everything with a key GitHub does not hold counts zero here.
+	Signed int `json:"signed"`
 	First   time.Time `json:"first"`
 	Last    time.Time `json:"last"`
 }

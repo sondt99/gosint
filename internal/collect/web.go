@@ -117,14 +117,22 @@ func (w Web) archive(ctx context.Context, t *Task) {
 
 	shots, stamps, junk := webCaptures(rows, t.Target)
 	var created time.Time
+	// targetID is this account's number, which a rename does not change.
+	// It is what settles whose copy a capture is when the dates cannot.
+	var targetID int64
 	if p := t.SnapshotProfile(); p != nil {
 		created = p.CreatedAt
+		targetID = p.ID
 	}
 
 	// Which copies are opened, and what each one said.
 	var (
-		opened  = make([]bool, len(shots))
-		names   = make([]string, len(shots))
+		opened = make([]bool, len(shots))
+		names  = make([]string, len(shots))
+		// pageID is the account id the archived page itself carries, from
+		// the avatar address GitHub puts on a profile. Zero when the copy
+		// was not opened or carried no readable one.
+		pageID  = make([]int64, len(shots))
 		picks   = webPick(len(shots), t.Opts.ArchiveSnapshots)
 		failed  = make(map[string]int)
 		reasons []string
@@ -156,20 +164,23 @@ func (w Web) archive(ctx context.Context, t *Task) {
 			fail(webFailure(err), 1)
 			continue
 		}
-		name, err := webReadCapture(page, t.Target, stamps[i])
+		name, id, err := webReadCapture(page, t.Target, stamps[i])
 		if err != nil {
 			fail(err.Error(), 1)
 			continue
 		}
-		opened[i], names[i] = true, name
+		opened[i], names[i], pageID[i] = true, name, id
 	}
 
 	var (
 		openedCount int
 		ownOpened   int
 		older       int
-		seen        = make(map[string]bool)
-		ownNames    []string
+		// openedUnchecked counts copies that were opened, are dated after
+		// this account was created, and carry nothing saying whose they are.
+		openedUnchecked int
+		seen            = make(map[string]bool)
+		ownNames        []string
 	)
 	for i := range shots {
 		s := &shots[i]
@@ -187,6 +198,15 @@ func (w Web) archive(ctx context.Context, t *Task) {
 			// Without the date there is no telling whose page it was.
 			s.Prov = Prov(webArchiveSource, model.Inferred, note+
 				". The account's creation date was not read, so this copy could not be checked against it: it may show somebody who held the name earlier")
+		case opened[i] && pageID[i] != 0 && targetID != 0 && pageID[i] != targetID:
+			// The page says whose it is, and it is not this account's. A
+			// login is handed on when its holder gives it up; an account's
+			// number is not, so this outranks any reading of the dates.
+			older++
+			s.Prov = Prov(webArchiveSource, model.Inferred, note+
+				". The page was opened by GitHub account id "+strconv.FormatInt(pageID[i], 10)+
+				" and this account is id "+strconv.FormatInt(targetID, 10)+
+				": somebody else held the name then, and what the page shows is about them")
 		case s.At.Before(created):
 			// A name is handed on when its holder gives it up. A page
 			// archived before this account existed is that earlier holder's.
@@ -194,8 +214,19 @@ func (w Web) archive(ctx context.Context, t *Task) {
 			s.Prov = Prov(webArchiveSource, model.Inferred, note+
 				". Archived before this account was created on "+created.Format("2006-01-02")+
 				": somebody else held the name then, and what the page shows is about them")
+		case !(opened[i] && pageID[i] != 0 && pageID[i] == targetID):
+			// After this account was created, and nothing on the page
+			// settles it. That test is one sided: it rules out a copy from
+			// before the account existed and cannot see a login taken over
+			// later, which is the handoff this collector is built around.
+			s.Prov = Prov(webArchiveSource, model.Inferred, note+
+				". It was archived after this account was created, but the page carries no account id to check that against, so a login taken over later would look the same")
+			if opened[i] {
+				openedUnchecked++
+			}
 		default:
-			s.Prov = Prov(webArchiveSource, model.Verified, note)
+			s.Prov = Prov(webArchiveSource, model.Verified, note+
+				". The page was opened by GitHub account id "+strconv.FormatInt(targetID, 10)+", which is this account's")
 			if opened[i] {
 				ownOpened++
 				if s.Name != "" && !seen[s.Name] {
@@ -224,6 +255,14 @@ func (w Web) archive(ctx context.Context, t *Task) {
 	if len(unread) > 0 {
 		said = append(said, fmt.Sprintf("the profile page was opened in %d of %d archived copies, so what the others showed is not known (%s)",
 			openedCount, len(shots), strings.Join(unread, "; ")))
+	}
+	if openedUnchecked > 0 {
+		// Said out loud, because the date test only rules out a copy from
+		// before the account existed. A login taken over later leaves a
+		// capture that is somebody else's and dated after this account was
+		// made, which is the handoff this collector exists for.
+		said = append(said, fmt.Sprintf("%d opened copy/copies carry no account id, so the only check on them is that they were archived after this account was created. That rules out an earlier holder of the name and not a login this account took over later",
+			openedUnchecked))
 	}
 	if junk > 0 {
 		listed = append(listed, fmt.Sprintf("%d row(s) of the list were not copies of the profile page and were dropped", junk))
@@ -371,19 +410,44 @@ var (
 // from another year's page and filed under this one would put the name in a
 // year it was never seen in, and across the day the account was created it
 // would hand one person's name to another.
-func webReadCapture(body []byte, login, stamp string) (name string, err error) {
+// webAvatarID matches a GitHub avatar address anywhere in an archived page,
+// including one the Wayback Machine has rewritten to point at itself, and
+// captures the account number out of it.
+var webAvatarID = regexp.MustCompile(`avatars[0-9]*\.githubusercontent\.com/u/([0-9]+)`)
+
+// It also returns the GitHub account id the page carries, from the avatar
+// address on a profile, or zero when there is none to read. A login is handed
+// on when its holder gives it up and an account's number is not, so this is
+// the one thing on the page that says whose it is.
+func webReadCapture(body []byte, login, stamp string) (name string, id int64, err error) {
 	page, err := webInflate(body)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	got, err := webCaptureStamp(page, login)
 	if err != nil {
-		return "", err
+		return "", 0, err
 	}
 	if got != stamp {
-		return "", errors.New("the Wayback Machine answered with a different capture than the one asked for")
+		return "", 0, errors.New("the Wayback Machine answered with a different capture than the one asked for")
 	}
-	return webTitleName(page, login), nil
+	return webTitleName(page, login), webCaptureAccountID(page), nil
+}
+
+// webCaptureAccountID reads the account id out of the first GitHub avatar
+// address on an archived page. The Wayback Machine rewrites addresses into
+// its own, so the host is matched inside the rewritten one rather than
+// parsed from it.
+func webCaptureAccountID(page []byte) int64 {
+	m := webAvatarID.FindSubmatch(page)
+	if m == nil {
+		return 0
+	}
+	id, err := strconv.ParseInt(string(m[1]), 10, 64)
+	if err != nil || id <= 0 {
+		return 0
+	}
+	return id
 }
 
 // webInflate unpacks a page that arrived compressed. The Wayback Machine

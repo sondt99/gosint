@@ -84,7 +84,7 @@ func RepoHistoryMarkdown(w io.Writer, h *model.RepoHistory) error {
 		p("")
 		p("By the account GitHub links the commits to. An author with no account linked is listed by the name on the commits, which is whatever the committer typed, and two such names are not known to be one person.")
 		p("")
-		p("| Author | Commits | Share | Signed | First | Last |")
+		p("| Author | Commits | Share | Verified by GitHub | First | Last |")
 		p("|---|---:|---:|---:|---|---|")
 		for i, a := range h.Authors {
 			if i == repoAuthorsShown {
