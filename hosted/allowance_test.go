@@ -144,7 +144,7 @@ func TestAVisitorsOwnTokenIsNotThisAllowance(t *testing.T) {
 	asked := answerAs(t, func() (rateLimitPayload, error) { return core(60, 60, time.Now()), nil })
 	for _, header := range []string{"X-GitHub-Token", "Authorization"} {
 		r := meta()
-		r.Header.Set(header, "a-token-of-their-own")
+		r.Header.Set(header, visitorToken)
 		if _, ok := readAllowance(context.Background(), r); ok {
 			t.Errorf("%s: the deployment's allowance was reported to a visitor with their own", header)
 		}

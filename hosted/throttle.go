@@ -73,9 +73,58 @@ func visitorLimit() int {
 // bringsOwnToken reports whether the request carries a token of the
 // visitor's own. The deployment's token, read from its environment, does not
 // count: a scan made on it is exactly what the limit is for.
+//
+// The header has to look like a GitHub credential and not merely be filled
+// in. The exemption rests on the visitor spending their own allowance at
+// GitHub, and a value GitHub will not accept spends nobody's: with any
+// non-empty header waved through, "X-GitHub-Token: x" lifted the limit from
+// every route here while the deployment went on doing all of the work.
+//
+// A shape is not proof, and nothing short of asking GitHub is. What it
+// settles is that the exemption is no longer one character away, and it
+// costs no request to settle it.
 func bringsOwnToken(r *http.Request) bool {
-	return strings.TrimSpace(r.Header.Get("X-GitHub-Token")) != "" ||
-		strings.TrimSpace(r.Header.Get("Authorization")) != ""
+	return tokenLooksReal(headerToken(r))
+}
+
+// headerToken reads the visitor's token out of the request, the same two
+// headers and the same Bearer prefix that Token reads. Kept beside the
+// check so the two cannot drift: a token the limit believes in and the
+// scanner does not, or the reverse, is the bug this guards.
+func headerToken(r *http.Request) string {
+	if v := strings.TrimSpace(r.Header.Get("X-GitHub-Token")); v != "" {
+		return v
+	}
+	if v := strings.TrimSpace(r.Header.Get("Authorization")); v != "" {
+		return strings.TrimSpace(strings.TrimPrefix(v, "Bearer "))
+	}
+	return ""
+}
+
+// tokenPrefixes are what GitHub issues its credentials under. The lengths
+// differ by kind and change over time, so what is held here is the prefix
+// and a floor, not an exact shape.
+var tokenPrefixes = []string{"ghp_", "gho_", "ghu_", "ghs_", "ghr_", "github_pat_"}
+
+// tokenLooksReal reports whether a string is shaped like a GitHub token.
+func tokenLooksReal(tok string) bool {
+	tok = strings.TrimSpace(tok)
+	for _, p := range tokenPrefixes {
+		if strings.HasPrefix(tok, p) && len(tok) >= len(p)+20 {
+			return true
+		}
+	}
+	// A classic token, from before the prefixes: forty hex characters.
+	if len(tok) != 40 {
+		return false
+	}
+	for i := 0; i < len(tok); i++ {
+		c := tok[i]
+		if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'f' || c >= 'A' && c <= 'F') {
+			return false
+		}
+	}
+	return true
 }
 
 // visitor is the address a request came from, as far as it can be known.

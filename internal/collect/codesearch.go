@@ -312,6 +312,20 @@ func codeAddresses(t *Task) []string {
 		if addr == "" || e.NoReply || strings.Contains(addr, "noreply") || strings.Contains(addr, "no-reply") {
 			continue
 		}
+		// An address goes into a search query whole, between quotes, so it
+		// is held to the shape of an address first. A report can arrive
+		// from outside this process: the hosted server is handed one in a
+		// request body and seeds a scan with it, and its own cleaning never
+		// looked at the addresses. One carrying a quote closes the quote
+		// here and the rest of it is read by GitHub as qualifiers, on the
+		// deployment's own token, which turns this collector into an
+		// oracle for whether a string appears in somebody's private code.
+		//
+		// The same guard, and for the same reason, as the one a co-author
+		// trailer passes before it reaches /search/commits.
+		if !plainAddress.MatchString(addr) {
+			continue
+		}
 		list = append(list, seen{addr, e.Count})
 	}
 	sort.SliceStable(list, func(i, j int) bool {

@@ -91,7 +91,7 @@ func TestVisitorWithTheirOwnTokenIsNotLimited(t *testing.T) {
 	freshCounter(t, nil)
 	for _, header := range []string{"X-GitHub-Token", "Authorization"} {
 		for i := 0; i < 5; i++ {
-			if rec := ask(t, 1, func(r *http.Request) { r.Header.Set(header, "a-token") }); refused(rec) {
+			if rec := ask(t, 1, func(r *http.Request) { r.Header.Set(header, visitorToken) }); refused(rec) {
 				t.Fatalf("a visitor spending their own allowance was refused (%s)", header)
 			}
 		}

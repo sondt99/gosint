@@ -361,7 +361,7 @@ func TestRepoHistoryCostsTheVisitorMoreThanOneCollector(t *testing.T) {
 
 	// A visitor who brings their own token spends their own allowance.
 	if rec := askRepo(t, "/api/repo?repo="+stubRepo, func(r *http.Request) {
-		r.Header.Set("X-GitHub-Token", "a-token")
+		r.Header.Set("X-GitHub-Token", visitorToken)
 	}); rec.Code != http.StatusOK {
 		t.Errorf("a visitor with their own token was refused: %d %s", rec.Code, rec.Body.String())
 	}
