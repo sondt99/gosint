@@ -345,9 +345,9 @@ func (c Contribs) Collect(ctx context.Context, t *Task) error {
 
 	t.AddStats(
 		model.Stat{
-			Label: "lifetime public commits",
+			Label: "lifetime commits counted by GitHub",
 			Value: lifeCommits,
-			Note:  "sum of totalCommitContributions across every calendar year walked, deduplicated by GitHub per repository so forks do not inflate it",
+			Note:  "sum of totalCommitContributions across every calendar year walked, deduplicated by GitHub per repository so forks do not inflate it. This scalar is answered for whoever is asking: a token that can see this account's private work has those contributions inside this number, so the same account read with two different tokens gives two different answers. The repository lists beside it are filtered to public ones; this number is not",
 		},
 		model.Stat{
 			Label: "lifetime private contributions",
@@ -445,9 +445,18 @@ func contribWalk(ctx context.Context, t *Task, w slice.Window, depth int, tally 
 				break
 			}
 		}
-		// Only trust the bisection if it is at least as complete as the page
-		// it replaces. A half that errored out would otherwise lose data.
-		if recovered && len(sub) >= capped {
+		// Only trust the bisection if it is at least as complete as the
+		// page it replaces. A half that errored out would otherwise lose
+		// data.
+		//
+		// Counted the same way on both sides. capped comes from
+		// contribDistinct, which leaves private repositories out on
+		// purpose; the tally holds every repository, private ones
+		// included. Comparing the two let a scan whose token can see
+		// private work accept a bisection that recovered fewer public
+		// repositories than the page it threw away, and the warning below
+		// never fired.
+		if recovered && contribPublicCount(sub) >= capped {
 			contribMergeTally(tally, sub)
 			return col, saturated, nil
 		}
@@ -463,6 +472,18 @@ func contribWalk(ctx context.Context, t *Task, w slice.Window, depth int, tally 
 // contribDistinct counts the repositories one window names, across both of
 // its lists. Private ones are left out, as they are from the tally a
 // bisection is compared against.
+// contribPublicCount is the tally counted the way contribDistinct counts a
+// page: public repositories only, so the two can be compared.
+func contribPublicCount(tally map[string]*contribTally) int {
+	n := 0
+	for _, r := range tally {
+		if !r.private {
+			n++
+		}
+	}
+	return n
+}
+
 func contribDistinct(col contribCollection) int {
 	seen := make(map[string]struct{})
 	for _, list := range [][]contribRepoEdge{col.CommitContributionsByRepository, col.PullRequestContributionsByRepository} {
@@ -604,6 +625,17 @@ func (c Contribs) crossCheck(ctx context.Context, t *Task, seen map[string]struc
 		}
 		key := strings.ToLower(n.NameWithOwner)
 		if _, dup := known[key]; dup {
+			// Already in the report, but that says nothing about whether
+			// the year walk saw it: known holds the walk's repositories
+			// and everything Orgs and Repos inventoried. Skipping here
+			// left it out of the count as well, so the cross check
+			// undercounted in exactly the saturated year it exists to
+			// repair. The record is not added twice; the repository is
+			// still counted as one the walk did not have.
+			if _, walked := seen[key]; !walked && !n.IsPrivate {
+				seen[key] = struct{}{}
+				found++
+			}
 			continue
 		}
 		known[key] = struct{}{}

@@ -41,6 +41,15 @@ type held struct {
 	verdict     *bool
 	verdictRank int
 	verdictRepo string
+	// sigKind, sigKey and sigReason travel with the verdict, because they
+	// are the same reading. Carrying the verdict alone left a commit
+	// marked signed with nothing saying by what: the record came whole
+	// from the winning home, and the home that wins is often the search
+	// sample, which reads no signature at all. The signing collector then
+	// had a signed commit with no key and could attribute it to nobody.
+	sigKind   string
+	sigKey    string
+	sigReason string
 }
 
 // The homes a commit can be seen in, best first. A commit is attributed to
@@ -89,10 +98,18 @@ func (s *CommitSet) Add(c model.Commit, isFork bool) {
 	s.reach[c.SHA][repo] = struct{}{}
 
 	incoming := &held{commit: c, rank: s.rank(repo, isFork), repo: repo}
-	if c.Verified != nil {
-		// A copy: the set must not share a pointer with its caller.
-		v := *c.Verified
-		incoming.verdict, incoming.verdictRank, incoming.verdictRepo = &v, incoming.rank, repo
+	// A sighting measured the signature when it came back with GitHub's
+	// verdict or with the signature's own details. Search returns neither,
+	// a walk of a repository returns both, and the two are kept together
+	// so a commit is never signed by nothing.
+	if c.Verified != nil || c.SigKind != "" || c.SigKey != "" {
+		if c.Verified != nil {
+			// A copy: the set must not share a pointer with its caller.
+			v := *c.Verified
+			incoming.verdict = &v
+		}
+		incoming.verdictRank, incoming.verdictRepo = incoming.rank, repo
+		incoming.sigKind, incoming.sigKey, incoming.sigReason = c.SigKind, c.SigKey, c.SigReason
 	}
 	existing, seen := s.bySHA[c.SHA]
 	if !seen {
@@ -115,12 +132,14 @@ func (s *CommitSet) Add(c model.Commit, isFork bool) {
 	// home, and not by which measurement arrived first, keeps the answer
 	// the same in every order.
 	from := existing
-	if incoming.verdict != nil && (existing.verdict == nil ||
+	read := func(h *held) bool { return h.verdict != nil || h.sigKind != "" || h.sigKey != "" }
+	if read(incoming) && (!read(existing) ||
 		incoming.verdictRank < existing.verdictRank ||
 		(incoming.verdictRank == existing.verdictRank && incoming.verdictRepo < existing.verdictRepo)) {
 		from = incoming
 	}
 	winner.verdict, winner.verdictRank, winner.verdictRepo = from.verdict, from.verdictRank, from.verdictRepo
+	winner.sigKind, winner.sigKey, winner.sigReason = from.sigKind, from.sigKey, from.sigReason
 }
 
 func (s *CommitSet) rank(repo string, isFork bool) int {
@@ -150,6 +169,8 @@ func (s *CommitSet) Commits() []model.Commit {
 			v := *h.verdict
 			c.Verified = &v
 		}
+		// From the same home as the verdict, not from the winning record.
+		c.SigKind, c.SigKey, c.SigReason = h.sigKind, h.sigKey, h.sigReason
 		out = append(out, c)
 	}
 	sort.Slice(out, func(i, j int) bool {

@@ -1212,3 +1212,51 @@ func TestCoAuthors(t *testing.T) {
 		})
 	}
 }
+
+// TestTheSignatureTravelsWithItsVerdict. A signature belongs to the commit,
+// not to the place it was seen, and only some sightings measure one: a walk
+// of a repository reads the key and the verdict, a commit search reads
+// neither. The verdict was carried from the best home that measured one and
+// the key was not, so a commit whose best home was the search sample came
+// out marked signed with nothing saying by what, and the signing collector
+// could attribute it to nobody.
+func TestTheSignatureTravelsWithItsVerdict(t *testing.T) {
+	yes := true
+	set := NewCommitSet("target")
+	// The walk of a fork reads the signature whole. A fork is a worse home
+	// than the account's own repository, so it loses the record.
+	set.Add(model.Commit{Repo: "someone/fork", SHA: "abc", Verified: &yes,
+		SigKind: "pgp", SigKey: "ABCDEF0123456789", SigReason: "valid"}, true)
+	// The account's own repository wins the record and read no signature.
+	set.Add(model.Commit{Repo: "target/app", SHA: "abc"}, false)
+
+	out := set.Commits()
+	if len(out) != 1 {
+		t.Fatalf("%d commits, want one", len(out))
+	}
+	c := out[0]
+	if c.Repo != "target/app" {
+		t.Errorf("attributed to %q, want the better home", c.Repo)
+	}
+	if c.Verified == nil || !*c.Verified {
+		t.Errorf("the verdict was lost: %v", c.Verified)
+	}
+	if c.SigKey != "ABCDEF0123456789" || c.SigKind != "pgp" || c.SigReason != "valid" {
+		t.Errorf("signed by nothing: kind %q key %q reason %q", c.SigKind, c.SigKey, c.SigReason)
+	}
+}
+
+// TestASightingThatReadNoSignatureDoesNotEraseOne: the order the two arrive
+// in must not change the answer.
+func TestASightingThatReadNoSignatureDoesNotEraseOne(t *testing.T) {
+	yes := true
+	set := NewCommitSet("target")
+	set.Add(model.Commit{Repo: "target/app", SHA: "abc"}, false)
+	set.Add(model.Commit{Repo: "someone/fork", SHA: "abc", Verified: &yes,
+		SigKind: "ssh", SigKey: "SHA256:aaaa"}, true)
+
+	out := set.Commits()
+	if len(out) != 1 || out[0].SigKey != "SHA256:aaaa" || out[0].SigKind != "ssh" {
+		t.Errorf("read in the other order the signature is gone: %+v", out)
+	}
+}

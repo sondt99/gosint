@@ -196,7 +196,7 @@ func TestContribsAnonymousScanIsSkippedAndSaysSo(t *testing.T) {
 	if len(report.Contribs) != 0 || len(report.RepoContribs) != 0 {
 		t.Error("contribution rows appeared from nowhere")
 	}
-	if _, ok := statOf(report, "lifetime public commits"); ok {
+	if _, ok := statOf(report, "lifetime commits counted by GitHub"); ok {
 		t.Error("a lifetime commit count was published by a collector that did not run")
 	}
 }
@@ -258,7 +258,7 @@ func TestContribsYearlyRows(t *testing.T) {
 	}
 
 	for label, want := range map[string]int{
-		"lifetime public commits":        165,
+		"lifetime commits counted by GitHub":        165,
 		"lifetime private contributions": 35,
 		"lifetime PRs":                   18,
 		"lifetime reviews":               7,
