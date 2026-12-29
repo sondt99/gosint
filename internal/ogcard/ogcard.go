@@ -207,17 +207,19 @@ func (t *text) draw(dst *image.RGBA, c color.Color, at fixed.Point26_6, s string
 func (t *text) fit(s string, width int) string {
 	s = strings.TrimSpace(s)
 	limit := fixed.I(width)
-	if t.measure(s) <= limit {
-		return s
-	}
 	r := []rune(s)
-	// Longer than any card can show. Measuring down from here one rune at a
-	// time is quadratic in glyph lookups across six fonts, and PNG holds a
-	// package wide lock for the whole call, so one oversized name used to
-	// stall every other card on the instance. Nothing beyond this many
-	// runes can fit a line, whatever the glyphs.
+	// The cap comes before the first measurement, and used to come after
+	// it. measure splits the whole string into font runs and walks every
+	// rune of it, so asking whether a hundred thousand rune name fits cost
+	// more than everything the halving below does, and it was asked every
+	// time. A string longer than this cannot fit a line whatever its
+	// glyphs, which is what the cap means, so there is nothing to learn by
+	// measuring it. PNG holds a package wide lock for the whole call, so
+	// that measurement stalled every other card on the instance.
 	if len(r) > maxFitRunes {
 		r = r[:maxFitRunes]
+	} else if t.measure(s) <= limit {
+		return s
 	}
 	// Binary search, not a walk: width grows with length, so the longest
 	// prefix that fits can be found in a handful of measurements instead of

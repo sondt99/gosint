@@ -293,21 +293,47 @@ func TestAnAvatarThatIsNotOneDoesNotLeaveAHole(t *testing.T) {
 // The width is monotonic in prefix length, so the answer is found by
 // halving, and nothing past a few hundred runes can fit a line anyway.
 func TestAnOversizedNameDoesNotStallTheHandler(t *testing.T) {
+	f, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// What this is really about is that the cost stops growing with the
+	// input, and that is what is measured: the same work against a name and
+	// against one ten times longer. A plain wall clock bound measures the
+	// machine as much as the code, and a loaded shared runner walked
+	// straight through one that passed here every time.
+	timeFit := func(runes int) time.Duration {
+		name := strings.Repeat("Wolfeschlegelsteinhausenbergerdorff ", runes/36+1)
+		f.name.fit(name, 900) // once to warm whatever the fonts cache
+		start := time.Now()
+		for i := 0; i < 20; i++ {
+			f.name.fit(name, 900)
+		}
+		return time.Since(start) / 20
+	}
+	small, large := timeFit(10_000), timeFit(100_000)
+	// Ten times the input, and the allowance is four times the work: the
+	// rune slice still gets built, which is linear and cheap, while the
+	// measuring that was quadratic is capped. Before the cap this ratio was
+	// the full ten.
+	if large > 4*small+time.Millisecond {
+		t.Errorf("fit took %v on a name and %v on one ten times longer, so its cost still grows with the input", small, large)
+	}
+
 	long := strings.Repeat("Wolfeschlegelsteinhausenbergerdorff ", 3000)
 	start := time.Now()
 	out, err := Card{Login: "octocat", Name: long}.PNG()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if took := time.Since(start); took > 2*time.Second {
+	// A backstop, loose enough to survive a busy machine: the ratio above
+	// is what pins the behaviour.
+	if took := time.Since(start); took > 10*time.Second {
 		t.Errorf("one card with a long name took %v", took)
 	}
 	if len(out) == 0 {
 		t.Error("no card was drawn")
-	}
-	f, err := load()
-	if err != nil {
-		t.Fatal(err)
 	}
 	// And a name that fits is still drawn whole.
 	short := "The Octocat"
