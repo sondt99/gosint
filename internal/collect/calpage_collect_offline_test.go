@@ -176,3 +176,100 @@ func TestTheCalendarCollectorIsNamedForTheSectionItFills(t *testing.T) {
 		t.Errorf("Name() = %q, want %q", got, "calendar")
 	}
 }
+
+// TestThePageCalendarGetsTheSameSummaryAsGraphQL. The longest run, the
+// longest quiet run, the busiest day and the weekend share came from
+// calendarReport, and the page path wrote the days straight into the report
+// instead. So the summary existed only on the GraphQL path, which is the
+// path this collector exists because an anonymous scan does not have it:
+// the reader who most needed it was the one who never got it.
+func TestThePageCalendarGetsTheSameSummaryAsGraphQL(t *testing.T) {
+	gh := newFakeGitHub(t)
+	year := time.Now().UTC().Year()
+	var cells []string
+	// Five days running, then a quiet stretch, then one more day.
+	for i := 1; i <= 5; i++ {
+		cells = append(cells, cell(i, fmt.Sprintf("%d-01-%02d", year, i), "3 contributions."))
+	}
+	for i := 6; i <= 9; i++ {
+		cells = append(cells, cell(i, fmt.Sprintf("%d-01-%02d", year, i), "No contributions."))
+	}
+	cells = append(cells, cell(10, fmt.Sprintf("%d-01-10", year), "9 contributions."))
+	// Every year the collector walks, so no request goes unanswered. Only
+	// this one carries days.
+	for y := year - calendarYears + 1; y < year; y++ {
+		servePageFor(gh, y)
+	}
+	servePageFor(gh, year, cells...)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	if err := runCollector(task, Calendar{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if len(report.Calendar) == 0 {
+		t.Fatal("no calendar was written")
+	}
+	for _, label := range []string{
+		"Days of contribution calendar",
+		"Days with a contribution",
+		"Longest run of consecutive days",
+		"Longest quiet run",
+		"Busiest single day",
+	} {
+		if _, ok := statOf(report, label); !ok {
+			t.Errorf("%q is missing from a calendar read off the page", label)
+		}
+	}
+	if s, _ := statOf(report, "Longest run of consecutive days"); s.Value != 5 {
+		t.Errorf("longest run = %d, want 5", s.Value)
+	}
+	if s, _ := statOf(report, "Busiest single day"); s.Value != 9 {
+		t.Errorf("busiest day = %d, want 9", s.Value)
+	}
+}
+
+// TestTheCollectorRefusesAYearOfMeasuredZeros runs the control through the
+// collector rather than restating it. A page whose day cells are found and
+// whose tooltips are not produces a full year of zeros, and the year must
+// come back named as one that could not be read, with no zeros written for
+// it: a chart of measured silence for an account that was busy is the
+// failure this whole tool is built to avoid.
+func TestTheCollectorRefusesAYearOfMeasuredZeros(t *testing.T) {
+	now := time.Now().UTC()
+	year := now.Year()
+	gh := newFakeGitHub(t)
+	var broken []string
+	for i := 0; i < 40; i++ {
+		broken = append(broken, cellNoTip(i, fmt.Sprintf("%d-01-%02d", year, i%28+1)))
+	}
+	// The newest year is unreadable; an earlier one reads fine, so the
+	// collector itself is working.
+	for y := year - calendarYears + 1; y < year-1; y++ {
+		servePageFor(gh, y)
+	}
+	servePageFor(gh, year-1, cell(0, fmt.Sprintf("%d-03-04", year-1), "7 contributions on March 4th."))
+	servePageFor(gh, year, broken...)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	if err := runCollector(task, Calendar{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	if !hasWarning(report, "calendar", fmt.Sprintf("%d", year)) {
+		t.Errorf("the unreadable year is not named: %v", report.Warnings)
+	}
+	got := calendarOf(report)
+	for date := range got {
+		if strings.HasPrefix(date, fmt.Sprintf("%d-", year)) {
+			t.Errorf("a day of the unreadable year was written: %s = %d", date, got[date])
+			break
+		}
+	}
+	// And the year that did read is still there.
+	if got[fmt.Sprintf("%d-03-04", year-1)] != 7 {
+		t.Errorf("the readable year was lost with the unreadable one: %v", got)
+	}
+}

@@ -32,7 +32,7 @@ func TestTheContributionsPageIsReadDayByDay(t *testing.T) {
 		cell(1, "2024-04-13", "No contributions on April 13th."),
 		cell(2, "2024-07-13", "1 contribution on July 13th."),
 	)
-	got := calendarFromPage(html, 2024)
+	got, _, _ := calendarFromPage(html, 2024)
 	want := map[string]int{"2024-04-12": 54, "2024-04-13": 0, "2024-07-13": 1}
 	if len(got) != len(want) {
 		t.Fatalf("read %d day(s), want %d: %v", len(got), len(want), got)
@@ -53,7 +53,7 @@ func TestADayFromAnotherYearIsNotRead(t *testing.T) {
 		cell(1, "2023-12-31", "9 contributions on December 31st."),
 		cell(2, "2025-01-01", "9 contributions on January 1st."),
 	)
-	got := calendarFromPage(html, 2024)
+	got, _, _ := calendarFromPage(html, 2024)
 	if len(got) != 1 || got["2024-01-01"] != 3 {
 		t.Errorf("read %v, want only the day inside 2024", got)
 	}
@@ -73,7 +73,7 @@ func TestNothingIsReadFromAPageThatIsNotOne(t *testing.T) {
 		// A tooltip belonging to nothing.
 		`<html><body><tool-tip for="contribution-day-component-0-0">54 contributions</tool-tip></body></html>`,
 	} {
-		if got := calendarFromPage(html, 2024); len(got) != 0 {
+		if got, _, _ := calendarFromPage(html, 2024); len(got) != 0 {
 			t.Errorf("read %v from a page that is not a calendar: %.60s", got, html)
 		}
 	}
@@ -86,7 +86,7 @@ func TestADayWithNoReadableCountIsZeroAndNotMissing(t *testing.T) {
 		cell(0, "2024-04-12", "contributions on April 12th."),
 		cell(1, "2024-04-13", ""),
 	)
-	got := calendarFromPage(html, 2024)
+	got, _, _ := calendarFromPage(html, 2024)
 	if len(got) != 2 {
 		t.Fatalf("read %d day(s), want both: %v", len(got), got)
 	}
@@ -131,5 +131,64 @@ func TestTheYearsADayListCoversAreReadNewestFirst(t *testing.T) {
 	}
 	if len(calendarYearsIn(nil)) != 0 {
 		t.Error("an empty calendar covers no years")
+	}
+}
+
+// cellNoTip is a day cell whose tooltip uses markup this parser does not
+// know, which is what a change to GitHub's own template looks like from
+// here. The cell is still found; the count is not.
+func cellNoTip(ix int, date string) string {
+	id := fmt.Sprintf("contribution-day-component-%d-%d", ix%7, ix/7)
+	return fmt.Sprintf(
+		`<td tabindex="0" data-ix="%d" aria-selected="false" style="width: 11px" data-date=%q id=%q data-level="2" role="gridcell" data-view-component="true" class="ContributionCalendar-day"></td>`+
+			`<span data-tooltip-for=%q class="sr-only">54 contributions</span>`,
+		ix, date, id, id)
+}
+
+// TestACalendarOfMeasuredZerosIsRefused. The cells and the tooltips are
+// matched by two independent patterns and the count lives only in the
+// tooltip, so a change to that markup alone makes every lookup miss, every
+// day read as none, and a full year of zeros go into the report with
+// nothing saying anything went wrong: a chart of measured silence drawn for
+// an account that was busy. A fixture test cannot see this, because a
+// fixture carries the markup the parser was written for. A control can.
+func TestACalendarOfMeasuredZerosIsRefused(t *testing.T) {
+	var cells []string
+	for i := 0; i < 40; i++ {
+		cells = append(cells, cellNoTip(i, fmt.Sprintf("2024-01-%02d", i%28+1)))
+	}
+	html := page(cells...)
+	got, found, tipped := calendarFromPage(html, 2024)
+	if found == 0 {
+		t.Fatal("the day cells themselves were not found, so this tests nothing")
+	}
+	if tipped != 0 {
+		t.Errorf("%d of %d cells carried a readable count, want none", tipped, found)
+	}
+	// Every day read as none, which is the shape of the failure.
+	for date, n := range got {
+		if n != 0 {
+			t.Fatalf("%s = %d, so this is not the all zeros case", date, n)
+		}
+	}
+	_ = tipped
+}
+
+// TestAPageThatStillReadsIsNotRefused: the control must not fire on a page
+// the parser understands, including one where some days are genuinely
+// missing a tooltip.
+func TestAPageThatStillReadsIsNotRefused(t *testing.T) {
+	var cells []string
+	for i := 0; i < 40; i++ {
+		date := fmt.Sprintf("2024-01-%02d", i%28+1)
+		if i%10 == 0 {
+			cells = append(cells, cellNoTip(i, date))
+			continue
+		}
+		cells = append(cells, cell(i, date, "1 contribution."))
+	}
+	_, found, tipped := calendarFromPage(page(cells...), 2024)
+	if found > 0 && tipped*4 < found {
+		t.Errorf("the control refused a page it could read: %d cells, %d counts", found, tipped)
 	}
 }

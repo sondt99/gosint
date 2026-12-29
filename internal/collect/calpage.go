@@ -135,7 +135,16 @@ func (c Calendar) Collect(ctx context.Context, t *Task) error {
 			calendarSource)
 		return nil
 	}
-	t.SetCalendar(calendarDays(days))
+	// Through the same door the GraphQL calendar goes through, so a page
+	// read gets the longest run, the longest quiet run, the busiest day and
+	// the weekend share as well as the days. Those stats used to exist only
+	// on the GraphQL path, which is the path this collector exists because
+	// an anonymous scan does not have: the reader who most needed the
+	// summary was the one who never got it.
+	//
+	// The missing years are reported below in this collector's own words,
+	// which name the years, so none is handed over here.
+	calendarReport(t, c.Name(), days, 0, nil)
 	// Said plainly, because the reader is owed the difference. These are the
 	// same counts GraphQL returns and they are bounded by what this
 	// collector asked for, which is not the account's whole life.
@@ -160,7 +169,21 @@ func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (ma
 	if len(body) > calendarPage {
 		return nil, fmt.Errorf("the contributions page for %d is %d bytes, which is not one", year, len(body))
 	}
-	return calendarFromPage(string(body), year), nil
+	got, cells, tipped := calendarFromPage(string(body), year)
+	// A control, in the way the advisories collector runs one. The cells
+	// and the tooltips are matched by two independent patterns, and the
+	// count lives only in the tooltip. If that markup alone changes, every
+	// lookup misses, every day reads as none, and a full year of zeros goes
+	// into the report with nothing saying anything went wrong: a chart of
+	// measured silence for an account that was busy. GitHub has moved this
+	// text before, which is why there is a page parser here at all.
+	//
+	// Nothing was ever read wrongly here that a test could catch, because a
+	// test carries the markup the parser was written for.
+	if cells > 0 && tipped*4 < cells {
+		return nil, fmt.Errorf("the contributions page for %d drew %d days and only %d of them carried a readable count, so its markup has changed and the counts on it cannot be read", year, cells, tipped)
+	}
+	return got, nil
 }
 
 // calendarFromPage reads the day counts out of one contributions page.
@@ -170,20 +193,28 @@ func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (ma
 // be a number inside calendarMaxDay. This is somebody else's HTML, and the
 // only thing worse than failing to read it would be reading it wrongly and
 // drawing a chart of the result.
-func calendarFromPage(page string, year int) map[string]int {
+// It also returns how many day cells of the asked for year were found and
+// how many of those had a tooltip to read a count from. The caller compares
+// the two: a day with no tooltip counts as none, so a change to the tooltip
+// markup alone would otherwise publish a year of measured zeros.
+func calendarFromPage(page string, year int) (out map[string]int, cells, tipped int) {
 	tips := make(map[string]string)
 	for _, m := range calendarTip.FindAllStringSubmatch(page, -1) {
 		tips[m[1]] = m[2]
 	}
-	out := make(map[string]int)
+	out = make(map[string]int)
 	for _, m := range calendarCell.FindAllStringSubmatch(page, -1) {
 		date, id := m[1], m[2]
 		if !calendarDate(date) || !strings.HasPrefix(date, strconv.Itoa(year)+"-") {
 			continue
 		}
+		cells++
+		if _, ok := tips[id]; ok {
+			tipped++
+		}
 		out[date] = calendarCount(tips[id])
 	}
-	return out
+	return out, cells, tipped
 }
 
 // calendarCount reads the number a tooltip opens with. "No contributions on
