@@ -258,11 +258,11 @@ func TestContribsYearlyRows(t *testing.T) {
 	}
 
 	for label, want := range map[string]int{
-		"lifetime commits counted by GitHub":        165,
-		"lifetime private contributions": 35,
-		"lifetime PRs":                   18,
-		"lifetime reviews":               7,
-		"distinct repos contributed to":  1,
+		"lifetime commits counted by GitHub": 165,
+		"lifetime private contributions":     35,
+		"lifetime PRs":                       18,
+		"lifetime reviews":                   7,
+		"distinct repos contributed to":      1,
 	} {
 		if s, ok := statOf(report, label); !ok || s.Value != want {
 			t.Errorf("%s = %d (present %v), want %d", label, s.Value, ok, want)
