@@ -157,8 +157,40 @@ func WithAnonymous(v bool) Option { return func(c *Client) { c.ForceAnonymous = 
 // New builds a client, discovering a token if one was not supplied.
 func New(opts ...Option) *Client {
 	c := &Client{
-		HTTP: &http.Client{Timeout: 45 * time.Second},
-		Lim:  limiter.New(),
+		HTTP: &http.Client{
+			Timeout: 45 * time.Second,
+			// classify checks the address this client was asked for. It runs
+			// once, before the request, and a redirect is a second address
+			// nobody checked. The doc on ErrNotGitHub states the invariant
+			// this keeps: every address this client requests is one it built
+			// or one GitHub handed it as the next page.
+			//
+			// Without this, a 302 away from api.github.com was followed, so a
+			// host that is not GitHub's was sent the path, which carries the
+			// login being scanned, and whatever it answered was decoded,
+			// written into the local cache under the GitHub address it had
+			// asked for, and stamped verified by the collectors.
+			//
+			// The credential is the sharper half. Go drops Authorization on a
+			// redirect to another host, but its rule compares hostnames and
+			// ignores the scheme, so https to http on the same host keeps the
+			// header and puts the token on the wire in clear. classify
+			// refuses anything but https, which closes that.
+			//
+			// internal/outside, which talks to hosts that are not GitHub at
+			// all, has had this guard since it was written. The client that
+			// carries the credential did not.
+			CheckRedirect: func(req *http.Request, via []*http.Request) error {
+				if len(via) >= 5 {
+					return fmt.Errorf("%w: too many redirects", ErrNotGitHub)
+				}
+				if _, err := classify(req.URL.String()); err != nil {
+					return err
+				}
+				return nil
+			},
+		},
+		Lim: limiter.New(),
 	}
 	for _, o := range opts {
 		o(c)
@@ -338,6 +370,12 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, acc
 		resp, err := c.HTTP.Do(req)
 		if err != nil {
 			lastErr = err
+			// A redirect refused by CheckRedirect is not a hiccup. GitHub
+			// will answer the same way next time, and each try is a real
+			// request off the allowance before the refusal happens.
+			if errors.Is(err, ErrNotGitHub) {
+				return nil, err
+			}
 			if sleepErr := c.pause(ctx, attempt, maxAttempts); sleepErr != nil {
 				return nil, sleepErr
 			}
@@ -584,11 +622,20 @@ func PaginateInto[T any](ctx context.Context, c *Client, path string, maxPages i
 // ListInto is PaginateInto that also reports whether maxPages stopped the
 // walk while GitHub was offering another page.
 func ListInto[T any](ctx context.Context, c *Client, path string, maxPages int) (out []T, more bool, err error) {
+	// ran out records that the walk ended because the list did, and not
+	// because the page cap stopped it. PaginateMore cannot tell the two
+	// apart: when the callback says stop, all it can report is whether
+	// GitHub was still offering a next page, so an empty page served with a
+	// rel=next came back as "there is more". Callers read that as the cap
+	// having cut the list, and warned that a list they had read to the end
+	// was incomplete.
+	ranOut := false
 	more, err = c.PaginateMore(ctx, path, defaultAccept, maxPages, func(page []byte) (bool, error) {
 		// No body is an empty list. GitHub answers 204 with nothing at all
 		// for the contributors of a repository that has no commits, and
 		// that was reported as a failure to parse.
 		if len(bytes.TrimSpace(page)) == 0 {
+			ranOut = true
 			return false, nil
 		}
 		var chunk []T
@@ -596,8 +643,15 @@ func ListInto[T any](ctx context.Context, c *Client, path string, maxPages int) 
 			return false, err
 		}
 		out = append(out, chunk...)
-		return len(chunk) > 0, nil
+		if len(chunk) == 0 {
+			ranOut = true
+			return false, nil
+		}
+		return true, nil
 	})
+	if ranOut {
+		more = false
+	}
 	return out, more, err
 }
 

@@ -313,7 +313,12 @@ func anonymousClient(t *testing.T, opts ...Option) *harness {
 func newHarness(t *testing.T, c *Client) *harness {
 	t.Helper()
 	h := &harness{t: t, c: c, gh: &fakeTransport{t: t, routes: map[string][]responder{}}}
-	c.HTTP = &http.Client{Transport: h.gh}
+	// The transport is swapped, not the whole client. Replacing the client
+	// threw away what New had put on it, so every test here ran against
+	// something that was not the client the collectors use: no timeout, and
+	// no CheckRedirect, which is the one decision in this package that says
+	// where a request may end up.
+	c.HTTP.Transport = h.gh
 	c.Lim = h.freshLimiter()
 	h.gh.beforeReply = func() { c.Lim = h.freshLimiter() }
 	return h
@@ -2215,5 +2220,96 @@ func TestNotFoundMessageRefusesEverythingElse(t *testing.T) {
 	inner := h2.c.GetJSON(context.Background(), "/users/octocat", &struct{}{})
 	if msg, ok := NotFoundMessage(fmt.Errorf("reading the profile: %w", inner)); !ok || msg != "Not Found" {
 		t.Errorf("a wrapped 404 = %q, %v", msg, ok)
+	}
+}
+
+// TestAListThatRanOutIsNotReportedAsCutShort: PaginateMore reports, when the
+// callback stops the walk, only whether GitHub was still offering a next
+// page. ListInto's callback stops on an empty page, and GitHub can serve an
+// empty page with a rel=next after it. So a list read to its end came back
+// saying there was more.
+//
+// Callers read that as the page cap having cut the list. internal/collect
+// turns it into a gap: "the following list truncated at N accounts: the
+// follow signal is a floor, not a total", published about a list that was
+// read in full. It is a false claim about the tool's own completeness, in
+// the one direction this package is built to get right.
+func TestAListThatRanOutIsNotReportedAsCutShort(t *testing.T) {
+	h := tokenClient(t)
+	p1 := api("/users/target/repos?per_page=100")
+	p2 := api("/user/1/repos?per_page=100&page=2")
+	p3 := api("/user/1/repos?per_page=100&page=3")
+	h.gh.on(http.MethodGet, p1, respond(http.StatusOK, `[{"id":1}]`, "Link", `<`+p2+`>; rel="next"`))
+	h.gh.on(http.MethodGet, p2, respond(http.StatusOK, `[]`, "Link", `<`+p3+`>; rel="next"`))
+
+	got, more, err := ListInto[item](context.Background(), h.c, "/users/target/repos", 0)
+	if err != nil {
+		t.Fatalf("ListInto: %v", err)
+	}
+	if more {
+		t.Error("a list that ran out was reported as one the cap cut short")
+	}
+	if want := []int{1}; !slices.Equal(ids(got), want) {
+		t.Errorf("ids %v, want %v", ids(got), want)
+	}
+
+	// And the cap really stopping a walk is still reported, so the fix did
+	// not simply silence the flag.
+	h2 := tokenClient(t)
+	q2 := api("/user/1/repos?per_page=100&page=2")
+	h2.gh.on(http.MethodGet, api("/users/target/repos?per_page=100"),
+		respond(http.StatusOK, `[{"id":1}]`, "Link", `<`+q2+`>; rel="next"`))
+	h2.gh.on(http.MethodGet, q2, respond(http.StatusOK, `[{"id":2}]`))
+
+	if _, more, err := ListInto[item](context.Background(), h2.c, "/users/target/repos", 1); err != nil {
+		t.Fatalf("ListInto: %v", err)
+	} else if !more {
+		t.Error("the page cap stopped the walk and the caller was not told")
+	}
+}
+
+// TestARedirectOffGitHubIsNotFollowed: classify checks the address this
+// client was asked for, once, before the request. A redirect is a second
+// address nobody checked, and the client had no CheckRedirect, so the
+// standard library followed one anywhere.
+//
+// What that cost: the path carries the login being scanned, so it reached a
+// host that is not GitHub's; whatever that host answered was decoded, written
+// into the local cache under the GitHub address that had been asked for, and
+// stamped verified by the collectors. internal/outside, which exists to talk
+// to hosts that are not GitHub, has guarded its redirects since it was
+// written. The client that carries the credential did not.
+func TestARedirectOffGitHubIsNotFollowed(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		to   string
+	}{
+		{"another host entirely", "https://elsewhere.example/users/target/repos"},
+		// Go drops Authorization across hosts, but its rule compares host
+		// names and ignores the scheme, so this one would have kept the
+		// token and put it on the wire in clear.
+		{"the same host over plain http", "http://api.github.com/users/target/repos"},
+		{"a host that merely ends in GitHub's", "https://api.github.com.elsewhere.example/x"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := tokenClient(t)
+			h.gh.on(http.MethodGet, api("/users/target/repos"),
+				respond(http.StatusFound, ``, "Location", tc.to))
+
+			var out []item
+			err := h.c.GetJSON(context.Background(), "/users/target/repos", &out)
+			if err == nil {
+				t.Fatalf("the redirect to %s was followed and its answer decoded: %+v", tc.to, out)
+			}
+			if !errors.Is(err, ErrNotGitHub) {
+				t.Errorf("err = %v, want one that says the address is not GitHub's", err)
+			}
+			// And it is not retried. GitHub answers the same way every
+			// time, and each try is a real request off the allowance
+			// before the refusal happens.
+			if n := len(h.gh.requests()); n != 1 {
+				t.Errorf("%d requests made for a refusal that can never change", n)
+			}
+		})
 	}
 }
