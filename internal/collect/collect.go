@@ -466,14 +466,24 @@ func (t *Task) notice(kind model.WarningKind, collector, format string, args ...
 // list. An error comes back only when nothing was read, or the scan was
 // cancelled.
 //
-// more reports that maxPages stopped the read while GitHub was offering
-// another page. The caller words that gap itself, since only it knows what
-// the cap was for.
-func readList[T any](ctx context.Context, t *Task, collector, what, path string, maxPages int) (items []T, more bool, err error) {
+// whole reports that the rows are the whole list. It is false when maxPages
+// stopped the read while GitHub was offering another page, when GitHub itself
+// stopped serving the list, and when the read broke off part way. The caller
+// words that gap itself, since only it knows what the short list is for, but
+// it must never read a short list as a complete one: a floor published as a
+// total is the failure this package exists to prevent.
+//
+// This used to report only the page cap, so a list that broke off part way
+// came back indistinguishable from one read to the end. Callers counted it,
+// compared it, and published the count.
+func readList[T any](ctx context.Context, t *Task, collector, what, path string, maxPages int) (items []T, whole bool, err error) {
+	var more bool
 	items, more, err = ghclient.ListInto[T](ctx, t.Client, path, maxPages)
 	switch {
-	case err == nil, len(items) == 0, ctx.Err() != nil:
-		return items, more, err
+	case err == nil:
+		return items, !more, nil
+	case len(items) == 0, ctx.Err() != nil:
+		return items, false, err
 	case errors.Is(err, ghclient.ErrPaginationCapped):
 		t.Warn(collector, "%s: GitHub stops serving this list after %d entries, so the rest was not read", what, len(items))
 	default:

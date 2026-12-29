@@ -83,7 +83,7 @@ func (c Repos) Collect(ctx context.Context, t *Task) error {
 	}
 
 	t.Say(c.Name(), "listing owned repositories")
-	raw, more, err := readList[userRepoPayload](ctx, t, c.Name(), "the repository list", path, maxPages)
+	raw, whole, err := readList[userRepoPayload](ctx, t, c.Name(), "the repository list", path, maxPages)
 	if err != nil {
 		return fmt.Errorf("repos: cannot list %s: %w", path, err)
 	}
@@ -93,7 +93,7 @@ func (c Repos) Collect(ctx context.Context, t *Task) error {
 	// case whenever the cap is a whole number of pages, which it is in every
 	// scan with no token (100), so those scans cut a larger account off
 	// without a word.
-	capped := more
+	capped := !whole
 	if t.Opts.MaxRepos > 0 && len(raw) > t.Opts.MaxRepos {
 		raw = raw[:t.Opts.MaxRepos]
 		capped = true

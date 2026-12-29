@@ -470,7 +470,7 @@ func (d *footprintDomain) presence() model.Presence {
 // deployments reads one repository's newest deployments and groups them by
 // environment. An error comes back only when the walk has to stop.
 func (run *footprintRun) deployments(ctx context.Context, t *Task, collector string, r ownRepo) error {
-	list, more, err := readList[deploymentJSON](ctx, t, collector, "the deployments of "+r.FullName, r.path+"/deployments?per_page=100", 1)
+	list, whole, err := readList[deploymentJSON](ctx, t, collector, "the deployments of "+r.FullName, r.path+"/deployments?per_page=100", 1)
 	switch {
 	case err != nil && ctx.Err() != nil:
 		return ctx.Err()
@@ -487,7 +487,7 @@ func (run *footprintRun) deployments(ctx context.Context, t *Task, collector str
 		return nil
 	}
 	run.deployRead++
-	if more {
+	if !whole {
 		run.cut = append(run.cut, r.FullName)
 	}
 	if len(list) == 0 {

@@ -530,6 +530,74 @@ func TestRelationsFollowListBreakingOff(t *testing.T) {
 	}
 }
 
+// TestRelationsAShortFollowListIsNotCountedAsAWholeOne: a follow list reaches
+// the ranking in three states, not two. It was read whole; it failed outright;
+// or it broke off part way, either because a page failed after some rows came
+// back or because the page cap stopped the walk while GitHub had more to give.
+//
+// Only the second state used to clear followsRead, because only the second
+// returns an error: readList keeps the rows it got and hands back a nil error
+// whenever any came back at all. So a list that stopped at a hundred of four
+// thousand was read as the whole list. "Mutual follows" was then published as
+// a measurement over accounts nobody had listed, and every record stated
+// they_follow_target: false for the thousands of followers that were never
+// read, with no caveat saying so.
+func TestRelationsAShortFollowListIsNotCountedAsAWholeOne(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setUp func(*fakeGitHub)
+		pages int
+	}{
+		{
+			// Page two fails after page one came back. readList keeps the
+			// hundred rows and returns no error.
+			name:  "a page fails after rows came back",
+			pages: 10,
+			setUp: func(gh *fakeGitHub) {
+				gh.rest(relFollowersPath).where("page", "2").reply(http.StatusInternalServerError, `{"message":"Server Error"}`)
+				gh.rest(relFollowersPath).replyWith(http.StatusOK,
+					linkNext("https://api.github.com/users/target/followers?per_page=100&page=2"),
+					toJSON(t, relNumbered("fan", 100)))
+			},
+		},
+		{
+			// Nothing fails. The cap stops the walk while GitHub is still
+			// offering a next page, which is the ordinary case for any
+			// account with more followers than the cap covers.
+			name:  "the page cap stops a walk GitHub would have continued",
+			pages: 1,
+			setUp: func(gh *fakeGitHub) {
+				gh.rest(relFollowersPath).where("page", "2").reply(http.StatusOK, toJSON(t, relNumbered("late", 100)))
+				gh.rest(relFollowersPath).replyWith(http.StatusOK,
+					linkNext("https://api.github.com/users/target/followers?per_page=100&page=2"),
+					toJSON(t, relNumbered("fan", 100)))
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			tc.setUp(gh)
+			relQuiet(gh)
+			opts := DefaultOptions()
+			opts.FollowPages = tc.pages
+			report := relScan(t, NewTask(tokenClient(t, gh), "target", opts))
+
+			if len(report.Relations) == 0 {
+				t.Fatalf("the rows read before the list ran short were not kept")
+			}
+			if s, ok := statOf(report, "Mutual follows"); ok {
+				t.Errorf("Mutual follows = %d was published from a follower list that stopped short", s.Value)
+			}
+			for _, rel := range report.Relations {
+				if !strings.Contains(rel.Prov.Note, "A follow list could not be read in this scan") {
+					t.Fatalf("%s says they_follow_target=%v with no word that the list ran short: %q",
+						rel.Login, rel.FollowedBy, rel.Prov.Note)
+				}
+			}
+		})
+	}
+}
+
 // 2. Shared organizations.
 
 func TestRelationsSharedOrganizations(t *testing.T) {

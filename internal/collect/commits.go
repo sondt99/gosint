@@ -199,7 +199,7 @@ func (c Commits) repoCommits(ctx context.Context, t *Task, full string) ([]model
 	// author= accepts a login and makes GitHub do the author matching, which
 	// is the only filter that does not cost us an extra call per commit.
 	path := fmt.Sprintf("/repos/%s/commits?author=%s&per_page=%d", full, url.QueryEscape(t.Target), commitPageSize)
-	raw, more, err := readList[commitJSON](ctx, t, c.Name(), "commits of "+full, path, maxPages)
+	raw, whole, err := readList[commitJSON](ctx, t, c.Name(), "commits of "+full, path, maxPages)
 	if err != nil {
 		return nil, err
 	}
@@ -207,7 +207,7 @@ func (c Commits) repoCommits(ctx context.Context, t *Task, full string) ([]model
 	// the cap. The cap is 300 by default, a whole number of pages, so the
 	// row count alone never showed it: a longer history ended at exactly 300
 	// and nothing said so.
-	if perRepo > 0 && (more || len(raw) > perRepo) {
+	if perRepo > 0 && (!whole || len(raw) > perRepo) {
 		if len(raw) > perRepo {
 			raw = raw[:perRepo]
 		}

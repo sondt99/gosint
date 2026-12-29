@@ -143,7 +143,7 @@ feed:
 // repoReleases pulls one repository's releases and keeps only the target's.
 func (c Releases) repoReleases(ctx context.Context, t *Task, full string) ([]model.Release, error) {
 	path := fmt.Sprintf("/repos/%s/releases", full)
-	all, more, err := readList[releaseJSON](ctx, t, c.Name(), "releases of "+full, path, releaseMaxPages)
+	all, whole, err := readList[releaseJSON](ctx, t, c.Name(), "releases of "+full, path, releaseMaxPages)
 	if err != nil {
 		if errors.Is(err, ghclient.ErrNotFound) {
 			// Renamed, deleted or made private since we listed it.
@@ -151,7 +151,7 @@ func (c Releases) repoReleases(ctx context.Context, t *Task, full string) ([]mod
 		}
 		return nil, err
 	}
-	if more {
+	if !whole {
 		t.Warn(c.Name(), "%s has more than the %d releases that were read, stopped at the %d page cap: older releases were not examined", full, len(all), releaseMaxPages)
 	}
 

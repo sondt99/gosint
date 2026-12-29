@@ -263,31 +263,39 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	}
 	// followsRead stays true only while both lists were read. A count of
 	// mutual follows needs both, and is not published from one.
+	// A list that broke off part way is as unusable for a mutual count as one
+	// that failed outright: both leave accounts unread, and an unread account
+	// is not one that does not follow back. Only err used to clear this, and
+	// err is nil whenever any rows at all came back.
 	followsRead := true
-	following, moreFollowing, err := readList[relUser](ctx, t, r.Name(), "the following list", fmt.Sprintf("/users/%s/following", t.Target), followPages)
+	following, wholeFollowing, err := readList[relUser](ctx, t, r.Name(), "the following list", fmt.Sprintf("/users/%s/following", t.Target), followPages)
 	if err != nil {
-		followsRead = false
-		b.followsUnread = true
 		t.Warn(r.Name(), "following list failed: %v", err)
 	}
-	if moreFollowing {
+	if !wholeFollowing {
+		followsRead = false
+		b.followsUnread = true
+	}
+	if err == nil && !wholeFollowing {
 		t.Warn(r.Name(), "following list truncated at %d accounts: the follow signal is a floor, not a total", len(following))
 	}
 	for _, u := range following {
 		b.follow(u.Login, true, false)
 		b.meta(u.Login, "", u.AvatarURL, u.Type)
 	}
-	followers, moreFollowers, err := readList[relUser](ctx, t, r.Name(), "the followers list", fmt.Sprintf("/users/%s/followers", t.Target), followPages)
+	followers, wholeFollowers, err := readList[relUser](ctx, t, r.Name(), "the followers list", fmt.Sprintf("/users/%s/followers", t.Target), followPages)
 	if err != nil {
+		t.Warn(r.Name(), "followers list failed: %v", err)
+	}
+	if !wholeFollowers {
 		followsRead = false
 		b.followsUnread = true
-		t.Warn(r.Name(), "followers list failed: %v", err)
 	}
 	for _, u := range followers {
 		b.follow(u.Login, false, true)
 		b.meta(u.Login, "", u.AvatarURL, u.Type)
 	}
-	if moreFollowers {
+	if err == nil && !wholeFollowers {
 		t.Warn(r.Name(), "follower list truncated at %d accounts: the follow signal is a floor, not a total", len(followers))
 	}
 
@@ -296,12 +304,12 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 		if o.Membership != "public" {
 			continue
 		}
-		members, moreMembers, err := readList[relUser](ctx, t, r.Name(), "public members of "+o.Login, fmt.Sprintf("/orgs/%s/public_members", o.Login), relMemberPages)
+		members, wholeMembers, err := readList[relUser](ctx, t, r.Name(), "public members of "+o.Login, fmt.Sprintf("/orgs/%s/public_members", o.Login), relMemberPages)
 		if err != nil {
 			t.Warn(r.Name(), "public members of %s failed: %v", o.Login, err)
 			continue
 		}
-		if moreMembers {
+		if !wholeMembers {
 			t.Warn(r.Name(), "read the first %d public members of %s and stopped, so members beyond them are not counted as sharing it", len(members), o.Login)
 		}
 		for _, u := range members {
@@ -325,14 +333,14 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	contribFailed := make(map[string]string)
 	contribCut := make(map[string]string)
 	relEachRepo(ctx, repos, 6, func(full string) {
-		people, morePeople, err := readList[relContributor](ctx, t, r.Name(), "contributors of "+full, fmt.Sprintf("/repos/%s/contributors?per_page=100", full), relContributorPages)
+		people, wholePeople, err := readList[relContributor](ctx, t, r.Name(), "contributors of "+full, fmt.Sprintf("/repos/%s/contributors?per_page=100", full), relContributorPages)
 		if err != nil {
 			cmu.Lock()
 			contribFailed[full] = err.Error()
 			cmu.Unlock()
 			return
 		}
-		if morePeople {
+		if !wholePeople {
 			cmu.Lock()
 			contribCut[full] = ""
 			cmu.Unlock()
@@ -489,7 +497,7 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 		starFailed := make(map[string]string)
 		var tmu sync.Mutex
 		relEachRepo(ctx, own, 4, func(full string) {
-			people, morePeople, err := readList[relUser](ctx, t, r.Name(), "stargazers of "+full, fmt.Sprintf("/repos/%s/stargazers?per_page=100", full), t.Opts.StargazerPages)
+			people, wholePeople, err := readList[relUser](ctx, t, r.Name(), "stargazers of "+full, fmt.Sprintf("/repos/%s/stargazers?per_page=100", full), t.Opts.StargazerPages)
 			if err != nil {
 				// GitHub answers "not found" for the stargazers of some
 				// repositories that plainly exist. That is one fact about
@@ -506,7 +514,7 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 				tmu.Unlock()
 				return
 			}
-			if morePeople {
+			if !wholePeople {
 				tmu.Lock()
 				truncated++
 				tmu.Unlock()

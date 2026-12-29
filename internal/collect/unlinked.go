@@ -230,7 +230,7 @@ repos:
 		t.Say(u.Name(), "reading the authors of %s (%d of %d)", r.FullName, i+1, len(todo))
 		// One page. The list is ordered by commits, so the page read is the
 		// hundred most active authors, and a longer list is said to be longer.
-		list, more, err := readList[unlinkedRow](ctx, t, u.Name(), "the contributors of "+r.FullName, r.path+"/contributors?anon=1&per_page=100", 1)
+		list, whole, err := readList[unlinkedRow](ctx, t, u.Name(), "the contributors of "+r.FullName, r.path+"/contributors?anon=1&per_page=100", 1)
 		switch {
 		case err != nil && ctx.Err() != nil:
 			// Not a failure of the request: the scan was stopped under it.
@@ -255,7 +255,7 @@ repos:
 		// A repository with no commits answers with no rows at all, which is
 		// an answer: it has no authors of any kind.
 		read++
-		if more {
+		if !whole {
 			cut = append(cut, r.FullName)
 		}
 		source := fmt.Sprintf(unlinkedSource, r.FullName)
