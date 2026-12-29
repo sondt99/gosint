@@ -933,11 +933,26 @@
     line-height: 1.35;
     overflow-wrap: anywhere;
   }
+  /* The aside is usually a count or a date, and nowrap is what keeps one of
+     those off two lines. flex: none went with it, and that was the trouble:
+     some tables put a repository name here instead, and one of those is
+     fifty characters with nothing to break at, which pushed a 390px page
+     186px sideways.
+
+     It may shrink now, but no minimum is written down. A flex item's own
+     minimum is the narrowest its content can draw itself, so the two cases
+     answer for themselves: the count is nowrap, so its minimum is the whole
+     number and it is never split, while the link below may break anywhere,
+     so its minimum is one character and the box follows it down. */
   .entry-aside {
-    flex: none;
+    flex: 0 1 auto;
     text-align: right;
     font-size: 0.875rem;
     white-space: nowrap;
+  }
+  .entry-aside a {
+    white-space: normal;
+    overflow-wrap: anywhere;
   }
   .entry-facts {
     display: flex;
