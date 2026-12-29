@@ -211,14 +211,35 @@ func (t *text) fit(s string, width int) string {
 		return s
 	}
 	r := []rune(s)
-	for n := len(r) - 1; n > 0; n-- {
-		cut := strings.TrimSpace(string(r[:n])) + "…"
-		if t.measure(cut) <= limit {
-			return cut
+	// Longer than any card can show. Measuring down from here one rune at a
+	// time is quadratic in glyph lookups across six fonts, and PNG holds a
+	// package wide lock for the whole call, so one oversized name used to
+	// stall every other card on the instance. Nothing beyond this many
+	// runes can fit a line, whatever the glyphs.
+	if len(r) > maxFitRunes {
+		r = r[:maxFitRunes]
+	}
+	// Binary search, not a walk: width grows with length, so the longest
+	// prefix that fits can be found in a handful of measurements instead of
+	// one per rune.
+	lo, hi := 0, len(r)
+	for lo < hi {
+		mid := (lo + hi + 1) / 2
+		if t.measure(strings.TrimSpace(string(r[:mid]))+"…") <= limit {
+			lo = mid
+		} else {
+			hi = mid - 1
 		}
 	}
-	return "…"
+	if lo == 0 {
+		return "…"
+	}
+	return strings.TrimSpace(string(r[:lo])) + "…"
 }
+
+// maxFitRunes is more runes than any line of this card can hold at its
+// smallest size, so cutting here changes no card that would have rendered.
+const maxFitRunes = 256
 
 // faces holds the sizes the card uses. Building one is parsing work across
 // every subset, so they are built once per process and shared: a crawler
@@ -329,7 +350,15 @@ func (c Card) PNG() ([]byte, error) {
 	// ink the page uses so the login itself is what the eye lands on.
 	at := fixed.P(textLeft, 300)
 	at = f.login.draw(img, inkFaint, at, "@")
-	f.login.draw(img, ink, at, f.login.fit(c.Login, room-f.login.measure("@").Round()))
+	// Drawable, like the name below. draw drops a rune no subset holds, and
+	// a login with runes removed is not a shorter login, it is a DIFFERENT
+	// account: the same reasoning the name is guarded by. GitHub logins are
+	// ASCII, so this only bites on stored data.
+	login := f.login.fit(c.Login, room-f.login.measure("@").Round())
+	if !f.login.drawable(login) {
+		login = ""
+	}
+	f.login.draw(img, ink, at, login)
 
 	// A name is drawn only when every letter of it can be. Half a name is
 	// not a shorter name, it is a different one, and a name in a script
@@ -373,7 +402,12 @@ func drawAvatar(dst *image.RGBA, src image.Image, at image.Point, size int) {
 			}
 			sx := b.Min.X + x*b.Dx()/size
 			sy := b.Min.Y + y*b.Dy()/size
-			c := src.At(sx, sy)
+			// Over the paper, not onto it. An avatar can carry an alpha
+			// channel, and writing the source colour straight in put its
+			// transparency into the card: holes punched through the
+			// background, with an opaque rim around them because only the
+			// rim took the blend path below.
+			c := over(src.At(sx, sy), paper)
 			// The last pixel of the radius is blended with the background so
 			// the circle does not come out with a staircase edge.
 			if edge := r - d; edge < 1 {
@@ -419,4 +453,21 @@ func blend(a, b color.Color, t float64) color.Color {
 		return uint8((float64(x>>8)*t + float64(y>>8)*(1-t)))
 	}
 	return color.RGBA{mix(ar, br), mix(ag, bg), mix(ab, bb), 0xff}
+}
+
+// over composites src onto an opaque background, so a source pixel's own
+// transparency shows the background through instead of being written into
+// the card as a hole.
+//
+// RGBA() returns alpha premultiplied values, which is exactly the form the
+// source-over operator wants.
+func over(src, bg color.Color) color.Color {
+	sr, sg, sb, sa := src.RGBA()
+	if sa == 0xffff {
+		return src
+	}
+	br, bg2, bb, _ := bg.RGBA()
+	inv := 0xffff - sa
+	mix := func(s, b uint32) uint8 { return uint8((s + b*inv/0xffff) >> 8) }
+	return color.RGBA{mix(sr, br), mix(sg, bg2), mix(sb, bb), 0xff}
 }

@@ -2,6 +2,7 @@ package ogcard
 
 import (
 	"bytes"
+	"golang.org/x/image/math/fixed"
 	"image"
 	"image/color"
 	"image/png"
@@ -281,4 +282,110 @@ func TestAnAvatarThatIsNotOneDoesNotLeaveAHole(t *testing.T) {
 	if !found {
 		t.Error("an avatar that decoded to nothing left no mark in its place")
 	}
+}
+
+// TestAnOversizedNameDoesNotStallTheHandler. fit measured prefixes one rune
+// at a time from the end, each measurement re-splitting and re-measuring the
+// whole prefix across up to six fonts: quadratic, with no length cap of its
+// own, while PNG holds a package wide lock for the whole call. One request
+// with a long name therefore stalled every other card on the instance.
+//
+// The width is monotonic in prefix length, so the answer is found by
+// halving, and nothing past a few hundred runes can fit a line anyway.
+func TestAnOversizedNameDoesNotStallTheHandler(t *testing.T) {
+	long := strings.Repeat("Wolfeschlegelsteinhausenbergerdorff ", 3000)
+	start := time.Now()
+	out, err := Card{Login: "octocat", Name: long}.PNG()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if took := time.Since(start); took > 2*time.Second {
+		t.Errorf("one card with a long name took %v", took)
+	}
+	if len(out) == 0 {
+		t.Error("no card was drawn")
+	}
+	f, err := load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// And a name that fits is still drawn whole.
+	short := "The Octocat"
+	if got := f.name.fit(short, 900); got != short {
+		t.Errorf("fit(%q) = %q, want it unchanged", short, got)
+	}
+	// A name that does not fit still ends in the ellipsis and still fits:
+	// halving must land on the same answer walking did.
+	cut := f.name.fit(strings.Repeat("abcdef ", 200), 400)
+	if !strings.HasSuffix(cut, "…") {
+		t.Errorf("a cut name does not end in an ellipsis: %q", cut)
+	}
+	if w := f.name.measure(cut).Round(); w > 400 {
+		t.Errorf("the cut name is %d wide, want at most 400", w)
+	}
+	// Halving has to land where walking did. That is the whole claim: the
+	// answer is the same, found in a handful of measurements instead of one
+	// per rune.
+	for _, in := range []string{
+		"The Octocat", "", "   ", "a", strings.Repeat("abcdef ", 200),
+		strings.Repeat("W", 500), "Ada Lovelace " + strings.Repeat("x", 90),
+		"日本語の名前がとても長い場合" + strings.Repeat("あ", 80),
+	} {
+		for _, width := range []int{0, 40, 400, 900} {
+			if got, want := f.name.fit(in, width), walkFit(f.name, in, width); got != want {
+				t.Errorf("fit(%.20q..., %d) = %q, walking gives %q", in, width, got, want)
+			}
+		}
+	}
+}
+
+// TestAnAvatarWithTransparencyDoesNotPunchHolesInTheCard. The source colour
+// was written straight into the card including its alpha, replacing the
+// opaque paper rather than compositing over it, so a PNG avatar with an
+// alpha channel came out as holes with an opaque rim around them: only the
+// one pixel rim took the blending path.
+func TestAnAvatarWithTransparencyDoesNotPunchHolesInTheCard(t *testing.T) {
+	// Fully transparent: every pixel of it must end up as the paper.
+	clear := image.NewRGBA(image.Rect(0, 0, 64, 64))
+	card := image.NewRGBA(image.Rect(0, 0, Width, Height))
+	for y := card.Bounds().Min.Y; y < card.Bounds().Max.Y; y++ {
+		for x := card.Bounds().Min.X; x < card.Bounds().Max.X; x++ {
+			card.Set(x, y, paper)
+		}
+	}
+	drawAvatar(card, clear, image.Pt(100, 100), 64)
+
+	pr, pg, pb, _ := paper.RGBA()
+	for y := 100; y < 164; y++ {
+		for x := 100; x < 164; x++ {
+			r, g, b, a := card.At(x, y).RGBA()
+			if a != 0xffff {
+				t.Fatalf("pixel %d,%d is transparent in the card", x, y)
+			}
+			if r != pr || g != pg || b != pb {
+				t.Fatalf("pixel %d,%d is %v, want the paper underneath", x, y, card.At(x, y))
+			}
+		}
+	}
+}
+
+// walkFit is the one rune at a time version fit used to be, kept here as
+// what the faster one has to agree with.
+func walkFit(t *text, s string, width int) string {
+	s = strings.TrimSpace(s)
+	limit := fixed.I(width)
+	if t.measure(s) <= limit {
+		return s
+	}
+	r := []rune(s)
+	if len(r) > maxFitRunes {
+		r = r[:maxFitRunes]
+	}
+	for n := len(r); n > 0; n-- {
+		cut := strings.TrimSpace(string(r[:n])) + "…"
+		if t.measure(cut) <= limit {
+			return cut
+		}
+	}
+	return "…"
 }

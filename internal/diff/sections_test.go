@@ -1731,3 +1731,88 @@ func TestTheRowsStillStandForTheSectionWhenNothingFellShort(t *testing.T) {
 		t.Errorf("a clean scan's contributed repositories were reported %q", got)
 	}
 }
+
+// TestARenameIsNotPublishedBackwardsInTime. Each scan contributes the newest
+// archived copy it could actually open, and a scan whose fetch failed falls
+// back to an older one. The two can therefore land years apart in either
+// order, and announcing the pair as a change published a rename running
+// backwards: a difference between two samples stated as a change in the
+// account.
+func TestARenameIsNotPublishedBackwardsInTime(t *testing.T) {
+	early := time.Date(2022, 1, 1, 0, 0, 0, 0, time.UTC)
+	late := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	snap := func(name string, at time.Time) model.Snapshot {
+		return model.Snapshot{Name: name, At: at, URL: "https://web.archive.org/x", Prov: stated()}
+	}
+
+	// The newer scan reached only an OLDER copy than the older scan did.
+	from, to := pair()
+	from.Snapshots = []model.Snapshot{snap("New Name", late)}
+	to.Snapshots = []model.Snapshot{snap("Old Name", early)}
+	if res := Compare(from, to); res.Snapshots.NameChange != nil {
+		t.Errorf("a rename was published running backwards: %+v", res.Snapshots.NameChange)
+	}
+
+	// Forwards, which is the one that means something.
+	from, to = pair()
+	from.Snapshots = []model.Snapshot{snap("Old Name", early)}
+	to.Snapshots = []model.Snapshot{snap("New Name", late)}
+	ch := Compare(from, to).Snapshots.NameChange
+	if ch == nil {
+		t.Fatal("a rename running forwards was not published")
+	}
+	if ch.From != "Old Name" || ch.To != "New Name" {
+		t.Errorf("rename = %q to %q, want Old Name to New Name", ch.From, ch.To)
+	}
+}
+
+// TestAYearIsComparedOnEveryNumberItHolds. The record carries six, the
+// comparison looked at four, and the unit still reported itself compared and
+// identical when the two scans disagreed about the other two.
+func TestAYearIsComparedOnEveryNumberItHolds(t *testing.T) {
+	for _, c := range []struct {
+		what string
+		edit func(*model.ContribYear)
+	}{
+		{"commits", func(y *model.ContribYear) { y.Commits++ }},
+		{"pull requests", func(y *model.ContribYear) { y.PRs++ }},
+		{"reviews", func(y *model.ContribYear) { y.Reviews++ }},
+		{"issues", func(y *model.ContribYear) { y.Issues++ }},
+		{"repositories created", func(y *model.ContribYear) { y.ReposCreated++ }},
+		{"private contributions", func(y *model.ContribYear) { y.PrivateContributions++ }},
+	} {
+		from, to := pair()
+		c.edit(&to.Contribs[0])
+		res := Compare(from, to)
+		if contains(res.Identical(), unitContribs.label) {
+			t.Errorf("the scans disagree about %s and the section called itself identical", c.what)
+		}
+		if len(res.Contribs.Years) == 0 {
+			t.Errorf("a change in %s was not published", c.what)
+		}
+	}
+}
+
+// TestACounterThatCannotSayItWasNotReadIsNotPublishedAsAChange. Two of the
+// profile counters are plain ints, so a scan whose answer omitted the field
+// stores a zero no different from a measured zero. Publishing the move
+// printed "312 to 0" for a field nobody read.
+func TestACounterThatCannotSayItWasNotReadIsNotPublishedAsAChange(t *testing.T) {
+	from, to := pair()
+	from.Extras = &model.Extras{Watching: 312, SponsoringTotal: 4}
+	to.Extras = &model.Extras{Watching: 0, SponsoringTotal: 0}
+	res := Compare(from, to)
+	for _, c := range res.Extras.Counts {
+		if c.To == 0 || c.From == 0 {
+			t.Errorf("a move to or from an unreadable zero was published: %+v", c)
+		}
+	}
+
+	// A move between two numbers that were both read still is.
+	from, to = pair()
+	from.Extras = &model.Extras{Watching: 312}
+	to.Extras = &model.Extras{Watching: 311}
+	if len(Compare(from, to).Extras.Counts) == 0 {
+		t.Error("a measured change was swallowed")
+	}
+}

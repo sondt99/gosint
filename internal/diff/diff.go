@@ -101,7 +101,12 @@ type Run struct {
 	// keeps the start time of the scan it continued, so two runs can carry
 	// the same time in their reports.
 	StartedAt time.Time `json:"started_at"`
-	Warnings  int       `json:"warnings"`
+	// Gaps is how much the scan could not read. It counts only the warnings
+	// that mark a shortfall: a note saying a section is complete as it
+	// stands is not one, and counting every remark made a scan that went
+	// perfectly and explained itself in four notes look worse than one that
+	// lost three sections.
+	Gaps int `json:"gaps"`
 	// ReducedWarnings counts the warnings that mark the whole scan as a
 	// smaller one than a full scan.
 	ReducedWarnings int `json:"reduced_scan_warnings"`
@@ -299,6 +304,9 @@ type YearChange struct {
 	Commits Delta `json:"commits"`
 	PRs     Delta `json:"pull_requests"`
 	Reviews Delta `json:"reviews"`
+	Issues  Delta `json:"issues"`
+	// Repos is how many repositories the account created that year.
+	Repos Delta `json:"repositories_created"`
 	// Private is the count of private contributions. The number is public
 	// even though nothing it covers ever is.
 	Private Delta `json:"private_contributions"`
@@ -1039,7 +1047,7 @@ func optionText(v any) string {
 }
 
 func runOf(s *scan) Run {
-	return Run{StartedAt: s.r.StartedAt, Warnings: len(s.r.Warnings), ReducedWarnings: len(s.reduced)}
+	return Run{StartedAt: s.r.StartedAt, Gaps: s.r.Gaps(), ReducedWarnings: len(s.reduced)}
 }
 
 // caveat records a caveat about one section.
@@ -1453,9 +1461,15 @@ func (c *comparer) contributions() {
 				Commits: delta(a.Commits, b.Commits),
 				PRs:     delta(a.PRs, b.PRs),
 				Reviews: delta(a.Reviews, b.Reviews),
+				Issues:  delta(a.Issues, b.Issues),
+				Repos:   delta(a.ReposCreated, b.ReposCreated),
 				Private: delta(a.PrivateContributions, b.PrivateContributions),
 			}
-			if ch.Commits.Change != 0 || ch.PRs.Change != 0 || ch.Reviews.Change != 0 || ch.Private.Change != 0 {
+			// All six. Two of the record's numbers were never looked at, and
+			// the unit still reported itself compared and identical when
+			// the scans disagreed about them.
+			if ch.Commits.Change != 0 || ch.PRs.Change != 0 || ch.Reviews.Change != 0 ||
+				ch.Issues.Change != 0 || ch.Repos.Change != 0 || ch.Private.Change != 0 {
 				out.Years = append(out.Years, ch)
 			}
 		case inTo && len(from) > 0 && y > latest:
@@ -1613,8 +1627,13 @@ func (c *comparer) snapshots() {
 	out := &c.res.Snapshots
 	out.Added, out.Gone = len(fresh), len(gone)
 
+	// Each scan's newest capture it could actually open. A scan whose fetch
+	// failed falls back to an older one, so the two can land years apart
+	// and in either order, and announcing the pair as a change published a
+	// rename running backwards in time: a difference between two samples
+	// stated as a change in the account.
 	was, is := newestName(from), newestName(to)
-	if was.Name != "" && is.Name != "" && was.Name != is.Name {
+	if was.Name != "" && is.Name != "" && was.Name != is.Name && is.At.After(was.At) {
 		out.NameChange = &SnapshotNameChange{From: was.Name, FromAt: was.At, To: is.Name, ToAt: is.At}
 	}
 	c.verdict(unitSnapshots, true, out.NameChange != nil || out.Added+out.Gone > 0, "")
@@ -1792,6 +1811,11 @@ func (c *comparer) extras() {
 	if was.Sponsors != nil && is.Sponsors != nil && *was.Sponsors != *is.Sponsors {
 		out.Counts = append(out.Counts, CountChange{Field: "sponsors", From: *was.Sponsors, To: *is.Sponsors, Change: *is.Sponsors - *was.Sponsors})
 	}
+	// These two are plain ints, so a scan whose GraphQL answer omitted the
+	// field stores a zero no different from a measured zero. The comment
+	// above said so and the loop published the change anyway, which is how
+	// "312 to 0" gets printed for a field nobody read. A move to or from
+	// zero is the one that cannot be told apart, so it is left unsaid.
 	for _, f := range []struct {
 		field    string
 		from, to int
@@ -1799,7 +1823,7 @@ func (c *comparer) extras() {
 		{"accounts sponsored", was.SponsoringTotal, is.SponsoringTotal},
 		{"repositories watched", was.Watching, is.Watching},
 	} {
-		if f.from != f.to {
+		if f.from != f.to && f.from > 0 && f.to > 0 {
 			out.Counts = append(out.Counts, CountChange{Field: f.field, From: f.from, To: f.to, Change: f.to - f.from})
 		}
 	}
@@ -2393,7 +2417,7 @@ func advisoryRef(a model.Advisory) AdvisoryRef {
 	return AdvisoryRef{
 		GHSAID: a.GHSAID, CVEID: a.CVEID, Severity: a.Severity, Summary: a.Summary,
 		Repository: a.Repository, TargetRole: a.TargetRole, PublishedAt: a.PublishedAt,
-		Inferred: a.Prov.Confidence == model.Inferred,
+		Inferred: a.Prov.Confidence != model.Verified,
 	}
 }
 
@@ -2409,7 +2433,7 @@ func emailRef(e model.Email) EmailRef {
 		}
 	}
 	sort.Strings(kinds)
-	return EmailRef{Address: e.Address, Sources: kinds, NoReply: e.NoReply, Inferred: e.Prov.Confidence == model.Inferred}
+	return EmailRef{Address: e.Address, Sources: kinds, NoReply: e.NoReply, Inferred: e.Prov.Confidence != model.Verified}
 }
 
 // identityKey is the login and the pivot that reached it. A noreply address
@@ -2428,7 +2452,7 @@ func identityKey(i model.Identity) string {
 }
 
 func identityRef(i model.Identity) IdentityRef {
-	return IdentityRef{Login: i.Login, Pivot: i.Pivot, Via: i.Via, UserID: i.UserID, Inferred: i.Prov.Confidence == model.Inferred}
+	return IdentityRef{Login: i.Login, Pivot: i.Pivot, Via: i.Via, UserID: i.UserID, Inferred: i.Prov.Confidence != model.Verified}
 }
 
 // keyKey is the kind and the fingerprint. GitHub gives SSH keys no
@@ -2500,7 +2524,7 @@ func band(r model.Relation) string {
 }
 
 func relationRef(r model.Relation) RelationRef {
-	return RelationRef{Login: r.Login, Name: r.Name, Score: r.Score, Band: band(r), Inferred: r.Prov.Confidence == model.Inferred}
+	return RelationRef{Login: r.Login, Name: r.Name, Score: r.Score, Band: band(r), Inferred: r.Prov.Confidence != model.Verified}
 }
 
 // presenceKey identifies one account on one service, exactly as presenceKey
@@ -2545,7 +2569,7 @@ var basisOrder = func() func(string) int {
 func presenceRef(p model.Presence) PresenceRef {
 	return PresenceRef{
 		Platform: p.Platform, Handle: p.Handle, URL: p.URL, Name: p.Name,
-		Basis: p.Basis, Via: p.Via, Inferred: p.Prov.Confidence == model.Inferred,
+		Basis: p.Basis, Via: p.Via, Inferred: p.Prov.Confidence != model.Verified,
 	}
 }
 
@@ -2591,7 +2615,7 @@ func packageKey(p model.Package) string {
 func packageRef(p model.Package) PackageRef {
 	return PackageRef{
 		Registry: p.Registry, Name: p.Name, Version: p.Version, Repo: p.Repo,
-		Inferred: p.Prov.Confidence == model.Inferred,
+		Inferred: p.Prov.Confidence != model.Verified,
 	}
 }
 
