@@ -615,7 +615,7 @@ func TestSecondFetchRevalidatesAndIsServedFromTheCache(t *testing.T) {
 		t.Fatalf("first fetch: %v", err)
 	}
 	assertNoHeader(t, first.onlyRequest(), "If-None-Match")
-	if e := store.entry(t, u); e.ETag != etag || string(e.Body) != body || e.Status != http.StatusOK {
+	if e := store.entry(t, cacheKeyFor(u)); e.ETag != etag || string(e.Body) != body || e.Status != http.StatusOK {
 		t.Fatalf("cached %+v, want etag %s, status 200 and the body", e, etag)
 	}
 
@@ -633,10 +633,11 @@ func TestSecondFetchRevalidatesAndIsServedFromTheCache(t *testing.T) {
 	if got.Login != "octocat" {
 		t.Errorf("second fetch decoded %+v, want the cached body", got)
 	}
-	if _, _, touched := store.counts(); !slices.Equal(touched, []string{u}) {
-		t.Errorf("touched %q after a 304, want %q", touched, []string{u})
+	if want := []string{cacheKeyFor(u)}; func() bool { _, _, got := store.counts(); return !slices.Equal(got, want) }() {
+		_, _, got := store.counts()
+		t.Errorf("touched %q after a 304, want %q", got, want)
 	}
-	if e := store.entry(t, u); string(e.Body) != body {
+	if e := store.entry(t, cacheKeyFor(u)); string(e.Body) != body {
 		t.Errorf("a 304 rewrote the cached body to %q", e.Body)
 	}
 }
@@ -644,7 +645,7 @@ func TestSecondFetchRevalidatesAndIsServedFromTheCache(t *testing.T) {
 func TestChangedResourceReplacesTheCachedCopy(t *testing.T) {
 	u := api("/users/octocat")
 	store := newMemCache()
-	if err := store.PutCache(&CacheEntry{URL: u, ETag: `"old"`, Status: http.StatusOK, Body: []byte(`{"login":"before"}`)}); err != nil {
+	if err := store.PutCache(&CacheEntry{URL: cacheKeyFor(u), ETag: `"old"`, Status: http.StatusOK, Body: []byte(`{"login":"before"}`)}); err != nil {
 		t.Fatal(err)
 	}
 	h := tokenClient(t, WithStore(store))
@@ -659,7 +660,7 @@ func TestChangedResourceReplacesTheCachedCopy(t *testing.T) {
 	if got.Login != "after" {
 		t.Errorf("decoded %q, want the fresh body and not the cached one", got.Login)
 	}
-	if e := store.entry(t, u); e.ETag != `"new"` || string(e.Body) != `{"login":"after"}` {
+	if e := store.entry(t, cacheKeyFor(u)); e.ETag != `"new"` || string(e.Body) != `{"login":"after"}` {
 		t.Errorf("cache still holds %+v after a 200", e)
 	}
 }
@@ -717,14 +718,15 @@ func TestCacheKeepsMediaTypesApart(t *testing.T) {
 	assertNoHeader(t, reqs[1], "If-None-Match")
 	assertHeader(t, reqs[2], "If-None-Match", etag)
 	assertHeader(t, reqs[3], "If-None-Match", etag)
-	wantKeys := []string{u, u + "#accept=" + AcceptStar}
+	wantKeys := []string{cacheKeyFor(u + "#accept=" + AcceptStar), cacheKeyFor(u)}
 	if got := store.keys(); !slices.Equal(got, wantKeys) {
 		t.Errorf("cache keys %q, want %q", got, wantKeys)
 	}
 	// Each 304 has to refresh the entry it was answered from, not the one
 	// that happens to share its URL.
-	if _, _, touched := store.counts(); !slices.Equal(touched, wantKeys) {
-		t.Errorf("touched %q, want %q", touched, wantKeys)
+	touchedWant := []string{cacheKeyFor(u), cacheKeyFor(u + "#accept=" + AcceptStar)}
+	if _, _, touched := store.counts(); !slices.Equal(touched, touchedWant) {
+		t.Errorf("touched %q, want %q", touched, touchedWant)
 	}
 }
 
@@ -2311,5 +2313,103 @@ func TestARedirectOffGitHubIsNotFollowed(t *testing.T) {
 				t.Errorf("%d requests made for a refusal that can never change", n)
 			}
 		})
+	}
+}
+
+// cacheKeyFor is the key a request with the test token writes under. GitHub
+// answers the same URL differently depending on who is asking, so the
+// credential is part of the key: see the note where it is built.
+func cacheKeyFor(u string) string { return u + "#as=" + tokenFingerprint(testToken) }
+
+// TestACachedWalkKeepsItsLinkAcrossARevalidation: a 304 is answered with the
+// cached body and whatever headers came with the 304, and the pagination
+// walk reads the next page out of those headers. GitHub sends Link on a
+// conditional answer today; nothing obliges it to, and nothing was stored
+// against the day it stops.
+//
+// Without it the walk ended at the first page and said the list was whole,
+// which is the one failure every collector in this tool is written to
+// prevent, happening below all of them at once.
+func TestACachedWalkKeepsItsLinkAcrossARevalidation(t *testing.T) {
+	const etag = `"page-one"`
+	u := api("/users/octocat/followers?per_page=100")
+	two := api("/users/octocat/followers?per_page=100&page=2")
+	store := newMemCache()
+
+	// The first walk: page one carries a Link to page two.
+	first := tokenClient(t, WithStore(store))
+	first.gh.on(http.MethodGet, u, respond(http.StatusOK, `[{"login":"a"}]`,
+		"ETag", etag, "Link", "<"+two+`>; rel="next"`))
+	first.gh.on(http.MethodGet, two, respond(http.StatusOK, `[{"login":"b"}]`))
+	got, more, err := ListInto[login](context.Background(), first.c, "/users/octocat/followers?per_page=100", 0)
+	if err != nil {
+		t.Fatalf("first walk: %v", err)
+	}
+	if len(got) != 2 || more {
+		t.Fatalf("first walk read %d accounts (more=%v), want 2 and no more", len(got), more)
+	}
+
+	// The second walk, with the cache warm. Page one answers 304 and says
+	// nothing about where page two is.
+	second := tokenClient(t, WithStore(store))
+	second.gh.on(http.MethodGet, u, respond(http.StatusNotModified, "", "ETag", etag))
+	second.gh.on(http.MethodGet, two, respond(http.StatusOK, `[{"login":"b"}]`))
+	got, more, err = ListInto[login](context.Background(), second.c, "/users/octocat/followers?per_page=100", 0)
+	if err != nil {
+		t.Fatalf("second walk: %v", err)
+	}
+	if len(got) != 2 {
+		t.Fatalf("second walk read %d accounts, want 2: a revalidated first page lost the way to the second", len(got))
+	}
+	if more {
+		t.Errorf("more = true, want false: both pages were read")
+	}
+}
+
+// TestTwoCredentialsDoNotShareOneCachedAnswer: GitHub answers the same URL
+// differently depending on who is asking. A run with a token sees
+// repositories, members and reviews an anonymous caller does not, and both
+// wrote to the same key on the same disk.
+//
+// So a scan made with a token left bodies holding what that token could see,
+// and the next anonymous scan of the same account read them back and
+// published them as what anybody can see, which is the one thing an
+// anonymous scan is for.
+func TestTwoCredentialsDoNotShareOneCachedAnswer(t *testing.T) {
+	u := api("/users/octocat")
+	store := newMemCache()
+
+	// The token's answer carries a validator, which is what makes the entry
+	// worth anything to a later run and what makes the sharing visible: with
+	// no ETag stored, nothing is ever revalidated and two runs on one key
+	// look exactly like two runs on two.
+	const etag = `"what-the-token-sees"`
+	withToken := tokenClient(t, WithStore(store))
+	withToken.gh.on(http.MethodGet, u, respond(http.StatusOK, `{"login":"as-the-token-sees-it"}`, "ETag", etag))
+	var got login
+	if err := withToken.c.GetJSON(context.Background(), "/users/octocat", &got); err != nil {
+		t.Fatalf("the run with a token: %v", err)
+	}
+
+	// The same URL, no token, same store. GitHub answers 304 to a request
+	// carrying that validator, which is what it does, so a shared key hands
+	// the anonymous run the body the token was shown and never says a word.
+	anon := anonymousClient(t, WithStore(store))
+	anon.gh.onFunc(http.MethodGet, u, conditional(etag, `{"login":"as-anybody-sees-it"}`))
+	got = login{}
+	if err := anon.c.GetJSON(context.Background(), "/users/octocat", &got); err != nil {
+		t.Fatalf("the anonymous run: %v", err)
+	}
+	if got.Login != "as-anybody-sees-it" {
+		t.Errorf("an anonymous run was served %q, which is what the token was shown", got.Login)
+	}
+	if req := anon.onlyRequest(); req.Header.Get("If-None-Match") != "" {
+		t.Errorf("the anonymous run revalidated the token's entry: If-None-Match = %q", req.Header.Get("If-None-Match"))
+	}
+	// And the token is nowhere on disk.
+	for _, k := range store.keys() {
+		if strings.Contains(k, testToken) {
+			t.Errorf("the token is written into a cache key: %q", k)
+		}
 	}
 }

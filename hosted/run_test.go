@@ -724,28 +724,30 @@ func TestAReasonIsNotKeptPastTheStepItBelongsTo(t *testing.T) {
 // the row until it expired. pgstore.MaxLiveRuns bounds those rows across the
 // whole deployment, so one visitor with nothing left could hold every slot
 // against everyone else while being told no each time.
+//
+// The allowance is spent here rather than by making a first request that
+// succeeds: a request that gets as far as running a collector talks to
+// GitHub, which a test must never do.
 func TestAVisitorWithNothingLeftTakesNoRunSlot(t *testing.T) {
 	quiet(t)
 	t.Setenv("GOSINT_PUBLISH", "octocat")
-	// One collector run an hour, so the second request is over.
 	t.Setenv("GOSINT_VISITOR_RUNS", "1")
 	// The counter is package wide and every other test in this binary
-	// spends from it, so this one brings its own.
+	// spends from it, so this one brings its own, and empties it.
 	freshCounter(t, nil)
+	req := httptest.NewRequest(http.MethodPost, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
+	if spent, _ := visitors.spend(req.Context(), visitor(req), 1); spent != 1 {
+		t.Fatalf("the counter started at %d, want an empty one", spent)
+	}
+
 	f := &fakeRuns{}
 	useRuns(t, f, nil)
 
-	first := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
-	if first.Code == http.StatusTooManyRequests {
-		t.Fatalf("the first request was already refused: %s", first.Body.String())
+	rec := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
+	if rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429 (body: %s)", rec.Code, rec.Body.String())
 	}
-	started := len(f.started)
-
-	second := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
-	if second.Code != http.StatusTooManyRequests {
-		t.Fatalf("status = %d, want 429 (body: %s)", second.Code, second.Body.String())
-	}
-	if len(f.started) != started {
+	if len(f.started) != 0 {
 		t.Errorf("a refused request started a run anyway: %v", f.started)
 	}
 }

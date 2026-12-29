@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS http_cache (
   url         TEXT PRIMARY KEY,
   etag        TEXT,
   last_mod    TEXT,
+  link        TEXT,
   status      INTEGER NOT NULL,
   body        BLOB    NOT NULL,
   fetched_at  INTEGER NOT NULL
@@ -165,12 +166,26 @@ func Open(path string) (*Store, error) {
 // runs stored before the kind existed read as account scans, which is what
 // they are.
 func migrate(db *sql.DB) error {
-	has, err := hasColumn(db, "runs", "kind")
-	if err != nil || has {
-		return err
+	for _, m := range []struct{ table, column, stmt string }{
+		{"runs", "kind", `ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'scan'`},
+		// A row cached before this column existed has no Link, which reads
+		// as the empty string: exactly what the 304 path treats as "no
+		// stored Link", so it falls back on the answer's own header as it
+		// always did.
+		{"http_cache", "link", `ALTER TABLE http_cache ADD COLUMN link TEXT`},
+	} {
+		has, err := hasColumn(db, m.table, m.column)
+		if err != nil {
+			return err
+		}
+		if has {
+			continue
+		}
+		if _, err := db.Exec(m.stmt); err != nil {
+			return err
+		}
 	}
-	_, err = db.Exec(`ALTER TABLE runs ADD COLUMN kind TEXT NOT NULL DEFAULT 'scan'`)
-	return err
+	return nil
 }
 
 func hasColumn(db *sql.DB, table, column string) (bool, error) {
@@ -229,17 +244,18 @@ var ErrMiss = errors.New("store: cache miss")
 
 // GetCache looks up a previous response for url.
 func (s *Store) GetCache(url string) (*ghclient.CacheEntry, error) {
-	row := s.db.QueryRow(`SELECT url, etag, last_mod, status, body, fetched_at FROM http_cache WHERE url = ?`, url)
+	row := s.db.QueryRow(`SELECT url, etag, last_mod, link, status, body, fetched_at FROM http_cache WHERE url = ?`, url)
 	var e ghclient.CacheEntry
 	var ts int64
-	var etag, lastMod sql.NullString
-	if err := row.Scan(&e.URL, &etag, &lastMod, &e.Status, &e.Body, &ts); err != nil {
+	var etag, lastMod, link sql.NullString
+	if err := row.Scan(&e.URL, &etag, &lastMod, &link, &e.Status, &e.Body, &ts); err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, ErrMiss
 		}
 		return nil, err
 	}
 	e.ETag = etag.String
+	e.Link = link.String
 	e.LastMod = lastMod.String
 	e.FetchedAt = time.Unix(ts, 0)
 	return &e, nil
@@ -254,11 +270,12 @@ func (s *Store) PutCache(e *ghclient.CacheEntry) error {
 		body = []byte{}
 	}
 	_, err := s.db.Exec(
-		`INSERT INTO http_cache (url, etag, last_mod, status, body, fetched_at)
-		 VALUES (?,?,?,?,?,?)
+		`INSERT INTO http_cache (url, etag, last_mod, link, status, body, fetched_at)
+		 VALUES (?,?,?,?,?,?,?)
 		 ON CONFLICT(url) DO UPDATE SET etag=excluded.etag, last_mod=excluded.last_mod,
-		   status=excluded.status, body=excluded.body, fetched_at=excluded.fetched_at`,
-		e.URL, e.ETag, e.LastMod, e.Status, body, time.Now().Unix())
+		   link=excluded.link, status=excluded.status, body=excluded.body,
+		   fetched_at=excluded.fetched_at`,
+		e.URL, e.ETag, e.LastMod, e.Link, e.Status, body, time.Now().Unix())
 	return err
 }
 

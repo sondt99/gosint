@@ -8,6 +8,8 @@ package ghclient
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -24,11 +26,32 @@ import (
 	"github.com/sondt99/gosint/internal/limiter"
 )
 
+// tokenFingerprint names a credential without carrying it. The cache key it
+// goes into is written to disk, so the token itself must never be in it, and
+// two different tokens must never land on one key: a short hash of the whole
+// value does both.
+func tokenFingerprint(tok string) string {
+	sum := sha256.Sum256([]byte(tok))
+	return hex.EncodeToString(sum[:8])
+}
+
 // CacheEntry is one previously fetched response.
 type CacheEntry struct {
-	URL       string
-	ETag      string
-	LastMod   string
+	URL     string
+	ETag    string
+	LastMod string
+	// Link is the Link header of the answer this body came from, which on a
+	// paginated endpoint is where the next page lives.
+	//
+	// It is kept because a 304 is served with the cached body and whatever
+	// headers came with the 304, and the walk reads the next page out of
+	// those headers. GitHub does send Link on a conditional answer today;
+	// nothing obliges it to, and the whole of this tool's pagination rests
+	// on it. Without a stored copy, a 304 that carried none stopped the
+	// walk at the first page and reported the list complete, which is the
+	// one failure every collector here is written to avoid, happening below
+	// all of them at once.
+	Link      string
 	Status    int
 	Body      []byte
 	FetchedAt time.Time
@@ -324,6 +347,24 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, acc
 	if accept != "" && accept != defaultAccept {
 		cacheKey = rawURL + "#accept=" + accept
 	}
+	// And the credential, for the same reason, one step further: GitHub
+	// answers the same URL differently depending on who is asking. A run
+	// with a token sees repositories, members and reviews that an anonymous
+	// caller does not, and both were writing to the same key on the same
+	// disk.
+	//
+	// So a scan made with a token left bodies holding what that token could
+	// see, and the next anonymous scan of the same account read them back
+	// and published them as what anybody can see, which is the one thing an
+	// anonymous scan is for. The other way round is quieter and just as
+	// wrong: an anonymous run first, then a run with a token served the
+	// thinner body, and the token's reach went missing with nothing saying
+	// so.
+	//
+	// A fingerprint and never the token: this key is written to disk.
+	if c.Token != "" {
+		cacheKey += "#as=" + tokenFingerprint(c.Token)
+	}
 
 	var cached *CacheEntry
 	if cacheable {
@@ -384,7 +425,15 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, acc
 		data, readErr := io.ReadAll(resp.Body)
 		resp.Body.Close()
 		if readErr != nil {
+			// A body that stopped part way is a connection that broke, and
+			// the next try went out at once: every attempt spent, in a few
+			// milliseconds, against whatever was breaking them. The 5xx
+			// case right below has always waited, and this is the same
+			// kind of failure.
 			lastErr = readErr
+			if sleepErr := c.pause(ctx, attempt, maxAttempts); sleepErr != nil {
+				return nil, sleepErr
+			}
 			continue
 		}
 
@@ -399,7 +448,15 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, acc
 		switch {
 		case resp.StatusCode == http.StatusNotModified && cached != nil:
 			_ = c.Store.TouchCache(cacheKey)
-			return &rawResponse{Status: http.StatusOK, Body: cached.Body, Header: resp.Header, Cached: true}, nil
+			head := resp.Header
+			// The body is the cached one, so the Link that belongs with it
+			// is the cached one too. Only when the answer carried none: a
+			// Link on the 304 is this moment's and is better.
+			if head.Get("Link") == "" && cached.Link != "" {
+				head = head.Clone()
+				head.Set("Link", cached.Link)
+			}
+			return &rawResponse{Status: http.StatusOK, Body: cached.Body, Header: head, Cached: true}, nil
 
 		case resp.StatusCode == http.StatusNotFound:
 			return nil, &NotFound{Message: errorMessage(data), URL: rawURL}
@@ -445,6 +502,7 @@ func (c *Client) do(ctx context.Context, method, rawURL string, body []byte, acc
 				URL:     cacheKey,
 				ETag:    resp.Header.Get("ETag"),
 				LastMod: resp.Header.Get("Last-Modified"),
+				Link:    resp.Header.Get("Link"),
 				Status:  resp.StatusCode,
 				Body:    data,
 			})

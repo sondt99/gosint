@@ -237,6 +237,12 @@ func (c *checkpointer) decode(raw []byte) (checkpoint, string) {
 		return checkpoint{}, "the scan options changed since it was saved (the collectors selected, their settings, or whether a token was used)"
 	case !strings.EqualFold(cp.Report.Target, c.target):
 		return checkpoint{}, "it belongs to a different account"
+	case cp.SavedAt.After(c.now()):
+		// Ahead of now, so Sub is negative and the age test below can never
+		// end it: a checkpoint stamped next year would be reused for ever,
+		// its report growing staler with each scan that adopted it. A clock
+		// that was wrong when the scan ran is enough to produce one.
+		return checkpoint{}, "it is stamped with a time that has not happened yet, so how old it is cannot be told"
 	case c.now().Sub(cp.SavedAt) >= checkpointMaxAge:
 		return checkpoint{}, fmt.Sprintf("it is more than %d hours old", int(checkpointMaxAge.Hours()))
 	case n == 0 || n >= len(c.names) || !slices.Equal(cp.Done, c.names[:n]):

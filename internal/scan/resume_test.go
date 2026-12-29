@@ -1250,3 +1250,28 @@ func TestRunnerStatesTheKindOfWhatItSays(t *testing.T) {
 		t.Errorf("a resumed scan that ran to the end counts %d gap(s): %+v", rep.Gaps(), rep.Warnings)
 	}
 }
+
+// TestResumeRefusesACheckpointFromTheFuture: the age test is a subtraction,
+// and a checkpoint stamped ahead of now makes it negative, so it can never
+// end. One of those would be adopted for ever, its report growing staler
+// with every scan that resumed from it, while the sentence meant to retire
+// it after a day never fired. A clock that was wrong when the scan ran is
+// enough to produce one.
+func TestResumeRefusesACheckpointFromTheFuture(t *testing.T) {
+	saved := time.Date(2026, 12, 11, 2, 4, 0, 0, time.UTC)
+
+	st := newMemStore()
+	l := newLine("a", "b", "c", "d")
+	r := newRunner(st, l)
+	r.now = func() time.Time { return saved }
+	cutShort(t, r, l, "c", "target", DefaultOptions())
+
+	// The scan that resumes runs an hour before the checkpoint says it was
+	// written, which is what a clock put right in between looks like.
+	l = newLine("a", "b", "c", "d")
+	r.Pipeline = l.pipeline()
+	r.now = func() time.Time { return saved.Add(-time.Hour) }
+	report := run(t, r, "target", resuming())
+	assertStartedOver(t, report, []string{"a=1", "b=1", "c=1", "d=1"},
+		"it is stamped with a time that has not happened yet, so how old it is cannot be told")
+}
