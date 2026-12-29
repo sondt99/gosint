@@ -1185,7 +1185,11 @@ function mountDossier(report: Report): void {
         <div class="mt-7 border-t border-rule-soft pt-4">${legend()}</div>
         ${quotaBlock}
       </aside>
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></section>
+      ${/* main and not section: it is the one landmark a screen reader
+            jumps to, and without it the whole report was reachable only by
+            walking the page from the top. The aside beside it is already a
+            landmark of its own, so there is exactly one. */ ""}
+      <main id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 scroll-mt-16 outline-none"></main>
     </div>
     ${pageFoot("100rem")}
   </div>`;
@@ -1465,7 +1469,7 @@ function mountHistory(read: RepoHistory): void {
     </header>
 
     <div class="gutter mx-auto w-full max-w-[100rem] flex-1 pb-16 pt-7 lg:pt-9">
-      <section id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</section>
+      <main id="pane" tabindex="-1" aria-labelledby="pane-title" class="min-w-0 max-w-[90rem] outline-none">${renderRepoHistory(read, layout())}</main>
     </div>
   </div>`;
 
