@@ -360,8 +360,14 @@ type PresenceBasisChange struct {
 	From     string `json:"from"`
 	To       string `json:"to"`
 	// Stronger says which way it moved. The two directions mean opposite
-	// things and must never be listed together as "changed".
+	// things and must never be listed together as "changed". It is only a
+	// reading when Ranked is true.
 	Stronger bool `json:"stronger"`
+	// Ranked says whether both ends are a basis this version knows how to
+	// rank. When they are not, which way the tie moved is not something
+	// anybody worked out, and Stronger is false because it has to hold some
+	// value, not because the tie grew weaker.
+	Ranked bool `json:"ranked"`
 }
 
 // RemovedChanges lists commits that a push took out of a branch.
@@ -1572,10 +1578,17 @@ func (c *comparer) elsewhere() {
 		if strings.EqualFold(was.Basis, is.Basis) {
 			continue
 		}
+		// Both ends have to be a basis this version knows before the move can
+		// be called a direction. An unranked end is not the weakest reason
+		// there is, it is a reason nobody here read, and saying a tie grew
+		// weaker because of one is a statement about the world that no scan
+		// supports.
+		ranked := basisKnown(was.Basis) && basisKnown(is.Basis)
 		out.BasisChanged = append(out.BasisChanged, PresenceBasisChange{
 			Platform: is.Platform, Handle: is.Handle, URL: is.URL,
 			From: was.Basis, To: is.Basis,
-			Stronger: basisOrder(is.Basis) < basisOrder(was.Basis),
+			Stronger: ranked && basisOrder(is.Basis) < basisOrder(was.Basis),
+			Ranked:   ranked,
 		})
 	}
 	c.verdict(unitPresence, true, len(out.Added)+len(out.Removed)+len(out.BasisChanged) > 0, "")
@@ -2543,28 +2556,41 @@ func presenceKey(p model.Presence) string {
 	return strings.ToLower(p.Platform) + "\x00" + id
 }
 
-// basisOrder ranks the reasons an account elsewhere is tied to this one,
+// basisRank holds the reasons an account elsewhere is tied to this one,
 // strongest first, in the order internal/collect keeps them in. It is held
 // here as well because the ranking there is unexported, and what it ranks,
 // the Basis constants, is in the model where both can read it.
-var basisOrder = func() func(string) int {
-	order := map[string]int{
-		model.BasisProof:    0,
-		model.BasisLogin:    1,
-		model.BasisDeclared: 2,
-		model.BasisPackages: 3,
-		model.BasisAddress:  4,
-		model.BasisSameName: 5,
+var basisRank = map[string]int{
+	model.BasisProof:    0,
+	model.BasisLogin:    1,
+	model.BasisDeclared: 2,
+	model.BasisPackages: 3,
+	model.BasisAddress:  4,
+	model.BasisSameName: 5,
+}
+
+func basisOrder(basis string) int {
+	if r, ok := basisRank[basisKey(basis)]; ok {
+		return r
 	}
-	return func(basis string) int {
-		if r, ok := order[strings.ToLower(strings.TrimSpace(basis))]; ok {
-			return r
-		}
-		// A basis this version does not know ranks below the weakest one it
-		// does, so an unknown value can never be announced as a strengthening.
-		return len(order)
-	}
-}()
+	// A basis this version does not know ranks below the weakest one it does,
+	// so an unknown value can never be announced as a strengthening. That is
+	// not the same as it being weak: ask basisKnown before reading a direction
+	// off this number.
+	return len(basisRank)
+}
+
+// basisKnown says whether this version recognises the reason at all. An empty
+// basis is a row that never stated one, and a basis a later version writes is
+// a reason this build cannot read, so neither can be placed against the rest.
+func basisKnown(basis string) bool {
+	_, ok := basisRank[basisKey(basis)]
+	return ok
+}
+
+func basisKey(basis string) string {
+	return strings.ToLower(strings.TrimSpace(basis))
+}
 
 func presenceRef(p model.Presence) PresenceRef {
 	return PresenceRef{

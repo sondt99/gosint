@@ -157,7 +157,7 @@ func TestPresenceAddedGoneAndBasisMovingBothWays(t *testing.T) {
 	res := Compare(from, to)
 	wantMoved := []PresenceBasisChange{{
 		Platform: "keybase", Handle: "target", URL: "https://keybase.io/target",
-		From: model.BasisSameName, To: model.BasisProof, Stronger: true,
+		From: model.BasisSameName, To: model.BasisProof, Stronger: true, Ranked: true,
 	}}
 	if !reflect.DeepEqual(res.Presence.BasisChanged, wantMoved) {
 		t.Errorf("basis changes = %+v, want %+v", res.Presence.BasisChanged, wantMoved)
@@ -186,7 +186,7 @@ func TestPresenceAddedGoneAndBasisMovingBothWays(t *testing.T) {
 	res = Compare(from, to)
 	wantBack := []PresenceBasisChange{{
 		Platform: "keybase", Handle: "target", URL: "https://keybase.io/target",
-		From: model.BasisProof, To: model.BasisSameName, Stronger: false,
+		From: model.BasisProof, To: model.BasisSameName, Stronger: false, Ranked: true,
 	}}
 	if !reflect.DeepEqual(res.Presence.BasisChanged, wantBack) {
 		t.Errorf("basis changes = %+v, want %+v", res.Presence.BasisChanged, wantBack)
@@ -195,6 +195,57 @@ func TestPresenceAddedGoneAndBasisMovingBothWays(t *testing.T) {
 	if !strings.Contains(out, "**Tied less strongly than before: 1.**") ||
 		!strings.Contains(out, "- keybase target: was a proof both sides can be checked against, now the same name and nothing else") {
 		t.Errorf("a proof that stopped verifying is not told apart from a proof gained:\n%s", out)
+	}
+}
+
+// TestATieNobodyRankedIsNotCalledStrongerOrWeaker: the ranking is a closed set
+// of six reasons, but a Basis that reaches here is a string, and two of them
+// fall outside that set for reasons that have nothing to do with strength. A
+// row can state no reason at all, which the renderer has always had wording
+// for; and a scan stored by a later build can carry a reason this one has
+// never heard of. Ranking either as "below the weakest" turns a reason nobody
+// read into a direction, and the direction is then printed as the strongest
+// or the most alarming thing the section can say.
+func TestATieNobodyRankedIsNotCalledStrongerOrWeaker(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		was, is  string
+		notWords string
+	}{
+		// Was never given a reason, now tied by a shared name: the weakest
+		// reason in the set. Announced as a fact the two accounts answer for
+		// each other, it would be the exact opposite of what was read.
+		{"no stated reason to the weakest one", "", model.BasisSameName, "**Tied to the account more strongly than before"},
+		// A proof is the strongest reason there is. Moving to a reason this
+		// build cannot read is not the proof failing to verify.
+		{"a proof to a reason this build cannot read", model.BasisProof, "attestation", "**Tied less strongly than before"},
+		// Neither end ranks, so there is no pair to compare at all.
+		{"two reasons this build cannot read", "attestation", "webauthn", "**Tied less strongly than before"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			from, to := fullPair()
+			from.Presence[0].Basis, to.Presence[0].Basis = tc.was, tc.is
+			res := Compare(from, to)
+
+			if len(res.Presence.BasisChanged) != 1 {
+				t.Fatalf("the basis moved and was not reported at all: %+v", res.Presence.BasisChanged)
+			}
+			got := res.Presence.BasisChanged[0]
+			if got.Ranked {
+				t.Errorf("%q against %q was ranked, but one end is a reason this build does not know", tc.was, tc.is)
+			}
+			if got.Stronger {
+				t.Errorf("%q against %q was called stronger off a rank nobody could read", tc.was, tc.is)
+			}
+
+			out := markdown(t, res)
+			if strings.Contains(out, tc.notWords) {
+				t.Errorf("a move nobody ranked was published as %q:\n%s", tc.notWords, out)
+			}
+			if !strings.Contains(out, "**Tied for a different reason, direction not worked out: 1.**") {
+				t.Errorf("the move was not reported as a move of unread direction:\n%s", out)
+			}
+		})
 	}
 }
 

@@ -691,11 +691,14 @@ func (m *md) elsewhere(c PresenceChanges) {
 	}
 	m.line("## Accounts elsewhere")
 	m.line("")
-	var stronger, weaker []PresenceBasisChange
+	var stronger, weaker, unranked []PresenceBasisChange
 	for _, ch := range c.BasisChanged {
-		if ch.Stronger {
+		switch {
+		case !ch.Ranked:
+			unranked = append(unranked, ch)
+		case ch.Stronger:
 			stronger = append(stronger, ch)
-		} else {
+		default:
 			weaker = append(weaker, ch)
 		}
 	}
@@ -713,6 +716,12 @@ func (m *md) elsewhere(c PresenceChanges) {
 			"the proof may have been taken down, the account there may have changed hands, or it may never have been the same person.", len(weaker))
 		m.line("")
 		m.bullets(lines(weaker, basisLine))
+	}
+	if len(unranked) > 0 {
+		m.line("**Tied for a different reason, direction not worked out: %d.** One end of each of these is a reason this version does not rank: either the row stated none, "+
+			"or it was written by a build that knows a reason this one does not. The tie changed. Whether it grew stronger or weaker is not something to read off these rows.", len(unranked))
+		m.line("")
+		m.bullets(lines(unranked, basisLine))
 	}
 	if len(c.Added) > 0 {
 		m.line("**New: %d.** Each one says what ties it to the account. A shared name is a lead to check; a proof is a finding.", len(c.Added))
