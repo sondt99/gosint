@@ -707,7 +707,7 @@ func (m *uiModel) paneLines(key string) []string {
 			if o.Prov.Confidence == model.Inferred {
 				c = sInferred.Render("inferred")
 			}
-			add("  %-24s %-12s %7d  %s", o.Login, o.Membership, o.RepoCount, c)
+			add("  %-24s %-12s %7s  %s", o.Login, o.Membership, countText(o.RepoCount), c)
 		}
 		add("")
 		add("%s", sMuted.Render("  inferred means the target commits into that org without publicly listing it"))
@@ -1359,6 +1359,16 @@ func oneLine(s string) string {
 		return r
 	}, s)
 	return strings.TrimSpace(s)
+}
+
+// countText writes a count nobody read as three words rather than as a
+// nought, so a listing that failed does not look like an organization with no
+// repositories.
+func countText(v *int) string {
+	if v == nil {
+		return "not read"
+	}
+	return humanInt(*v)
 }
 
 func humanInt(v int) string {

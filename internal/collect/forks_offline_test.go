@@ -1496,3 +1496,40 @@ func TestAComparisonLinkPointsAtTheComparison(t *testing.T) {
 		}
 	}
 }
+
+// TestAForkWithNoBranchListedIsNotCalledEmpty: the guard that keeps this
+// collector from saying "holds nothing of its own" compares how many branches
+// were checked against how many were seen. Nought is not fewer than nought,
+// so a fork whose branch list never arrived fell straight through it and was
+// published as same as its parent, stamped verified, with a note saying every
+// branch that was read had been compared with the parent. None was read.
+//
+// GraphQL answers this way when a query comes back in part, which is what it
+// does for an organization keeping its repositories behind single sign on:
+// the repository and the parent arrive, the refs do not, and a missing list
+// of refs decodes to an empty one.
+func TestAForkWithNoBranchListedIsNotCalledEmpty(t *testing.T) {
+	gh := newFakeGitHub(t)
+	routeForks(t, gh, map[string]forkFixture{
+		"target/widget": {
+			parent: "acme-corp/widget", parentDefault: "main",
+			branches: nil,
+		},
+	})
+
+	task := forkTask(t, gh, forkRepos("target/widget")...)
+	if err := runCollector(task, Forks{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	f := forkOf(t, task.Report(), "target/widget")
+
+	if f.State == model.ForkSame {
+		t.Errorf("a fork whose branches were never listed is published as holding nothing of its own: %+v", f)
+	}
+	if f.State != model.ForkUnknown {
+		t.Errorf("state = %q, want %q", f.State, model.ForkUnknown)
+	}
+	if f.Reason == "" {
+		t.Error("the state says unknown and nothing says why")
+	}
+}

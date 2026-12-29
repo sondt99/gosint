@@ -111,11 +111,22 @@ type Org struct {
 	Blog        string `json:"blog,omitempty"`
 	Location    string `json:"location,omitempty"`
 	Email       string `json:"email,omitempty"`
-	PublicRepos int    `json:"public_repos"`
+	// PublicRepos and RepoCount are nil when nobody read them, so a listing
+	// that failed cannot be published as an organization with no
+	// repositories. PublicRepos is the organization's own figure, from the
+	// detail endpoint; RepoCount is how many this scan listed. Both used to
+	// be plain ints, and both are left at their zero value by every failure
+	// path in the collector: a 502 on one organization published "acme,
+	// public, 0", marked verified, for an organization with four hundred.
+	//
+	// The same reason model.Repo keeps Watchers and OpenIssues as pointers,
+	// in those words: a number never fetched cannot be read as a measured
+	// zero.
+	PublicRepos *int `json:"public_repos,omitempty"`
 	// Membership is "public" when the API listed it, "inferred" when we only
 	// saw the target commit into the org's repos.
 	Membership string     `json:"membership"`
-	RepoCount  int        `json:"repo_count"`
+	RepoCount  *int       `json:"repo_count,omitempty"`
 	Prov       Provenance `json:"_prov"`
 }
 

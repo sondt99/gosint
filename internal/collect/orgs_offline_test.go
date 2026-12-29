@@ -47,11 +47,11 @@ func TestOrgsListsPublicMemberships(t *testing.T) {
 		t.Errorf("login, membership = %q, %q", org.Login, org.Membership)
 	}
 	if org.Name != "Acme Corporation" || org.Blog != "https://acme.example.com" || org.Location != "Springfield" ||
-		org.Email != "opensource@example.com" || org.PublicRepos != 2 || org.Description != "We make everything" {
+		org.Email != "opensource@example.com" || deref(org.PublicRepos) != 2 || org.Description != "We make everything" {
 		t.Errorf("the organization record was not enriched: %+v", org)
 	}
-	if org.RepoCount != 2 {
-		t.Errorf("RepoCount = %d, want 2", org.RepoCount)
+	if org.RepoCount == nil || *org.RepoCount != 2 {
+		t.Errorf("RepoCount = %v, want 2", org.RepoCount)
 	}
 	if org.Prov.Confidence != model.Verified {
 		t.Errorf("a listed membership is verified, got %q", org.Prov.Confidence)
@@ -128,7 +128,7 @@ func TestOrgsPrivateRepositoryIsDroppedAnyway(t *testing.T) {
 	if got, want := repoNames(report), []string{"acme-corp/platform"}; !reflect.DeepEqual(got, want) {
 		t.Errorf("inventory = %v, want only the public repository", got)
 	}
-	if report.Orgs[0].RepoCount != 1 {
+	if deref(report.Orgs[0].RepoCount) != 1 {
 		t.Errorf("RepoCount = %d: a private repository was counted", report.Orgs[0].RepoCount)
 	}
 	text := reportText(t, report)
@@ -173,7 +173,9 @@ func TestOrgsRepositoryInventoriesOff(t *testing.T) {
 		t.Fatalf("Collect: %v", err)
 	}
 	report := task.Report()
-	if len(report.Orgs) != 1 || report.Orgs[0].RepoCount != 0 {
+	// Nil, and not nought. The gap below says why nobody counted; a zero
+	// beside it would say somebody counted and found none.
+	if len(report.Orgs) != 1 || report.Orgs[0].RepoCount != nil {
 		t.Errorf("organizations = %+v", report.Orgs)
 	}
 	if !hasGap(report, "orgs", "OrgRepos is off") {
@@ -195,7 +197,7 @@ func TestOrgsDetailFailureKeepsTheThinRecord(t *testing.T) {
 	if len(report.Orgs) != 1 || report.Orgs[0].Login != "acme-corp" || report.Orgs[0].Description != "thin list description" {
 		t.Fatalf("the membership itself was listed and must survive a failed detail call: %+v", report.Orgs)
 	}
-	if report.Orgs[0].RepoCount != 1 {
+	if deref(report.Orgs[0].RepoCount) != 1 {
 		t.Errorf("RepoCount = %d, want 1: the repository listing still worked", report.Orgs[0].RepoCount)
 	}
 	if !hasGap(report, "orgs", "org detail unavailable for acme-corp") {
@@ -292,5 +294,60 @@ func TestOrgsOneForbiddenOrganizationDoesNotStopTheRest(t *testing.T) {
 		if strings.Contains(w, "example-org") {
 			t.Errorf("the second organization failed too: %s", w)
 		}
+	}
+}
+
+// deref reads a count that may never have been taken.
+func deref(v *int) int {
+	if v == nil {
+		return -1
+	}
+	return *v
+}
+
+// TestACountNobodyTookIsNotPublishedAsNought: an organization's repository
+// counts are two numbers read from two endpoints, and every failure path in
+// this collector returns early. Both fields were plain ints, so an early
+// return left them at nought, and the row went into the report as
+// "acme-corp, public, 0", marked verified, for an organization with four
+// hundred repositories.
+//
+// model.Repo keeps Watchers and OpenIssues as pointers for this reason and
+// says so in those words: a number never fetched cannot be read as a measured
+// zero. These two are the same kind of number.
+func TestACountNobodyTookIsNotPublishedAsNought(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		setUp func(*fakeGitHub)
+	}{
+		{"the organization's own record would not load", func(gh *fakeGitHub) {
+			gh.rest("/orgs/acme-corp").reply(http.StatusBadGateway, `{"message":"Server Error"}`)
+			gh.rest("/orgs/acme-corp/repos").reply(http.StatusBadGateway, `{"message":"Server Error"}`)
+		}},
+		{"the repository listing would not load", func(gh *fakeGitHub) {
+			gh.rest("/orgs/acme-corp").reply(http.StatusOK, orgDetailAcme)
+			gh.rest("/orgs/acme-corp/repos").reply(http.StatusBadGateway, `{"message":"Server Error"}`)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			gh.rest(orgsPath).reply(http.StatusOK, `[{"login":"acme-corp","description":"thin list description"}]`)
+			tc.setUp(gh)
+
+			task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+			if err := runCollector(task, Orgs{}); err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			report := task.Report()
+			if len(report.Orgs) != 1 {
+				t.Fatalf("organizations = %+v, want the thin row to survive", report.Orgs)
+			}
+			if got := report.Orgs[0].RepoCount; got != nil {
+				t.Errorf("RepoCount = %d, want nothing: nobody listed them", *got)
+			}
+			if report.Gaps() == 0 {
+				t.Errorf("a listing failed and the report records no gap: %v", report.Warnings)
+			}
+		})
 	}
 }

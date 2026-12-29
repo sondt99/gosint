@@ -66,9 +66,15 @@ export interface Org {
   login: string;
   name?: string;
   description?: string;
-  public_repos: number;
+  /**
+   * The organization's own figure, from its detail record. Absent when
+   * nobody read it: a failed lookup used to arrive as nought, which reads as
+   * an organization with no repositories.
+   */
+  public_repos?: number;
   membership: string;
-  repo_count: number;
+  /** How many this scan listed. Absent when nobody listed them. */
+  repo_count?: number;
   _prov: Provenance;
 }
 

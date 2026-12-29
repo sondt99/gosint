@@ -144,11 +144,17 @@ func (c Circle) Collect(ctx context.Context, t *Task) error {
 			t.Warn(c.Name(), "the accounts around this one could not be read (%v), so what is here is what had arrived", err)
 			break
 		}
-		asked++
 		if res.User == nil {
 			t.Warn(c.Name(), "the accounts around this one were not read: GitHub's GraphQL API answered that it has no account by this name")
 			break
 		}
+		// Counted after the answer is known to hold an account, not before.
+		// asked is what the guard below reads to decide whether anything was
+		// read at all, and counting a null user as an answer defeated it: a
+		// record of four zeros went out, saying this account follows nobody
+		// and has no followers, with a note about free text profile fields
+		// and not a word about the read having failed.
+		asked++
 		if wantFollowing {
 			following.take(res.User.Following)
 		}

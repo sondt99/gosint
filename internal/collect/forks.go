@@ -492,6 +492,19 @@ func (f Forks) one(ctx context.Context, t *Task, repo model.Repo, run *forkRun) 
 	switch {
 	case len(rec.Branches) > 0:
 		rec.State = model.ForkAhead
+	case rec.BranchesSeen == 0:
+		// No branch was even listed. The guard below compares checked
+		// against seen, and nought is not fewer than nought, so this fell
+		// through to "holds nothing of its own": the lie this collector
+		// exists to prevent, stamped verified, with a note saying every
+		// branch that was read had been compared. None was.
+		//
+		// GitHub answers this way when a query comes back in part, which is
+		// what it does for an organization that keeps its repositories
+		// behind single sign on: the repository and the parent arrive, the
+		// refs do not, and a missing list of refs decodes to an empty one.
+		rec.State = model.ForkUnknown
+		rec.Reason = "no branch of this fork was listed, so nothing was compared with the parent and what it holds of its own is unknown"
 	case rec.BranchesChecked < rec.BranchesSeen:
 		// Nothing was found and not everything was looked at. Calling that
 		// "holds nothing of its own" would be the lie this collector exists

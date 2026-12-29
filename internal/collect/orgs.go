@@ -128,7 +128,7 @@ func (o Orgs) enrich(ctx context.Context, t *Task, org *model.Org) {
 	org.Blog = d.Blog
 	org.Location = d.Location
 	org.Email = d.Email
-	org.PublicRepos = d.PublicRepos
+	org.PublicRepos = intPtr(d.PublicRepos)
 	org.Prov = Prov("GET "+path, model.Verified, "membership is publicised by the target, record enriched from the organization endpoint")
 }
 
@@ -150,13 +150,20 @@ func (o Orgs) enrich(ctx context.Context, t *Task, org *model.Org) {
 // somebody else's confidential data.
 func (o Orgs) collectOrgRepos(ctx context.Context, t *Task, org *model.Org) {
 	path := "/orgs/" + url.PathEscape(org.Login) + "/repos?type=public"
-	raw, _, err := readList[orgRepoPayload](ctx, t, o.Name(), "repositories of "+org.Login, path, 0)
+	raw, whole, err := readList[orgRepoPayload](ctx, t, o.Name(), "repositories of "+org.Login, path, 0)
 	if err != nil {
 		t.Warn(o.Name(), "org repo listing incomplete for %s (%s): %v", org.Login, path, err)
 		return
 	}
 	if len(raw) == 0 {
+		// Read to the end and empty is a count. Short and empty is not.
+		if whole {
+			org.RepoCount = intPtr(0)
+		}
 		return
+	}
+	if !whole {
+		t.Warn(o.Name(), "the public repositories of %s were not listed in full, so how many it has is not recorded and the rows below are a floor", org.Login)
 	}
 	repos := make([]model.Repo, 0, len(raw))
 	var dropped int
@@ -197,7 +204,7 @@ func (o Orgs) collectOrgRepos(ctx context.Context, t *Task, org *model.Org) {
 	if dropped > 0 {
 		t.Withheld(o.Name(), "dropped %d private repository/repositories from %s: they are visible only because the scanning token is a member of that organization, and they are not the target's public exposure", dropped, org.Login)
 	}
-	org.RepoCount = len(repos)
+	org.RepoCount = intPtr(len(repos))
 	t.AddRepos(repos...)
 	t.Say(o.Name(), "%s: %d public repositories", org.Login, len(repos))
 }
@@ -309,7 +316,7 @@ func MergeInferredOrgs(t *Task) {
 		out = append(out, model.Org{
 			Login:      owner,
 			Membership: "inferred",
-			RepoCount:  n,
+			RepoCount:  intPtr(n),
 			Prov: Prov(
 				"derived from repository contributions",
 				model.Inferred,

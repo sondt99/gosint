@@ -2409,7 +2409,11 @@ func orgUnit(o model.Org) unit {
 }
 
 func orgRef(o model.Org) OrgRef {
-	return OrgRef{Login: o.Login, Name: o.Name, Membership: o.Membership, RepoCount: o.RepoCount}
+	ref := OrgRef{Login: o.Login, Name: o.Name, Membership: o.Membership}
+	if o.RepoCount != nil {
+		ref.RepoCount = *o.RepoCount
+	}
+	return ref
 }
 
 // noTrail gives the reason a scan could not have inferred any organization.

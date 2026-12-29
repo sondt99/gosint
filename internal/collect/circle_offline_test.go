@@ -449,3 +449,37 @@ func TestCircleWhenGitHubsOwnCountIsBehindItsList(t *testing.T) {
 		}
 	}
 }
+
+// TestNoCircleFromAnAnswerThatHoldsNoAccount: GraphQL answers user: null when
+// it has no account by that name, which happens when the account is renamed
+// or suspended between the profile read at the start of the scan and this
+// collector near the end.
+//
+// The guard that keeps a record out of the report when nothing was read is a
+// count of answers, and that count was raised before the answer was looked
+// at. So a null user counted as an answer, and a record of four zeros went
+// out: this account follows nobody and has no followers, with two counters
+// saying "0 of 0" and a note about free text profile fields that says nothing
+// about the read having failed.
+func TestNoCircleFromAnAnswerThatHoldsNoAccount(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.graphql("following").reply(http.StatusOK, `{"data":{"user":null}}`)
+	gh.graphql("followers").reply(http.StatusOK, `{"data":{"user":null}}`)
+
+	task := circleTask(t, gh)
+	if err := runCollector(task, Circle{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+	if report.Circle != nil {
+		t.Errorf("a record was published from an answer holding no account: %+v", *report.Circle)
+	}
+	for _, label := range []string{"Followed accounts read", "Followers read"} {
+		if s, ok := statOf(report, label); ok {
+			t.Errorf("%q = %d was published by a read that found no account", label, s.Value)
+		}
+	}
+	if !hasGap(report, "circle", "no account by this name") {
+		t.Errorf("the read found no account and said nothing: %v", report.Warnings)
+	}
+}

@@ -37,8 +37,8 @@ func fullScan(at time.Time) *model.Report {
 			{FullName: "acme-corp/platform", Relation: "org", CreatedAt: created, Prov: stated()},
 		},
 		Orgs: []model.Org{
-			{Login: "acme-corp", Membership: "public", RepoCount: 1, Prov: stated()},
-			{Login: "octo-labs", Membership: "inferred", RepoCount: 1, Prov: guessed()},
+			{Login: "acme-corp", Membership: "public", RepoCount: orgCount(1), Prov: stated()},
+			{Login: "octo-labs", Membership: "inferred", RepoCount: orgCount(1), Prov: guessed()},
 		},
 		RepoContribs: []model.RepoContribution{{Repo: "octo-labs/engine", Year: 2026, Commits: 12}},
 		Contribs: []model.ContribYear{
@@ -277,7 +277,7 @@ func TestNewlyInferredOrganizationIsFlaggedApart(t *testing.T) {
 	from, to := pair()
 	to.Orgs = append(to.Orgs,
 		model.Org{Login: "open-club", Membership: "public", Prov: stated()},
-		model.Org{Login: "new-employer", Membership: "inferred", RepoCount: 3, Prov: guessed()})
+		model.Org{Login: "new-employer", Membership: "inferred", RepoCount: orgCount(3), Prov: guessed()})
 	to.RepoContribs = append(to.RepoContribs, model.RepoContribution{Repo: "new-employer/core", Year: 2026, Commits: 30})
 
 	res := Compare(from, to)
@@ -1123,7 +1123,7 @@ func TestMarkdownNeutralisesHostileText(t *testing.T) {
 		model.Repo{FullName: hostile, Relation: "owned"},
 		model.Repo{FullName: html, Relation: "<script>alert(1)</script>"})
 	to.Orgs = append(to.Orgs,
-		model.Org{Login: hostile, Name: "[click](https://evil.example)", Membership: "inferred", RepoCount: 2},
+		model.Org{Login: hostile, Name: "[click](https://evil.example)", Membership: "inferred", RepoCount: orgCount(2)},
 		model.Org{Login: html, Name: hostile, Membership: "public"})
 	to.Orgs[0].Membership = hostile
 	to.Advisories = append(to.Advisories, model.Advisory{
@@ -1340,3 +1340,6 @@ func TestSameNameIsNotEnoughToCallItARename(t *testing.T) {
 		t.Errorf("an unchanged repository with an id reads as a change: %+v", res.Repos)
 	}
 }
+
+// orgCount is a repository count somebody read. Nil means nobody did.
+func orgCount(n int) *int { return &n }

@@ -1155,18 +1155,23 @@ describe("the table layout", () => {
   const report = build(PLAIN);
 
   it("drops a column that is empty in every row", () => {
-    const unnamed: Report = { ...report, orgs: (report.orgs ?? []).map((o) => ({ ...o, name: undefined, repo_count: 0 })) };
+    // No organization has a name, so that column carries nothing in any row
+    // and goes. The repository counts stay, because a count is either a
+    // number or the words saying nobody took one, and neither is nothing.
+    const unnamed: Report = { ...report, orgs: (report.orgs ?? []).map((o) => ({ ...o, name: undefined })) };
     const pane = render("orgs", unnamed, "table");
-    expect(headers(pane)).toEqual(["Organization", "Membership"]);
-    for (const tr of all(pane, "tbody tr")) expect(all(tr, "td")).toHaveLength(2);
+    expect(headers(pane)).toEqual(["Organization", "Membership", "Repositories"]);
+    for (const tr of all(pane, "tbody tr")) expect(all(tr, "td")).toHaveLength(3);
   });
 
   it("keeps a column that has a value in at least one row", () => {
     const pane = render("orgs", report, "table");
     expect(headers(pane)).toEqual(["Organization", "Name", "Membership", "Repositories"]);
     for (const tr of all(pane, "tbody tr")) expect(all(tr, "td")).toHaveLength(4);
-    // The organization with no name keeps its cell, so the columns still line up.
-    expect(tableRecords(pane)[1]).toEqual(["inferred from commits", "quiet-org"]);
+    // The organization with no name keeps its cell, so the columns still line
+    // up. Its repository count is nought, which somebody read, so it is shown
+    // rather than left blank.
+    expect(tableRecords(pane)[1]).toEqual(["0", "inferred from commits", "quiet-org"]);
   });
 
   it("never drops the first column, even when it is empty in every row", () => {
@@ -2805,5 +2810,28 @@ describe("one repository's commit history", () => {
         renderRepoHistory(buildHistory(TIMESTAMP_TWIN, author), "table"),
       );
     }
+  });
+});
+
+const anyProv: Provenance = { source: "GET /orgs/{org}/repos", fetched_at: "2026-12-01T00:00:00Z", confidence: "verified", note: "" };
+
+describe("a count nobody took", () => {
+  it("is said in words rather than drawn as a zero", () => {
+    const report = build(PLAIN);
+    // One organization whose repositories were listed and found to be none,
+    // one whose listing never answered. These are opposite facts and used to
+    // render identically, because the field was a plain number and every
+    // failure path left it at nought.
+    const mixed: Report = {
+      ...report,
+      orgs: [
+        { login: "counted-org", membership: "public", repo_count: 0, _prov: anyProv },
+        { login: "unread-org", membership: "public", _prov: anyProv },
+      ],
+    };
+    const pane = render("orgs", mixed, "table");
+    const rows = all(pane, "tbody tr").map((tr) => all(tr, "td").map((td) => td.textContent?.trim()));
+    expect(rows[0]).toContain("0");
+    expect(rows[1]).toContain("not read");
   });
 });

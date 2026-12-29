@@ -142,6 +142,20 @@ const code = (value: string | undefined): Cell => ({
 
 const count = (value: number | undefined): Cell => ({ html: num(value), blank: !value });
 
+/**
+ * A count that may never have been taken. Absent is said in words, because a
+ * blank cell and a nought both read as "none" and only one of them is.
+ * Nought itself is a reading and is shown.
+ */
+const countRead = (value: number | undefined): Cell =>
+  typeof value === "number"
+    ? { html: num(value), blank: false }
+    : // Not blank. A blank cell in a numeric column is rendered as a
+      // screen-reader nought by the table itself, which is the same
+      // mistake one layer down: a reader with a screen reader would be
+      // told nought for a count nobody took.
+      { html: "<span class=\"text-ink-soft\">not read</span>", blank: false };
+
 const raw = (html: string, blank = false): Cell => ({ html, blank });
 
 /** A link, but only to an inert http or https address. Anything else is text. */
@@ -685,7 +699,7 @@ function orgs(r: Report, layout: Layout): string {
       raw(github(o.login, o.login)),
       text(o.name),
       text(o.membership === "inferred" ? "inferred from commits" : "listed publicly"),
-      count(o.repo_count),
+      countRead(o.repo_count),
     ],
   }));
   return (

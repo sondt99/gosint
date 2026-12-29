@@ -273,7 +273,7 @@ var csvTables = []csvTable{
 		[]string{"login", "name", "membership", "repo_count", "confidence", "note"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.Orgs {
-				out = append(out, []string{v.Login, v.Name, v.Membership, itoa(v.RepoCount), string(v.Prov.Confidence), v.Prov.Note})
+				out = append(out, []string{v.Login, v.Name, v.Membership, countOrBlank(v.RepoCount), string(v.Prov.Confidence), v.Prov.Note})
 			}
 			return out
 		}},
@@ -723,7 +723,7 @@ func Markdown(w io.Writer, r *model.Report) error {
 			if o.Prov.Confidence == model.Inferred {
 				mark = "**inferred**"
 			}
-			p("| %s | %s | %d | %s |", escape(o.Login), escape(o.Membership), o.RepoCount, mark)
+			p("| %s | %s | %s | %s |", escape(o.Login), escape(o.Membership), countOrWords(o.RepoCount), mark)
 		}
 		p("")
 		p("Inferred membership means the target commits into that organization without publicly listing it. Treat it as a lead, not a fact.")
@@ -2571,6 +2571,24 @@ func verdict(v *bool) string {
 	return strconv.FormatBool(*v)
 }
 func itoa(v int) string { return strconv.Itoa(v) }
+
+// countOrBlank writes a count nobody read as an empty cell rather than as a
+// nought. A reader of a spreadsheet cannot ask a zero whether it was measured.
+func countOrBlank(v *int) string {
+	if v == nil {
+		return ""
+	}
+	return strconv.Itoa(*v)
+}
+
+// countOrWords is countOrBlank for a table a person reads, where an empty
+// cell is ambiguous and three words are not.
+func countOrWords(v *int) string {
+	if v == nil {
+		return "not read"
+	}
+	return strconv.Itoa(*v)
+}
 
 func d(t time.Time) string {
 	if t.IsZero() {
