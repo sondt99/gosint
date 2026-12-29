@@ -176,6 +176,7 @@ func (w Web) archive(ctx context.Context, t *Task) {
 		openedCount int
 		ownOpened   int
 		older       int
+		notTheirs   int
 		// openedUnchecked counts copies that were opened, are dated after
 		// this account was created, and carry nothing saying whose they are.
 		openedUnchecked int
@@ -202,7 +203,13 @@ func (w Web) archive(ctx context.Context, t *Task) {
 			// The page says whose it is, and it is not this account's. A
 			// login is handed on when its holder gives it up; an account's
 			// number is not, so this outranks any reading of the dates.
-			older++
+			// Counted apart from the copies archived before the account
+			// existed. A page whose id does not match can have been
+			// archived at any time, including long after this account was
+			// created, which is what a login taken over later looks like.
+			// Both were counted as one and announced as copies older than
+			// the account, with its creation date printed beside them.
+			notTheirs++
 			s.Prov = Prov(webArchiveSource, model.Inferred, note+
 				". The page was opened by GitHub account id "+strconv.FormatInt(pageID[i], 10)+
 				" and this account is id "+strconv.FormatInt(targetID, 10)+
@@ -297,6 +304,10 @@ func (w Web) archive(ctx context.Context, t *Task) {
 	if older > 0 {
 		t.Note(w.Name(), "%d archived copy/copies are older than the account, which was created on %s. Somebody else held the name then: "+
 			"those copies are marked as leads, and no name on them is counted as this account's", older, created.Format("2006-01-02"))
+	}
+	if notTheirs > 0 {
+		t.Note(w.Name(), "%d archived copy/copies name a GitHub account id that is not this account's. The page says whose it was and it was somebody else's, whenever it was taken: "+
+			"an account's number is never handed on, so this holds for a copy archived after this account was created as well as before. Those copies are marked as leads, and no name on them is counted as this account's", notTheirs)
 	}
 }
 

@@ -190,16 +190,24 @@ func (c Code) Collect(ctx context.Context, t *Task) error {
 			}
 			seen[key] = true
 
-			excerpt, checked := c.excerpt(it.TextMatches, q.want, t)
-			if !checked {
+			excerpt, check := c.excerpt(it.TextMatches, q.want, t)
+			if check != codeCarried {
 				unchecked++
 			}
 			conf := model.Inferred
-			note := codeNote(q.kind, false)
-			if checked {
+			if check == codeCarried {
 				conf = model.Verified
-				note = codeNote(q.kind, true)
 			}
+			// A CODEOWNERS file GitHub does not read makes nobody a
+			// reviewer of anything. The path was already worked out below,
+			// for a counter, while the row itself went out saying "a
+			// maintainer role the repository itself states", marked
+			// verified, for a test fixture or a vendored template.
+			honoured := q.kind != codeKindOwners || codeOwnersHonoured(it.Path)
+			if !honoured {
+				conf = model.Inferred
+			}
+			note := codeNote(q.kind, check, honoured)
 			rows = append(rows, model.CodeMention{
 				Repo: repo, Owner: owner, Path: it.Path,
 				// Built and not taken from html_url, so a link in the
@@ -439,7 +447,7 @@ var codeAddressLike = regexp.MustCompile(`[A-Za-z0-9._%+\-]+@[A-Za-z0-9.\-]+\.[A
 // a file holds those words somewhere.
 func (c Code) excerpt(matches []struct {
 	Fragment string `json:"fragment"`
-}, want string, _ *Task) (string, bool) {
+}, want string, _ *Task) (string, codeCheck) {
 	for _, m := range matches {
 		frag := strings.TrimSpace(m.Fragment)
 		if frag == "" {
@@ -450,17 +458,34 @@ func (c Code) excerpt(matches []struct {
 		if !codeCarries(frag, want) {
 			continue
 		}
-		return codeClean(frag, want), true
+		return codeClean(frag, want), codeCarried
 	}
-	// Nothing to check against. The passage of the first match is kept, so
-	// a reader can see what was found, scrubbed the same way.
+	// A passage came back and none of them holds what was searched for.
+	// That is not the same as having nothing to check against: GitHub
+	// showed the matching part of the file and the name is not in it, which
+	// is evidence the match was the words apart rather than the name. Both
+	// used to come back as the same unchecked row with the same note saying
+	// GitHub returned no passage to check.
 	for _, m := range matches {
 		if frag := strings.TrimSpace(m.Fragment); frag != "" {
-			return codeClean(frag, want), false
+			return codeClean(frag, want), codeContradicted
 		}
 	}
-	return "", false
+	return "", codeUnchecked
 }
+
+// codeCheck is what reading the returned passage settled.
+type codeCheck int
+
+const (
+	// codeUnchecked: GitHub returned no passage, so there was nothing to
+	// read either way.
+	codeUnchecked codeCheck = iota
+	// codeCarried: a returned passage holds the exact name or address.
+	codeCarried
+	// codeContradicted: passages came back and not one holds it.
+	codeContradicted
+)
 
 // codeCarries reports whether a passage holds want as a whole token.
 func codeCarries(frag, want string) bool {
@@ -536,7 +561,7 @@ func codeRank(kind string) int {
 }
 
 // codeNote says what a row is worth, and no more than that.
-func codeNote(kind string, checked bool) string {
+func codeNote(kind string, check codeCheck, honoured bool) string {
 	base := map[string]string{
 		codeKindOwners:  "a CODEOWNERS file in somebody else's repository names this account, which makes it a required reviewer of the paths beside it: a maintainer role the repository itself states",
 		codeKindAddress: "a file in somebody else's repository carries an address this account commits under. That is a credit in an authors file, a vendored copy of its work, or another account of the same person configured with the same address: the three look alike from here and this does not say which",
@@ -545,8 +570,14 @@ func codeNote(kind string, checked bool) string {
 	if base == "" {
 		base = "a file in somebody else's repository matched a search for this account"
 	}
-	if checked {
+	if kind == codeKindOwners && !honoured {
+		base = "a file named CODEOWNERS in somebody else's repository names this account, at a path GitHub does not read one from. GitHub honours the repository root, .github/ and docs/ and nowhere else, so this file makes nobody a reviewer of anything: it is a fixture, a template or a vendored copy"
+	}
+	switch check {
+	case codeCarried:
 		return base + ". The passage GitHub returned carries the exact name or address searched for"
+	case codeContradicted:
+		return base + ". GitHub returned the matching part of the file and the exact name or address searched for is not in it, so this is most likely its code search matching the words apart rather than the name itself"
 	}
 	return base + ". GitHub returned no passage to check, and its code search matches words and not phrases, so this file may hold the words apart and not the name or address itself"
 }

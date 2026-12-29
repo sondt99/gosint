@@ -853,4 +853,15 @@ func TestWebRefusesACaptureThatNamesAnotherAccount(t *testing.T) {
 	if st, ok := statOf(report, "Names the archived profile showed"); ok && st.Value != 0 {
 		t.Errorf("another person's name was counted: %+v", st)
 	}
+	// The summary must not call this copy older than the account. It was
+	// taken in 2020 and the account was created in 2012: the two cases
+	// shared one counter, and the sentence that counter printed named the
+	// creation date and said somebody else held the name then, which is
+	// what a login taken over later does not look like.
+	if hasNote(report, "web", "older than the account") {
+		t.Errorf("a copy taken after the account was created is announced as older than it: %v", report.Warnings)
+	}
+	if !hasNote(report, "web", "name a GitHub account id that is not this account's") {
+		t.Errorf("the mismatched id is not summarised: %v", report.Warnings)
+	}
 }

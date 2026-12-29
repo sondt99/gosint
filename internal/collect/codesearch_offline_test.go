@@ -404,3 +404,99 @@ func TestCodeCleanCutsAndScrubs(t *testing.T) {
 		t.Errorf("codePath = %q", got)
 	}
 }
+
+// TestACodeownersFileGitHubDoesNotReadMakesNobodyAReviewer: GitHub honours a
+// CODEOWNERS file at the repository root, in .github/ and in docs/, and
+// nowhere else. The search matches the name at any path, so a test fixture,
+// a vendored template or packages/x/CODEOWNERS came back too.
+//
+// The path was already worked out, for a counter further down, while the row
+// itself went out saying "a required reviewer of the paths beside it: a
+// maintainer role the repository itself states", marked verified, for a file
+// GitHub never reads.
+func TestACodeownersFileGitHubDoesNotReadMakesNobodyAReviewer(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(codePath_).whereContains("q", "CODEOWNERS").reply(http.StatusOK,
+		codeAnswer(t, 2,
+			codeHit("acme-corp/platform", ".github/CODEOWNERS", "/src/ @target"),
+			codeHit("a-vendor/kit", "testdata/fixtures/CODEOWNERS", "/src/ @target")))
+	gh.rest(codePath_).reply(http.StatusOK, codeAnswer(t, 0))
+
+	task := codeTask(t, gh)
+	if err := runCollector(task, Code{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	byRepo := codeByRepo(task.Report())
+
+	real, ok := byRepo["acme-corp/platform"]
+	if !ok {
+		t.Fatalf("the honoured file is missing: %v", byRepo)
+	}
+	if real.Prov.Confidence != model.Verified {
+		t.Errorf("a CODEOWNERS file GitHub reads is recorded as %q", real.Prov.Confidence)
+	}
+	if !strings.Contains(real.Prov.Note, "maintainer role the repository itself states") {
+		t.Errorf("the honoured file's note = %q", real.Prov.Note)
+	}
+
+	fixture, ok := byRepo["a-vendor/kit"]
+	if !ok {
+		t.Fatalf("the unhonoured file is missing: %v", byRepo)
+	}
+	if fixture.Prov.Confidence == model.Verified {
+		t.Error("a CODEOWNERS file at a path GitHub does not read is published as a stated maintainer role")
+	}
+	if strings.Contains(fixture.Prov.Note, "maintainer role the repository itself states") {
+		t.Errorf("the note claims a role nobody holds: %q", fixture.Prov.Note)
+	}
+	if !strings.Contains(fixture.Prov.Note, "makes nobody a reviewer") {
+		t.Errorf("the note does not say why the path matters: %q", fixture.Prov.Note)
+	}
+}
+
+// TestAPassageThatContradictsTheMatchSaysSo: reading the returned passage
+// has three outcomes and only two were published. A passage carrying the
+// exact name verifies the row. A passage that came back without it is
+// evidence against, because GitHub showed the matching part of the file and
+// the name is not in it: its code search matches words and not phrases. Both
+// of those arrived as the same unchecked row, under a note saying GitHub
+// returned no passage to check, which in the second case is untrue.
+func TestAPassageThatContradictsTheMatchSaysSo(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(codePath_).whereContains("q", "CODEOWNERS").reply(http.StatusOK,
+		codeAnswer(t, 3,
+			codeHit("a/carried", "CODEOWNERS", "/src/ @target"),
+			// Matched on the words apart. The passage holds neither.
+			codeHit("a/apart", "CODEOWNERS", "/src/ @someone-else"),
+			// No passage at all.
+			codeHit("a/silent", "CODEOWNERS", "")))
+	gh.rest(codePath_).reply(http.StatusOK, codeAnswer(t, 0))
+
+	task := codeTask(t, gh)
+	if err := runCollector(task, Code{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	byRepo := codeByRepo(task.Report())
+
+	if got := byRepo["a/carried"].Prov.Confidence; got != model.Verified {
+		t.Errorf("a passage carrying the name is recorded as %q", got)
+	}
+	apart, silent := byRepo["a/apart"].Prov.Note, byRepo["a/silent"].Prov.Note
+	if apart == silent {
+		t.Fatalf("a passage that contradicts the match and no passage at all read the same: %q", apart)
+	}
+	if strings.Contains(apart, "returned no passage") {
+		t.Errorf("a passage came back and the note says none did: %q", apart)
+	}
+	if !strings.Contains(apart, "is not in it") {
+		t.Errorf("the note does not say the passage was read and did not carry the name: %q", apart)
+	}
+	if !strings.Contains(silent, "returned no passage") {
+		t.Errorf("a row with nothing to check reads as %q", silent)
+	}
+	for _, name := range []string{"a/apart", "a/silent"} {
+		if got := byRepo[name].Prov.Confidence; got != model.Inferred {
+			t.Errorf("%s is recorded as %q, want %q", name, got, model.Inferred)
+		}
+	}
+}
