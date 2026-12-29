@@ -546,7 +546,7 @@ func claimScanOf(r *http.Request, login string) (*model.Report, int, string) {
 	defer cancel()
 
 	client, opts, anonymous := sessionFor(onOurOwn(r))
-	report, err := (&scan.Runner{Client: client}).Run(ctx, login, opts)
+	report, err := runScan(ctx, client, login, opts)
 	if err != nil {
 		code, msg := explain(err, login, anonymous)
 		return nil, code, msg

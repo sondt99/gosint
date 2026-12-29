@@ -265,6 +265,18 @@ func withoutURLs(msg string) string {
 	return out
 }
 
+// scanRanOutOfTime reports whether a scan came that close to its deadline
+// that the collectors at the end of the pipeline cannot be trusted to have
+// run. A scan cut off by the clock is a partial reading, and a partial
+// reading published without a word is this tool's central failure: the
+// sections nobody got to look like sections that were read and found empty.
+//
+// A function of its two numbers, so the rule can be checked without sitting
+// out a real budget, which is fifteen seconds at its shortest.
+func scanRanOutOfTime(elapsed, deadline time.Duration) bool {
+	return elapsed > deadline-5*time.Second
+}
+
 func addBoundedNotice(report *model.Report) {
 	for _, w := range report.Warnings {
 		if w.Collector == "hosted" && w.Message == boundedNotice {
@@ -284,6 +296,18 @@ func writeJSON(w http.ResponseWriter, v any) {
 // The page no longer uses this. It runs the scan a step at a time through
 // Step, which can show progress and gives every collector its own time
 // limit. This stays for callers who want one request and one answer.
+// runScan runs every collector against a target and returns the report.
+//
+// A variable rather than a call written out three times, for the reason
+// storeFor is one: the three handlers that run a scan each decide what to do
+// with what comes back, and those decisions could not be exercised without
+// credentials and a live GitHub. Half of this file's handler code was
+// reachable only from a test that skips itself when there is no token, which
+// is a test that silently stops testing anything.
+var runScan = func(ctx context.Context, client *ghclient.Client, target string, opts scan.Options) (model.Report, error) {
+	return (&scan.Runner{Client: client}).Run(ctx, target, opts)
+}
+
 func Scan(w http.ResponseWriter, r *http.Request) {
 	setHeaders(w)
 	if r.Method != http.MethodGet && r.Method != http.MethodPost {
@@ -311,7 +335,7 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 
 	client, opts, anonymous := session(r)
 	started := time.Now()
-	report, err := (&scan.Runner{Client: client}).Run(ctx, target, opts)
+	report, err := runScan(ctx, client, target, opts)
 	if err != nil {
 		code, msg := explain(err, target, anonymous)
 		fail(w, code, msg)
@@ -319,7 +343,7 @@ func Scan(w http.ResponseWriter, r *http.Request) {
 	}
 
 	addBoundedNotice(&report)
-	if time.Since(started) > deadline-5*time.Second {
+	if scanRanOutOfTime(time.Since(started), deadline) {
 		report.AddWarning("hosted", "the scan used its entire time budget, so later collectors may be incomplete")
 	}
 	// The scan is finished here, so this is where a deployment that keeps
@@ -497,7 +521,7 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	defer cancel()
 
 	started := time.Now()
-	report, err := (&scan.Runner{Client: client}).Run(ctx, target, opts)
+	report, err := runScan(ctx, client, target, opts)
 	if err != nil {
 		code, msg := explain(err, target, anonymous)
 		// Written down for the same reason the refusal above is: with run
