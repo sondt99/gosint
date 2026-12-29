@@ -178,7 +178,13 @@ export interface Identity {
 
 export interface RelationSignal {
   kind: string;
+  /** What was measured. Raw, never the capped number the score used. */
   count: number;
+  /**
+   * How many of count went into score, when a cap holds the score below the
+   * measurement. Absent means all of them did.
+   */
+  scored?: number;
   weight: number;
   score: number;
   detail?: string;

@@ -227,10 +227,11 @@ func TestThreadsFeedTheRanking(t *testing.T) {
 	if s := signal("a-friend", "commented_on_their_thread"); s.Count != 2 {
 		t.Errorf("a-friend's threads commented in = %d, want 2", s.Count)
 	}
-	// Eight threads by one person, capped: someone whose weekly notes thank
-	// the same people must not outrank someone the target writes code with.
-	if s := signal("octocat", "named_target_in_their_thread"); s.Count != relNamedCap || s.Score != float64(relNamedCap)*wNamed {
-		t.Errorf("octocat's naming signal = %+v, want it capped at %d", s, relNamedCap)
+	// Eight threads by one person, the score capped: someone whose weekly
+	// notes thank the same people must not outrank someone the target
+	// writes code with. The count is still eight, which is what was read.
+	if s := signal("octocat", "named_target_in_their_thread"); s.Count != 8 || s.Scored != relNamedCap || s.Score != float64(relNamedCap)*wNamed {
+		t.Errorf("octocat's naming signal = %+v, want 8 counted and %d scored", s, relNamedCap)
 	}
 	// Being named by someone is a lead, not an observed collaboration.
 	if by["octocat"].Prov.Confidence != model.Inferred {

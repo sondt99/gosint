@@ -697,8 +697,18 @@ type CodeMention struct {
 // another account. Every signal keeps its raw Count so a reader can audit the
 // score instead of trusting it.
 type RelationSignal struct {
-	Kind   string  `json:"kind"`
-	Count  int     `json:"count"`
+	Kind  string `json:"kind"`
+	Count int    `json:"count"`
+	// Scored is how many of Count went into Score, when a cap holds the
+	// score below the measurement. Absent means all of them did.
+	//
+	// It exists because the one capped signal was passing its capped number
+	// in as Count, so an account that opened forty threads naming the target
+	// was published as having opened five. Relation's doc promises raw
+	// counts are always preserved, and Weight and Score are published so the
+	// number can be recomputed; a reader doing that arithmetic needs to see
+	// which of the two numbers the score was built from.
+	Scored int     `json:"scored,omitempty"`
 	Weight float64 `json:"weight"`
 	Score  float64 `json:"score"`
 	Detail string  `json:"detail,omitempty"`

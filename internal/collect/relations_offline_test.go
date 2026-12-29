@@ -197,7 +197,18 @@ func relCheckRecords(t *testing.T, target string, report model.Report) {
 		}
 		sum, direct := 0.0, false
 		for _, s := range rel.Signals {
-			if s.Count <= 0 || s.Score != float64(s.Count)*s.Weight {
+			// Scored is how many of Count went into Score, and it is set
+			// only where a cap holds the score below the measurement. The
+			// score multiplies out of that number; Count stays raw, because
+			// model.Relation promises raw counts are always preserved.
+			scored := s.Count
+			if s.Scored > 0 {
+				scored = s.Scored
+				if s.Scored > s.Count {
+					t.Errorf("%s: signal %+v scores more than it counted", rel.Login, s)
+				}
+			}
+			if s.Count <= 0 || s.Score != float64(scored)*s.Weight {
 				t.Errorf("%s: signal %+v does not multiply out", rel.Login, s)
 			}
 			sum += s.Score
@@ -2014,9 +2025,14 @@ func TestRelationsEverySignalAddsUp(t *testing.T) {
 	if !reflect.DeepEqual(friend.SharedRepos, []string{"a-friend/side-project", "acme-corp/platform", "target/app"}) || !reflect.DeepEqual(friend.SharedOrgs, []string{"acme-corp"}) {
 		t.Errorf("a-friend shares %v and %v", friend.SharedRepos, friend.SharedOrgs)
 	}
-	// Seven threads by one person count as five, and naming somebody is a
-	// lead however often it happens.
-	named := relWant(t, report, "octocat", model.Inferred, "named_target_in_their_thread=5")
+	// Seven threads by one person score as five, and naming somebody is a
+	// lead however often it happens. The count stays seven: the cap is there
+	// to stop one loud account dominating a score, never to restate how
+	// often something was measured.
+	named := relWant(t, report, "octocat", model.Inferred, "named_target_in_their_thread=7")
+	if sig := named.Signals[0]; sig.Scored != relNamedCap {
+		t.Errorf("octocat's naming signal = %+v, want %d of %d scored", sig, relNamedCap, sig.Count)
+	}
 	if named.Score != 10 || named.Band != "weak" {
 		t.Errorf("octocat = %+v, want a score of 10", named)
 	}
@@ -2365,4 +2381,101 @@ func TestRelationsCoAuthorWithNoSHAIsNotCollapsed(t *testing.T) {
 	})
 	report := relScan(t, task)
 	relWant(t, report, "a-friend", model.Inferred, "co_author=2")
+}
+
+// TestAReviewWindowShorterThanTheAccountIsRecorded: reviews are read one
+// calendar year at a time for a fixed number of years back. An account older
+// than that window has reviews nobody looked for, and nothing said so, so a
+// long standing reviewer of one person's work, reviewed four years ago and
+// not since, was simply absent from the ranking with no mark against the
+// section. The hundred-a-year cap is already recorded; the window around it
+// was not.
+func TestAReviewWindowShorterThanTheAccountIsRecorded(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		created time.Time
+		years   int
+		want    bool
+	}{
+		{"the account is older than the window", time.Date(2015, 3, 1, 0, 0, 0, 0, time.UTC), 2, true},
+		{"the window reaches past the account's first day", time.Now().UTC().AddDate(0, -2, 0), 2, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			gh.graphql(relReviewField).reply(http.StatusOK, relReviewBody(t, 1,
+				relReview("octocat", "octo-labs/engine", false)))
+			relQuiet(gh)
+
+			opts := DefaultOptions()
+			opts.ReviewYears = tc.years
+			task := NewTask(tokenClient(t, gh), "target", opts)
+			task.SetProfile(model.Profile{Login: "target", CreatedAt: tc.created})
+			report := relScan(t, task)
+
+			got := hasGap(report, "relations", "reviews were read for the last")
+			if got != tc.want {
+				t.Errorf("window recorded = %v, want %v: %v", got, tc.want, warningsOf(report, "relations"))
+			}
+		})
+	}
+}
+
+// TestAnOrganizationIsNotRankedAsSomeoneTheAccountWorksWith: the owners left
+// out of the pull request signal used to be the target's own organization
+// memberships alone. An organization the target is not a member of was not
+// in that list, so one pull request into a large project ranked that project
+// as a person, at the weight of work done with one, in a section about who
+// the account works with. GitHub's own word for the owner's type is already
+// in the report, on the repository contributions.
+func TestAnOrganizationIsNotRankedAsSomeoneTheAccountWorksWith(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(relContributorsPath("big-project/core")).reply(http.StatusOK, `[]`)
+	gh.rest(relContributorsPath("a-friend/side-project")).reply(http.StatusOK, `[]`)
+	relQuiet(gh)
+
+	task := NewTask(tokenClient(t, gh), "target", DefaultOptions())
+	task.AddPRs(
+		model.PullRequest{Repo: "big-project/core", Number: 1},
+		model.PullRequest{Repo: "a-friend/side-project", Number: 2},
+	)
+	// The target is not a member of big-project, so its login is not in the
+	// organization list. The contribution row carries GitHub's word for it.
+	task.AddRepoContribs(
+		model.RepoContribution{Repo: "big-project/core", OwnerType: "Organization", Commits: 1},
+		model.RepoContribution{Repo: "a-friend/side-project", OwnerType: "User", Commits: 1},
+	)
+	report := relScan(t, task)
+
+	for _, rel := range report.Relations {
+		if strings.EqualFold(rel.Login, "big-project") {
+			t.Errorf("an organization is ranked among the people this account works with: %+v", rel)
+		}
+	}
+	if len(report.Relations) != 1 || !strings.EqualFold(report.Relations[0].Login, "a-friend") {
+		t.Errorf("relations = %v, want the person alone", relOrder(report))
+	}
+}
+
+// TestWhichRepositoriesGetTheirStargazersReadIsSettled: the cap on how many
+// repositories have their stargazers read falls on a sorted list, and
+// sort.Slice is not stable. With no tiebreak, an arbitrary one of two
+// equally starred repositories came first, so two scans of the same account
+// read different repositories, found different stargazers, and the
+// comparison of the two reported accounts coming and going that had never
+// moved.
+func TestWhichRepositoriesGetTheirStargazersReadIsSettled(t *testing.T) {
+	task := NewTask(nil, "target", DefaultOptions())
+	task.SetRepos([]model.Repo{
+		{FullName: "target/zulu", Stars: 7, Relation: "owned"},
+		{FullName: "target/alpha", Stars: 7, Relation: "owned"},
+		{FullName: "target/mike", Stars: 7, Relation: "owned"},
+		{FullName: "target/top", Stars: 90, Relation: "owned"},
+	})
+
+	want := []string{"target/top", "target/alpha", "target/mike", "target/zulu"}
+	for i := 0; i < 24; i++ {
+		if got := relOwnedByStars(task); !reflect.DeepEqual(got, want) {
+			t.Fatalf("run %d gave %v, want %v", i, got, want)
+		}
+	}
 }

@@ -317,9 +317,34 @@ func relReviews(ctx context.Context, t *Task, b *relBuilder) {
 	if truncated > 0 {
 		t.Warn("relations", "%d review(s) beyond the first 100 of a year were not read, so the review signal is a floor for heavy reviewers", truncated)
 	}
+	// The window itself. Reviews are read one calendar year at a time for a
+	// fixed number of years back, and an account older than that window has
+	// reviews nobody looked for. Nothing said so, so a long standing
+	// reviewer of one person's work, reviewed years ago and not since, was
+	// simply absent from the ranking with no mark against the section.
+	if oldest := relReviewFloor(t, years); !oldest.IsZero() {
+		t.Warn("relations", "reviews were read for the last %d calendar year(s) only, back to %s, and this account was created before that. Reviews it gave earlier are not in the ranking",
+			years, oldest.Format("2006"))
+	}
 	if counted > 0 {
 		t.Say("relations", "counted %d public review(s) over the last %d year(s)", counted, years)
 	}
+}
+
+// relReviewFloor says the first year the review walk covered, when the
+// account existed before it. A zero time means the walk reached back far
+// enough, or that nothing says when the account was created.
+func relReviewFloor(t *Task, years int) time.Time {
+	prof := t.SnapshotProfile()
+	if prof == nil || prof.CreatedAt.IsZero() {
+		return time.Time{}
+	}
+	created := prof.CreatedAt
+	first := time.Date(time.Now().UTC().Year()-years+1, 1, 1, 0, 0, 0, 0, time.UTC)
+	if !created.Before(first) {
+		return time.Time{}
+	}
+	return first
 }
 
 // relComments counts public threads the target commented on, by who opened

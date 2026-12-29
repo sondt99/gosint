@@ -462,9 +462,26 @@ func (r Relations) Collect(ctx context.Context, t *Task) error {
 	}
 
 	// 5. Pull requests the target opened into an account's own repository.
+	//
+	// The owners to leave out used to be the target's own organization
+	// memberships alone, and the comment said as much: "an owner we already
+	// know to be an organization". An organization the target is not a
+	// member of was not in that list, so a pull request into a large
+	// project's repository ranked that project as a person, at the weight
+	// of work done with one, in a section about who the account works with.
+	// model.RepoContribution carries GitHub's own word for the owner's type
+	// and its doc exists for this distinction, so it is used here too.
 	orgNames := make(map[string]struct{})
 	for _, o := range t.SnapshotOrgs() {
 		orgNames[strings.ToLower(o.Login)] = struct{}{}
+	}
+	for _, rc := range t.SnapshotRepoContribs() {
+		if !strings.EqualFold(rc.OwnerType, "Organization") {
+			continue
+		}
+		if owner, _, ok := strings.Cut(rc.Repo, "/"); ok {
+			orgNames[strings.ToLower(owner)] = struct{}{}
+		}
 	}
 	for _, pr := range t.SnapshotPRs() {
 		owner, _, ok := strings.Cut(pr.Repo, "/")
@@ -693,14 +710,29 @@ func (b *relBuilder) rankAll(top int) ([]model.Relation, int) {
 			Mutual:     a.follows && a.followedB,
 		}
 
+		var addScored func(kind string, count, scored int, weight float64, detail string)
 		addSignal := func(kind string, count int, weight float64, detail string) {
+			addScored(kind, count, count, weight, detail)
+		}
+		// addScored is addSignal for a signal whose score is bounded below
+		// its count. model.Relation's own doc says raw counts are always
+		// preserved, and the one capped signal was passing the capped
+		// number in as the count, so a person who opened forty threads
+		// naming the target was published as having opened five. The cap is
+		// there to stop one loud account dominating a score; it was never
+		// meant to be the measurement.
+		addScored = func(kind string, count, scored int, weight float64, detail string) {
 			if count <= 0 {
 				return
 			}
-			score := float64(count) * weight
-			rel.Signals = append(rel.Signals, model.RelationSignal{
+			score := float64(scored) * weight
+			sig := model.RelationSignal{
 				Kind: kind, Count: count, Weight: weight, Score: score, Detail: detail,
-			})
+			}
+			if scored != count {
+				sig.Scored = scored
+			}
+			rel.Signals = append(rel.Signals, sig)
 			rel.Score += score
 		}
 
@@ -719,7 +751,8 @@ func (b *relBuilder) rankAll(top int) ([]model.Relation, int) {
 		addSignal(sigSharedOrg, a.counts[sigSharedOrg], wSharedOrg, "organizations both accounts publicly belong to")
 		addSignal(sigReviewed, a.counts[sigReviewed], wReviewed, "pull requests by this account that the target reviewed")
 		addSignal(sigCommented, a.counts[sigCommented], wCommented, "public threads opened by this account that the target commented on")
-		addSignal(sigNamedBy, min(a.counts[sigNamedBy], relNamedCap), wNamed, "public threads opened by this account that name the target")
+		addScored(sigNamedBy, a.counts[sigNamedBy], min(a.counts[sigNamedBy], relNamedCap), wNamed,
+			fmt.Sprintf("public threads opened by this account that name the target, of which at most %d count towards the score", relNamedCap))
 		addSignal(sigStargazer, a.counts[sigStargazer], wStargazer, "repositories of the target this account starred")
 		addSignal(sigTargetStarred, a.counts[sigTargetStarred], wStargazer, "repositories of this account the target starred")
 
@@ -852,7 +885,18 @@ func relOwnedByStars(t *Task) []string {
 		}
 		list = append(list, rs{r.FullName, r.Stars})
 	}
-	sort.Slice(list, func(i, j int) bool { return list[i].stars > list[j].stars })
+	// The name settles a tie, as it does everywhere else in this file. Sort
+	// order decides which repositories the cap lets through, and without a
+	// tiebreak sort.Slice put an arbitrary one of two equally starred
+	// repositories first. Two scans of the same account then read different
+	// repositories, found different stargazers, and the comparison of the
+	// two reported accounts coming and going that had never moved.
+	sort.Slice(list, func(i, j int) bool {
+		if list[i].stars != list[j].stars {
+			return list[i].stars > list[j].stars
+		}
+		return list[i].name < list[j].name
+	})
 	out := make([]string, 0, len(list))
 	for _, v := range list {
 		if v.stars == 0 {
