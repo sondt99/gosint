@@ -1473,3 +1473,26 @@ func TestForkCoAuthorTrailersOnlyWhereTheAnswerCarriesTheBody(t *testing.T) {
 		t.Errorf("nothing says the trailers were not read: %v", report.Warnings)
 	}
 }
+
+// TestAComparisonLinkPointsAtTheComparison. The link is built here rather
+// than read back from an answer, on the stated ground that it cannot point
+// anywhere else. A branch name may hold a # or a %, both legal in a git ref,
+// and either made it point somewhere other than the comparison the row
+// claims: a # cuts the address short at a fragment, a % starts an escape.
+// The sibling that builds a ref path has always escaped them.
+func TestAComparisonLinkPointsAtTheComparison(t *testing.T) {
+	for _, c := range []struct{ parentDefault, branch, wantIn string }{
+		{"main", "fix/#42-crash", "fix/%2342-crash"},
+		{"main", "100%-coverage", "100%25-coverage"},
+		{"release#1", "topic", "release%231"},
+		{"main", "feature/nested/deep", "feature/nested/deep"},
+	} {
+		got := forkCompareURL("parent/repo", c.parentDefault, "owner", c.branch)
+		if !strings.Contains(got, c.wantIn) {
+			t.Errorf("compare(%q, %q) = %q, want it to carry %q", c.parentDefault, c.branch, got, c.wantIn)
+		}
+		if strings.Contains(got, "#") {
+			t.Errorf("compare(%q, %q) = %q: a fragment cuts the address short", c.parentDefault, c.branch, got)
+		}
+	}
+}

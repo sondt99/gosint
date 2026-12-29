@@ -1013,3 +1013,35 @@ func TestCommitSampleAlwaysReadsThreePages(t *testing.T) {
 		t.Errorf("commits = %d, want 300", n)
 	}
 }
+
+// nullAuthorPage is a commit search answer with one row GitHub returned
+// without an author, which is the case the guard did not cover.
+func nullAuthorPage(t testing.TB, total int, h commitHit) string {
+	row := h.fixture()
+	row["author"] = nil
+	return toJSON(t, map[string]any{"total_count": total, "incomplete_results": false, "items": []any{row}})
+}
+
+// TestAnUnattributedRowIsNotResolvedInFavourOfAttribution. The guard on the
+// search sample exists because the author qualifier is not fully trusted: a
+// row naming a different account is dropped. A row GitHub returned with no
+// author at all is not evidence that the author is this account either, and
+// it used to fall through the guard and be recorded as the target's, with
+// verified provenance.
+func TestAnUnattributedRowIsNotResolvedInFavourOfAttribution(t *testing.T) {
+	gh := newFakeGitHub(t)
+	gh.rest(commitSearchPath).reply(http.StatusOK, nullAuthorPage(t, 1,
+		commitHit{SHA: "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0", Repo: "someone/app", Date: "2026-10-01T00:00:00Z"}))
+
+	task := NewTask(tokenClient(t, gh), "target", sampleOptions())
+	if err := runCollector(task, Commits{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	for _, c := range report.Commits {
+		if c.SHA == "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0" {
+			t.Errorf("a row GitHub attributed to nobody was recorded as this account's: %+v", c)
+		}
+	}
+}

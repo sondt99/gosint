@@ -828,7 +828,12 @@ func forkRefPath(ref string) string {
 // themselves. It is built and not read back from an answer: GitHub writes the
 // same address, and this one cannot point anywhere else.
 func forkCompareURL(parent, parentDefault, owner, branch string) string {
-	return "https://github.com/" + parent + "/compare/" + parentDefault + "..." + owner + ":" + branch
+	// Escaped the way forkRefPath escapes, and for the reason the comment
+	// above claims rather than assumes: a branch name may hold a # or a %,
+	// both legal in a git ref, and either turns this into an address
+	// pointing somewhere other than the comparison the row claims.
+	return "https://github.com/" + parent + "/compare/" + forkRefPath(parentDefault) +
+		"..." + owner + ":" + forkRefPath(branch)
 }
 
 // forkCommitURL is the commit's own page on the fork that holds it, built for

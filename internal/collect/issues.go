@@ -311,6 +311,13 @@ func (i Issues) report(t *Task, q issueQuestion, a issueAnswer, label string) {
 	// everywhere. Both the rows and the count are then a floor, and the
 	// count may not be called exact.
 	exact, note := ". The total is exact", "in public repositories. Exact total, from GitHub's search"
+	if a.foreign > 0 {
+		// Rows observed in the pages that were read, subtracted from
+		// GitHub's count of all rows that exist. The subtraction is
+		// disclosed below; calling what comes out of it exact was not.
+		exact = ". The total has the rows that were not what was asked for taken off it, counted only in the pages that were read"
+		note = "in public repositories, from GitHub's search, less the rows that were not what was asked for. Those were counted only in the pages that were read, so this is not GitHub's own total"
+	}
 	if a.incomplete {
 		t.Warn(i.Name(), "GitHub flagged the search for the %s as incomplete, so some may be missing from the list and from the total", q.what)
 		exact, note = "", "in public repositories. At least this many: GitHub flagged the search as incomplete"

@@ -307,3 +307,20 @@ func TestEmailsOwnPrivacyAddressWithoutAProfile(t *testing.T) {
 		}
 	}
 }
+
+// TestThePivotNoteDoesNotClaimAComparisonNobodyMade. With no profile in the
+// report the target's own account id is unknown, and the note said the two
+// ids differ anyway. Nothing can differ from a number nobody read.
+func TestThePivotNoteDoesNotClaimAComparisonNobodyMade(t *testing.T) {
+	withProfile := emailPivotNote(42, 7)
+	if !strings.Contains(withProfile, "not the target's account id of 7") {
+		t.Errorf("with both ids known the note should name them: %q", withProfile)
+	}
+	none := emailPivotNote(42, 0)
+	if strings.Contains(none, "which is not the target's account id") {
+		t.Errorf("the note claims a comparison that was not made: %q", none)
+	}
+	if !strings.Contains(none, "read no profile") || !strings.Contains(none, "only if the target's id is not 42") {
+		t.Errorf("the note does not say what was left unread: %q", none)
+	}
+}

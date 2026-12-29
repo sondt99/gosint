@@ -573,6 +573,8 @@ func (w Web) stories(ctx context.Context, t *Task) {
 		kept      []model.WebMention
 		seen      = make(map[string]bool)
 		malformed int
+		// undated counts stories whose date could be read in neither form.
+		undated int
 	)
 	for _, raw := range res.Hits {
 		var h webHit
@@ -589,7 +591,14 @@ func (w Web) stories(ctx context.Context, t *Task) {
 		}
 		seen[h.ObjectID] = true
 		at, err := time.Parse(time.RFC3339, h.CreatedAt)
-		if err != nil && h.CreatedAtI > 0 {
+		if err != nil {
+			if h.CreatedAtI <= 0 {
+				// Neither form of the date could be read. A zero time
+				// sorts to the top as the newest thing on the list, which
+				// is the opposite of what is known about it.
+				undated++
+				continue
+			}
 			at = time.Unix(h.CreatedAtI, 0)
 		}
 		m := model.WebMention{
@@ -613,6 +622,9 @@ func (w Web) stories(ctx context.Context, t *Task) {
 	sort.SliceStable(kept, func(i, j int) bool { return kept[i].CreatedAt.After(kept[j].CreatedAt) })
 	if len(kept) > 0 {
 		t.SetWebMentions(kept)
+	}
+	if undated > 0 {
+		t.Warn(w.Name(), "%d Hacker News story/stories came back with no date that could be read, in either form the search sends, so they are not listed: with no date a story sorts as the newest thing here, which is the opposite of what is known about it", undated)
 	}
 
 	if res.NbHits > len(res.Hits) {

@@ -178,7 +178,11 @@ func (c Commits) sampleBySearch(ctx context.Context, t *Task, alongsideWalk bool
 				continue
 			}
 			// Defensive: the qualifier should only return this account.
-			if it.Author != nil && !strings.EqualFold(it.Author.Login, login) {
+			// A row GitHub returned with no author at all is not evidence
+			// that the author is this account either, and the guard exists
+			// because the qualifier is not fully trusted. Resolving the
+			// unattributed case in favour of attribution would undo it.
+			if it.Author == nil || !strings.EqualFold(it.Author.Login, login) {
 				foreign++
 				continue
 			}

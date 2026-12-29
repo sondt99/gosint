@@ -268,8 +268,7 @@ func (e Emails) pivot(ctx context.Context, t *Task, prof *model.Profile, emails 
 			UserID: em.UserID,
 			Pivot:  "noreply-id",
 			Via:    em.Address,
-			Prov: Prov(emailSourceNoReply, model.Inferred,
-				"commits in this corpus carry account id "+strconv.FormatInt(em.UserID, 10)+", which is not the target's account id"),
+			Prov:   Prov(emailSourceNoReply, model.Inferred, emailPivotNote(em.UserID, targetID)),
 		})
 	}
 
@@ -364,4 +363,17 @@ func emailHasKind(kinds []string, k string) bool {
 		}
 	}
 	return false
+}
+
+// emailPivotNote says what was actually compared. With no profile in the
+// report the target's own id is unknown, and the note used to claim the two
+// had been compared anyway: a renamed target's own privacy address was then
+// published as an alternate identity of itself, under a sentence saying the
+// ids differ. Nothing can differ from a number nobody read.
+func emailPivotNote(id, targetID int64) string {
+	carries := "commits in this corpus carry account id " + strconv.FormatInt(id, 10)
+	if targetID == 0 {
+		return carries + ". This scan read no profile, so that id was not compared with the target's own: the address names a different account only if the target's id is not " + strconv.FormatInt(id, 10)
+	}
+	return carries + ", which is not the target's account id of " + strconv.FormatInt(targetID, 10)
 }

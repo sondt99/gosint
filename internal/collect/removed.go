@@ -473,6 +473,15 @@ const (
 func (r Removed) knownPublic(t *Task) map[string]removedRepoState {
 	known := make(map[string]removedRepoState)
 	for _, repo := range t.SnapshotRepos() {
+		// Read, not assumed. Every repository collected in this scan came
+		// through the door that refuses private ones, but Restore assigns
+		// a saved report straight into the task without passing it, so a
+		// resumed scan from an older report could seed a private
+		// repository as public and skip the check meant to run before
+		// anything in it is read.
+		if repo.Private {
+			continue
+		}
 		known[strings.ToLower(repo.FullName)] = removedRepoPublic
 	}
 	return known
