@@ -1154,13 +1154,17 @@ function mountDossier(report: Report): void {
          failed at. On the paper, because it is the scan talking and not the
          furniture, and because the calendar below is drawn in the page's own
          ink and would not survive being laid on the band. -->
-    <div class="gutter mx-auto w-full max-w-[100rem] pt-6">
-      <!-- The same measure as a paragraph inside the report, which is as
-           wide as text on this page is ever set. Across a desktop window it
-           would otherwise run the whole 1400px as one line. -->
-      <div id="ran-out" class="max-w-[64rem]" hidden></div>
-      ${state.stored ? `<section id="earlier" class="mt-7 max-w-[54rem]" aria-labelledby="earlier-title" hidden></section>` : ""}
-      <p id="dl-error" class="mt-3 hidden text-sm text-alert" role="alert"></p>
+    <!-- The same measure as a paragraph inside the report, which is what
+         these are: notices about the report under them. They used to say so
+         with a 64rem of their own, which was that measure when a paragraph
+         in the report had one too. Now that a paragraph is as wide as the
+         register it sits in, the way to go on meaning it is to stand in the
+         register's own column, which is what this grid is: the same two
+         columns the report has, with the margin index's width left empty. -->
+    <div class="gutter mx-auto grid w-full max-w-[100rem] gap-x-10 pt-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
+      <div id="ran-out" class="lg:col-start-2" hidden></div>
+      ${state.stored ? `<section id="earlier" class="mt-7 lg:col-start-2" aria-labelledby="earlier-title" hidden></section>` : ""}
+      <p id="dl-error" class="mt-3 hidden text-sm text-alert lg:col-start-2" role="alert"></p>
     </div>
 
     <details id="index" class="index band gutter sticky top-0 z-20 border-b border-rule lg:hidden">
@@ -1215,6 +1219,44 @@ function mountDossier(report: Report): void {
 }
 
 /** Swaps the pane only, so keyboard focus and scroll position survive. */
+/**
+ * Makes a box that scrolls sideways reachable without a mouse.
+ *
+ * A table wider than the page scrolls inside its own box so that the page
+ * does not, which is the right way round, but a box that cannot take focus
+ * cannot be scrolled from a keyboard at all: every column past its right
+ * edge was unreachable, and on the commits table at tablet width that is
+ * most of them.
+ *
+ * Only a box that actually overflows is given a tab stop, so a table that
+ * fits adds nothing to the tab order, and whether one overflows depends on
+ * the window, which is why this runs again when the window changes. The
+ * group is named after the heading it sits under, because a tab stop that
+ * announces nothing is barely better than no tab stop.
+ */
+function wireScrollBoxes(root: ParentNode): void {
+  for (const box of root.querySelectorAll<HTMLElement>(".overflow-x-auto")) {
+    if (box.scrollWidth <= box.clientWidth + 1) {
+      box.removeAttribute("tabindex");
+      box.removeAttribute("role");
+      box.removeAttribute("aria-label");
+      continue;
+    }
+    const named = box.closest("section, figure, [data-cal-panel]");
+    const heading = named?.querySelector("h2, h3, figcaption .display");
+    const name = (heading?.textContent ?? byId("pane-title")?.textContent ?? "").replace(/\s+/g, " ").trim();
+    box.tabIndex = 0;
+    box.setAttribute("role", "group");
+    box.setAttribute("aria-label", `${name || "These records"}: wider than the page, scroll it sideways`);
+  }
+}
+
+/** Re-reads the pane's scrolling boxes, after a render or a resize. */
+function refreshScrollBoxes(): void {
+  const pane = byId("pane");
+  if (pane) wireScrollBoxes(pane);
+}
+
 function showSection(key: string, moveFocus: boolean): void {
   const report = state.report;
   const pane = byId("pane");
@@ -1257,6 +1299,8 @@ function showSection(key: string, moveFocus: boolean): void {
     "beforeend",
     `<p id="no-match" class="mark mark-blocked mt-2 hidden py-0.5 text-[0.9375rem] text-ink-soft">No row in this section matches that filter.</p>`,
   );
+
+  refreshScrollBoxes();
 
   for (const button of document.querySelectorAll<HTMLButtonElement>("[data-section]")) {
     button.setAttribute("aria-current", String(button.dataset["section"] === key));
@@ -1474,6 +1518,7 @@ function mountHistory(read: RepoHistory): void {
   </div>`;
 
   wireTopBar();
+  refreshScrollBoxes();
   byId("restart")?.addEventListener("click", newScan);
   byId("restart-top")?.addEventListener("click", newScan);
   byId("dl-history")?.addEventListener("click", () => downloadHistoryJson(read));
@@ -1858,7 +1903,19 @@ narrow.addEventListener("change", () => {
   // The same records are set differently at phone width, so the pane on
   // screen is drawn again rather than left in the other shape.
   if (state.report) showSection(state.section, false);
-  else if (state.history) pane.innerHTML = renderRepoHistory(state.history, layout());
+  else if (state.history) {
+    pane.innerHTML = renderRepoHistory(state.history, layout());
+    refreshScrollBoxes();
+  }
+});
+
+// A table starts and stops overflowing at any width, not only at the one
+// breakpoint the layout turns on, so the tab stops are read again whenever
+// the window settles.
+let scrollBoxTimer = 0;
+window.addEventListener("resize", () => {
+  window.clearTimeout(scrollBoxTimer);
+  scrollBoxTimer = window.setTimeout(refreshScrollBoxes, 150);
 });
 
 /**
