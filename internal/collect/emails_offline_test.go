@@ -324,3 +324,76 @@ func TestThePivotNoteDoesNotClaimAComparisonNobodyMade(t *testing.T) {
 		t.Errorf("the note does not say what was left unread: %q", none)
 	}
 }
+
+// TestADisplayNameCannotRewriteTheSearchItGoesInto: the name pivot writes the
+// account's own display name into a GitHub search query, between quotes. The
+// display name is the one field on this path the subject of the scan controls
+// outright, and a quote in it closes the phrase, so everything after is read
+// by GitHub as qualifiers and run on the scanning token. An account could
+// make this collector ask GitHub questions of its choosing and have the
+// answers published into its own report.
+//
+// codesearch.go closed exactly this hole for addresses and wrote down why.
+// The addresses the pivot searches never passed that guard either, and the
+// Emails collector rebuilds its set from the commits and the key UIDs in a
+// report, neither of which the hosted cleaner looks at.
+func TestADisplayNameCannotRewriteTheSearchItGoesInto(t *testing.T) {
+	for _, name := range []string{
+		`A" user:someone-else`,
+		`Target" in:login NOT "`,
+		"Target\nuser:someone-else",
+		`Target (org:acme)`,
+		`Target <script>`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			gh := newFakeGitHub(t)
+			var asked []string
+			gh.rest(userSearchPath).replyFunc(func(r fakeRequest) fakeReply {
+				asked = append(asked, r.param("q"))
+				return fakeReply{Status: http.StatusOK, Body: userHits(t)}
+			})
+			opts := DefaultOptions()
+			opts.Pivot = true
+			task := NewTask(tokenClient(t, gh), "target", opts)
+			task.SetProfile(model.Profile{Login: "target", ID: 1001, Name: name})
+			if err := runCollector(task, Emails{}); err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+			for _, q := range asked {
+				if strings.Contains(q, "in:fullname") {
+					t.Errorf("a display name the account controls was written into a query: %q", q)
+				}
+			}
+		})
+	}
+}
+
+// TestNoCounterForAPivotThatNeverRan: "Alternate identities: 0" reads as this
+// account having no other accounts, which is the one line in a report that
+// sounds like exoneration. The hosted deployment turns the pivot off for
+// every scan it runs, so every hosted report carried that zero as a
+// measurement beside a gap saying the search was never part of the scan.
+//
+// The rule is the one unlinked.go and codesearch.go each state for
+// themselves, in those words: no counter for a read that never happened.
+func TestNoCounterForAPivotThatNeverRan(t *testing.T) {
+	gh := newFakeGitHub(t)
+	opts := DefaultOptions()
+	opts.Pivot = false
+	task := NewTask(tokenClient(t, gh), "target", opts)
+	emailCorpus(task)
+	if err := runCollector(task, Emails{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+	if _, ok := statOf(report, "Alternate identities"); ok {
+		t.Error("a count of other accounts was published by a scan that never looked for any")
+	}
+	if !hasGap(report, "emails", "other accounts were not looked for") {
+		t.Errorf("the search was skipped without a gap: %v", report.Warnings)
+	}
+	// The addresses themselves were read, so that counter stands.
+	if _, ok := statOf(report, "Email addresses"); !ok {
+		t.Error("the addresses were read and not counted")
+	}
+}

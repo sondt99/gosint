@@ -798,8 +798,8 @@ func TestPackagesAsksNobodyWhenToldNotTo(t *testing.T) {
 		t.Errorf("%d request(s) left for outside services in a scan told not to ask them", out.total())
 	}
 	report := task.Report()
-	if !hasWithheld(report, "packages", "what the account publishes to package registries was not looked up") {
-		t.Errorf("leaving the section undone is not recorded: %v", report.Warnings)
+	if !hasGap(report, "packages", "what the account publishes to package registries was not looked up") {
+		t.Errorf("leaving the section undone is not recorded as a gap: %v", report.Warnings)
 	}
 	if len(report.Packages) != 0 || len(report.Presence) != 0 || len(report.Stats) != 0 {
 		t.Errorf("a scan that asked nobody reports %v, %v and %v", report.Packages, report.Presence, report.Stats)

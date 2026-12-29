@@ -354,8 +354,12 @@ func TestElsewhereAsksNobodyWhenToldNotTo(t *testing.T) {
 		t.Errorf("%d request(s) left for outside services in a scan told not to ask them", out.total())
 	}
 	report := task.Report()
-	if !hasWithheld(report, "elsewhere", "whether the account exists on other services was not looked up") {
-		t.Errorf("leaving the section undone is not recorded: %v", report.Warnings)
+	// A gap and not a withholding: nothing was found and kept back, the
+	// question was never asked. An empty section here has to count toward
+	// what could not be read, or the gap count says nought while two whole
+	// sections stand empty.
+	if !hasGap(report, "elsewhere", "whether the account exists on other services was not looked up") {
+		t.Errorf("leaving the section undone is not recorded as a gap: %v", report.Warnings)
 	}
 	if len(report.Presence) != 0 || len(report.Stats) != 0 {
 		t.Errorf("a scan that asked nobody reports rows %v and counters %v", report.Presence, report.Stats)
@@ -1105,8 +1109,21 @@ func TestGravatarAddresses(t *testing.T) {
 		{Address: "@example.com"},
 		published("Mine@Example.com"),
 	})
-	if want := "mine@example.com used@example.com"; strings.Join(got, " ") != want {
-		t.Errorf("addresses = %v, want %s", got, want)
+	var names []string
+	for _, c := range got {
+		names = append(names, c.address)
+	}
+	if want := "mine@example.com used@example.com"; strings.Join(names, " ") != want {
+		t.Errorf("addresses = %v, want %s", names, want)
+	}
+	// How firmly the report holds each address rides along with it. It used
+	// to decide the order of the lookups and then be dropped, so a profile
+	// found through an address nobody stated came back marked verified.
+	if !got[0].published {
+		t.Error("an address the account states is its own lost that on the way to the lookup")
+	}
+	if got[1].published {
+		t.Error("an address read from commit metadata is carried as one the account stated")
 	}
 }
 
@@ -1274,5 +1291,66 @@ func TestKeybaseUnmeasuredProofSaysSo(t *testing.T) {
 	}
 	if !hasNote(report, "elsewhere", "1 Keybase proof(s) are of a type this tool has never measured") {
 		t.Errorf("the report does not say so once: %v", report.Warnings)
+	}
+}
+
+// TestAProfileReachedThroughALeadIsNotPublishedAsAFact: the Gravatar lookup
+// is a chain. Somebody committed under this address, so the address is the
+// account's; Gravatar serves a profile for its hash, so the profile is the
+// account's; the profile lists a verified Mastodon account, so that account
+// is the account's.
+//
+// emailProv marks an address seen only in commit metadata as inferred, in
+// those words, because commit metadata is self asserted. The lookup read that
+// field, used it to order the requests, and then dropped it, so every row at
+// the end of the chain said verified. The report called the first link a lead
+// and the last one a fact, about a named account on another service.
+//
+// crates.io, in this same file, does the opposite and says why: with one link
+// missing it drops to inferred and the note explains which link.
+func TestAProfileReachedThroughALeadIsNotPublishedAsAFact(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		email model.Email
+		want  model.Confidence
+	}{
+		{
+			// Read from a commit and nowhere else: a lead.
+			name:  "an address only commits carry",
+			email: model.Email{Address: "jane@personal.example", Count: 3, Prov: model.Provenance{Confidence: model.Inferred}},
+			want:  model.Inferred,
+		},
+		{
+			// The account states it on its own profile.
+			name:  "an address the account states",
+			email: ewOwnAddress("jane@personal.example"),
+			want:  model.Verified,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out := newFakeOutside(t)
+			ewNobody(out)
+			out.on(ewGravatarHost, "/"+ewHash("jane@personal.example")+".json").reply(http.StatusOK,
+				ewGravatarProfile(t, "jane-grav", ewGravatarAccount("mastodon", "jane", true, false)))
+			task := ewTask(out, tc.email)
+			if err := runCollector(task, Elsewhere{}); err != nil {
+				t.Fatalf("Collect: %v", err)
+			}
+
+			found := 0
+			for _, p := range task.Report().Presence {
+				if p.Via != "gravatar" && p.Platform != "gravatar" {
+					continue
+				}
+				found++
+				if p.Prov.Confidence != tc.want {
+					t.Errorf("%s/%s is %q, want %q: it is held no more firmly than the address it was reached through",
+						p.Platform, p.Handle, p.Prov.Confidence, tc.want)
+				}
+			}
+			if found < 2 {
+				t.Fatalf("the profile and the account it lists were not both published: %+v", task.Report().Presence)
+			}
+		})
 	}
 }

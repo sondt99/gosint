@@ -70,8 +70,8 @@ func TestOutsideOffRecordsWhatWasLeftUndone(t *testing.T) {
 	if !task.outsideOff("packages", "what the account publishes") {
 		t.Fatal("outside services are asked in a scan told not to")
 	}
-	if !hasWithheld(task.Report(), "packages", "what the account publishes was not looked up") {
-		t.Errorf("leaving it out is not recorded: %+v", task.Report().Warnings)
+	if !hasGap(task.Report(), "packages", "what the account publishes was not looked up") {
+		t.Errorf("leaving it out is not recorded as a gap: %+v", task.Report().Warnings)
 	}
 	// Turning it off is the caller's choice and survives the anonymous plan.
 	if opts.Anonymous().External {

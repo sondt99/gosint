@@ -139,10 +139,23 @@ func (e Emails) Collect(ctx context.Context, t *Task) error {
 		identities = e.pivot(ctx, t, prof, merged)
 	}
 
-	t.AddStats(
-		model.Stat{Label: "Email addresses", Value: len(merged), Note: "distinct, merged across profile, GPG keys and commits"},
-		model.Stat{Label: "Alternate identities", Value: identities, Note: "candidate accounts reached by pivoting"},
-	)
+	stats := []model.Stat{
+		{Label: "Email addresses", Value: len(merged), Note: "distinct, merged across profile, GPG keys and commits"},
+	}
+	// No counter for a search that never ran. A zero here reads as "this
+	// account has no other accounts", which is the one sentence in the report
+	// that sounds like exoneration, and the hosted deployment turns the pivot
+	// off for every scan it runs, so every hosted report carried it. The gap
+	// above says the search was not part of the scan; a measured zero beside
+	// it says the opposite, and the counter is the half a reader quotes.
+	//
+	// The rule is the one unlinked.go and codesearch.go both state for
+	// themselves, in those words: no counter for a read that never happened.
+	if t.Opts.Pivot {
+		stats = append(stats, model.Stat{Label: "Alternate identities", Value: identities,
+			Note: "candidate accounts reached by pivoting"})
+	}
+	t.AddStats(stats...)
 	return nil
 }
 
@@ -188,6 +201,14 @@ func (e Emails) pivot(ctx context.Context, t *Task, prof *model.Profile, emails 
 			// never matches anything anyway.
 			continue
 		}
+		// The address goes into a search query whole. A report can arrive
+		// from outside this process, and the Emails collector rebuilds its
+		// set from the commits and the key UIDs in it, neither of which the
+		// hosted cleaner looks at. The same guard, for the same reason, as
+		// the one codesearch.go and the co-author trailers pass.
+		if !plainAddress.MatchString(em.Address) {
+			continue
+		}
 		if !spend() {
 			break
 		}
@@ -217,8 +238,11 @@ func (e Emails) pivot(ctx context.Context, t *Task, prof *model.Profile, emails 
 
 	// Name pivot. A shared display name is a lead, never an identification,
 	// so these are Inferred no matter how distinctive the name looks.
-	if prof != nil && strings.TrimSpace(prof.Name) != "" && spend() {
-		name := strings.TrimSpace(prof.Name)
+	name := ""
+	if prof != nil {
+		name = strings.TrimSpace(prof.Name)
+	}
+	if name != "" && searchableName(name) && spend() {
 		res, err := emailSearchUsers(ctx, t, `"`+name+`" in:fullname`)
 		if err != nil {
 			t.Warn(e.Name(), "name pivot failed (%v), so same name accounts were not checked", err)
@@ -229,11 +253,16 @@ func (e Emails) pivot(ctx context.Context, t *Task, prof *model.Profile, emails 
 				}
 				record(model.Identity{
 					Login:     it.Login,
-					Name:      name,
 					AvatarURL: it.AvatarURL,
 					Pivot:     "name",
-					Via:       name,
-					Prov:      Prov(emailSourceSearch, model.Inferred, "shares the target's display name, which is a collision and not an identification"),
+					// Via is the name that was searched for. Name is the
+					// name of the account on the row, and this search never
+					// asks for it: the answer carries a login, an id and an
+					// avatar and nothing else. Filling it in with the
+					// target's name stated, of a named third party, what
+					// their name is, on no reading at all.
+					Via:  name,
+					Prov: Prov(emailSourceSearch, model.Inferred, "GitHub's user search answered this account for the target's display name in:fullname. The name on this account was not read, so whether it matches exactly is not known here: a shared name is a collision and not an identification"),
 				})
 			}
 		}
@@ -298,6 +327,34 @@ func emailResolveUserID(ctx context.Context, t *Task, id int64) (string, string)
 		return "", ""
 	}
 	return u.Login, u.Name
+}
+
+// searchableName holds a display name to a shape before it is written into a
+// search query between quotes.
+//
+// The name is whatever the account typed into its own profile, so it is the
+// one field on this path the subject of the scan controls outright. A name
+// carrying a double quote closes the quote here and the rest of it is read by
+// GitHub as qualifiers, run on the scanning token: an account could make this
+// collector ask GitHub questions of its choosing and publish the answers into
+// its own report. The same hole codesearch.go closed for addresses.
+//
+// A name is not an address, so there is no narrow grammar to hold it to.
+// What is refused is what can change the query: the quote that would close
+// the phrase, and the characters GitHub reads as structure. A name made only
+// of those is not searched for.
+func searchableName(name string) bool {
+	if strings.ContainsAny(name, "\"\\:()<>") {
+		return false
+	}
+	for _, r := range name {
+		// A control character cannot be part of a name anybody typed, and a
+		// newline would split the query outright.
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return true
 }
 
 // emailIsTarget reports whether a search hit is the target themselves.

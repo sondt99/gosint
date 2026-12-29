@@ -822,7 +822,14 @@ func (t *Task) outsideOff(collector, what string) bool {
 	if t.Opts.External {
 		return false
 	}
-	t.Withheld(collector, "%s was not looked up: this scan was told not to ask services other than GitHub", what)
+	// A gap, not a withholding. Withheld means something was found and kept
+	// out, and it is filed under a heading that says the section is as
+	// complete as it is meant to be. Nothing was found here, because nothing
+	// was asked: two whole sections come back empty, and the gap count said
+	// nought while the only notice said the sections were complete. KindGap
+	// covers this case in as many words: the scan fell short of what it set
+	// out to do, or was asked to leave part of it out.
+	t.Warn(collector, "%s was not looked up: this scan was told not to ask services other than GitHub, so an empty section here is not evidence that there is nothing to find", what)
 	return true
 }
 

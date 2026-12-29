@@ -789,7 +789,14 @@ func (e Elsewhere) gravatar(ctx context.Context, t *Task) (elsewhereAnswer, erro
 		ans.asked = fmt.Sprintf("%d address(es), by hash", asked)
 		return ans, err
 	}
-	for i, address := range addresses {
+	for i, cand := range addresses {
+		address := cand.address
+		// Everything found through this address is held no more firmly than
+		// the address itself. See gravatarCandidate.
+		conf, chain := model.Verified, "an address this account states is its own"
+		if !cand.published {
+			conf, chain = model.Inferred, "an address the report attributes to this account as a lead rather than a statement: it was read from commit metadata or a key, which is self asserted, so everything reached through it is a lead too"
+		}
 		sum := sha256.Sum256([]byte(address))
 		var res gravatarProfile
 		err := t.Outside.GetJSON(ctx, "https://gravatar.com/"+hex.EncodeToString(sum[:])+".json", &res)
@@ -828,8 +835,8 @@ func (e Elsewhere) gravatar(ctx context.Context, t *Task) (elsewhereAnswer, erro
 				accounts = append(accounts, model.Presence{
 					Platform: platform, Handle: handle, URL: elsewhereWebURL(a.URL),
 					Basis: model.BasisAddress, Via: "gravatar",
-					Prov: Prov(elsewhereGravatarSource, model.Verified,
-						"listed as a verified account on the Gravatar profile "+entry.Username+", which is registered to an address of this account. Gravatar checked that the profile's owner controls it, this tool did not"),
+					Prov: Prov(elsewhereGravatarSource, conf,
+						"listed as a verified account on the Gravatar profile "+entry.Username+", which is registered to "+chain+". Gravatar checked that the profile's owner controls it, this tool did not"),
 				})
 			}
 			ans.rows = append(ans.rows, model.Presence{
@@ -837,8 +844,8 @@ func (e Elsewhere) gravatar(ctx context.Context, t *Task) (elsewhereAnswer, erro
 				Name:   strings.TrimSpace(entry.DisplayName),
 				Detail: elsewhereJoin("registered to "+address, corroborated, elsewhereLabel("location", elsewhereClip(entry.Location, 80))),
 				Basis:  model.BasisAddress,
-				Prov: Prov(elsewhereGravatarSource, model.Verified,
-					"Gravatar serves this profile for the hash of an address the report attributes to the account"),
+				Prov: Prov(elsewhereGravatarSource, conf,
+					"Gravatar serves this profile for the hash of "+chain),
 			})
 			ans.rows = append(ans.rows, accounts...)
 		}
@@ -857,12 +864,24 @@ func (e Elsewhere) gravatar(ctx context.Context, t *Task) (elsewhereAnswer, erro
 // never enter that list. What is left out here is what cannot have a profile
 // of the account's own: GitHub's privacy addresses, no-reply addresses that
 // many people commit under, and the name of a machine.
-func gravatarAddresses(emails []model.Email) []string {
-	type candidate struct {
-		address   string
-		published bool
-	}
-	var picked []candidate
+// gravatarCandidate is one address to look up, and how firmly the report
+// holds that it is the account's.
+//
+// published carries that second half all the way to the rows. It used to
+// decide only the order of the lookups and was then thrown away, so a profile
+// found through an address seen in commit metadata and nowhere else, which
+// emailProv marks inferred because commit metadata is self asserted, produced
+// rows saying verified. The chain was: somebody committed under this address,
+// so the address is the account's, so the Gravatar profile is the account's,
+// so the Mastodon account listed on it is the account's. The report called
+// the first link a lead and the last one a fact.
+type gravatarCandidate struct {
+	address   string
+	published bool
+}
+
+func gravatarAddresses(emails []model.Email) []gravatarCandidate {
+	var picked []gravatarCandidate
 	seen := make(map[string]bool)
 	for _, em := range emails {
 		address := emailNormalise(em.Address)
@@ -870,16 +889,12 @@ func gravatarAddresses(emails []model.Email) []string {
 			continue
 		}
 		seen[address] = true
-		picked = append(picked, candidate{address, em.Prov.Confidence == model.Verified})
+		picked = append(picked, gravatarCandidate{address, em.Prov.Confidence == model.Verified})
 	}
 	// Stable, so the order the report holds them in, most used first,
 	// decides among equals.
 	sort.SliceStable(picked, func(i, j int) bool { return picked[i].published && !picked[j].published })
-	out := make([]string, 0, len(picked))
-	for _, c := range picked {
-		out = append(out, c.address)
-	}
-	return out
+	return picked
 }
 
 // gravatarCouldHold reports whether an address could be one a person

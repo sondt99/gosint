@@ -736,7 +736,7 @@ func TestWebTurnedOffAsksNothing(t *testing.T) {
 	if out.total() != 0 {
 		t.Errorf("%d request(s) were made by a scan told to ask nobody but GitHub", out.total())
 	}
-	if !hasWithheld(report, "web", "what the open web holds about this account was not looked up") {
+	if !hasGap(report, "web", "what the open web holds about this account was not looked up") {
 		t.Errorf("the collector was silent about what it left undone: %v", report.Warnings)
 	}
 	if len(report.Stats) != 0 || len(report.Snapshots) != 0 || len(report.WebMentions) != 0 {
