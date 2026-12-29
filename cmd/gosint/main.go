@@ -156,7 +156,10 @@ type commonFlags struct {
 
 func newCommonFlags(name string) *commonFlags {
 	c := &commonFlags{fs: flag.NewFlagSet(name, flag.ContinueOnError)}
-	c.fs.StringVar(&c.token, "token", "", "GitHub token (default: GITHUB_TOKEN, GH_TOKEN, or gh auth token)")
+	// Registered so that a script still carrying it gets a worded answer
+	// rather than "flag provided but not defined", and refused so that a
+	// credential never reaches the command line. See tokenOnCommandLine.
+	c.fs.StringVar(&c.token, "token", "", "refused: set GITHUB_TOKEN or GH_TOKEN instead, or sign in with gh")
 	c.fs.BoolVar(&c.anonymous, "anonymous", false, "run with no credential at all, using only surfaces that need none (heavily reduced)")
 	c.fs.StringVar(&c.cachePath, "cache", "", "cache database path (default: user cache dir)")
 	c.fs.BoolVar(&c.noCache, "no-cache", false, "ignore the cache and refetch everything")
@@ -168,8 +171,8 @@ func newCommonFlags(name string) *commonFlags {
 	c.fs.BoolVar(&c.noPivot, "no-pivot", false, "skip identity pivots (they spend the scarce search bucket)")
 	c.fs.BoolVar(&c.noOrgRepos, "no-org-repos", false, "do not enumerate every repository of each organization")
 	c.fs.IntVar(&c.maxRepos, "max-repos", 0, "cap owned repositories collected (0 means no cap)")
-	c.fs.IntVar(&c.commitRepos, "commit-repos", 25, "how many repositories get per commit detail")
-	c.fs.IntVar(&c.commitsPerRepo, "commits-per-repo", 300, "cap commits fetched per repository")
+	c.fs.IntVar(&c.commitRepos, "commit-repos", 25, "how many repositories get per commit detail (0 means every one)")
+	c.fs.IntVar(&c.commitsPerRepo, "commits-per-repo", 300, "cap commits fetched per repository (0 means no cap)")
 	c.fs.IntVar(&c.sinceYear, "since", 0, "earliest year to walk contributions (0 means account creation)")
 	c.fs.StringVar(&c.only, "only", "", "comma separated collectors to run exclusively")
 	c.fs.StringVar(&c.skip, "skip", "", "comma separated collectors to skip")
@@ -179,10 +182,10 @@ func newCommonFlags(name string) *commonFlags {
 	c.fs.BoolVar(&c.fresh, "fresh", false, "discard any saved partial scan of this account before starting")
 	c.fs.BoolVar(&c.noRelations, "no-relations", false, "skip the relationship ranking collector")
 	c.fs.BoolVar(&c.noExternal, "no-external", false, "ask GitHub only: no package registry, Keybase, Wayback Machine or other outside service is told which account is being looked up")
-	c.fs.IntVar(&c.contributorRepos, "contributor-repos", 25, "repositories to read contributor lists from (the co-coding signal)")
+	c.fs.IntVar(&c.contributorRepos, "contributor-repos", 25, "repositories to read contributor lists from, the co-coding signal (0 means every one)")
 	c.fs.IntVar(&c.stargazerRepos, "stargazer-repos", 10, "owned repositories to read stargazers from (0 disables the star signal)")
-	c.fs.IntVar(&c.stargazerPages, "stargazer-pages", 3, "pages of 100 stargazers per repository")
-	c.fs.IntVar(&c.relationTop, "relation-top", 150, "how many ranked accounts to keep")
+	c.fs.IntVar(&c.stargazerPages, "stargazer-pages", 3, "pages of 100 stargazers per repository (0 disables the star signal)")
+	c.fs.IntVar(&c.relationTop, "relation-top", 150, "how many ranked accounts to keep (0 means keep all of them)")
 	return c
 }
 
@@ -209,6 +212,8 @@ func (c *commonFlags) scanOptions() scan.Options {
 	o.Collect = opt
 	o.Resume = c.resume
 	o.Fresh = c.fresh
+	// Checked in checkCollectorNames, which every command that builds these
+	// calls before it spends anything.
 	o.Only = splitList(c.only)
 	o.Skip = splitList(c.skip)
 	return o
@@ -230,6 +235,9 @@ func splitList(s string) []string {
 
 // build wires a client and a store from the flags.
 func (c *commonFlags) build() (*ghclient.Client, *store.Store, error) {
+	if c.token != "" {
+		return nil, nil, tokenOnCommandLine()
+	}
 	var st *store.Store
 	if !c.noCache {
 		s, err := store.Open(c.cachePath)
@@ -239,9 +247,6 @@ func (c *commonFlags) build() (*ghclient.Client, *store.Store, error) {
 		st = s
 	}
 	opts := []ghclient.Option{ghclient.WithVerbose(c.verbose), ghclient.WithAnonymous(c.anonymous)}
-	if c.token != "" && !c.anonymous {
-		opts = append(opts, ghclient.WithToken(c.token))
-	}
 	if st != nil {
 		opts = append(opts, ghclient.WithStore(st))
 	}
@@ -266,13 +271,26 @@ func cmdScan(ctx context.Context, args []string) error {
 	quiet := c.fs.Bool("quiet", false, "suppress progress output on stderr")
 	pos, err := parsePositional(c.fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	if len(pos) < 1 {
 		c.fs.Usage()
 		return errors.New("scan needs a username")
 	}
+	if len(pos) > 1 {
+		// Silently dropped before, so "scan torvalds -deep false" ran a deep
+		// scan and threw the "false" away, and "scan a b" scanned only a.
+		return fmt.Errorf("scan takes one username, got %d: %s", len(pos), strings.Join(pos, " "))
+	}
 	target := pos[0]
+	// Before any work: a typo in either used to cost the whole scan, and
+	// --out is created, and so truncated, before the format is looked at.
+	if err := checkOutputChoice(*format, *section); err != nil {
+		return err
+	}
+	if err := c.checkCollectors(); err != nil {
+		return err
+	}
 
 	client, st, err := c.build()
 	if err != nil {
@@ -313,7 +331,25 @@ func cmdScan(ctx context.Context, args []string) error {
 	if !*quiet {
 		printRateFooter(client)
 	}
-	return writeReport(&report, *format, *section, *outPath)
+	if err := writeReport(&report, *format, *section, *outPath); err != nil {
+		return err
+	}
+	// What the scan could not read, on the one surface a script reads. CSV
+	// carries no warnings and --quiet hides the running commentary, so
+	// without this a collector that failed and an account with nothing to
+	// find produce the same bytes and the same status.
+	if n := report.Gaps(); n > 0 {
+		fmt.Fprintf(os.Stderr, "%d gap(s) recorded: the report says which, and what they leave unsaid\n", n)
+	}
+	// And a scan that was interrupted or ran out of time is not a scan that
+	// finished. Run records that as a warning and returns no error, so
+	// without this a wrapper testing the status cannot tell a complete scan
+	// from one that stopped a quarter of the way through.
+	if err := ctx.Err(); err != nil {
+		fmt.Fprintf(os.Stderr, "the scan stopped early (%v); what was collected is in the report\n", err)
+		return err
+	}
+	return nil
 }
 
 func writeReport(r *model.Report, format, section, outPath string) error {
@@ -361,7 +397,7 @@ func cmdTUI(ctx context.Context, args []string) error {
 	c := newCommonFlags("tui")
 	pos, err := parsePositional(c.fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	client, st, err := c.build()
 	if err != nil {
@@ -374,6 +410,13 @@ func cmdTUI(ctx context.Context, args []string) error {
 	if len(pos) > 0 {
 		target = pos[0]
 	}
+	if err := c.checkCollectors(); err != nil {
+		return err
+	}
+	// The deadline this command took and then did not apply. Every scan the
+	// TUI drives ran unbounded while --timeout sat in the usage text.
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
 	return tui.Run(ctx, tui.Config{
 		Client:  client,
 		Store:   st,
@@ -390,7 +433,7 @@ func cmdServe(ctx context.Context, args []string) error {
 	asHosted := c.fs.Bool("hosted", false, "serve the stateless interface a serverless deployment runs, for testing that path locally")
 	pos, err := parsePositional(c.fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	client, st, err := c.build()
 	if err != nil {
@@ -421,7 +464,7 @@ func cmdRuns(args []string) error {
 	limit := fs.Int("limit", 20, "how many runs to list")
 	pos, err := parsePositional(fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	st, err := store.Open(*cachePath)
 	if err != nil {
@@ -470,10 +513,11 @@ func cmdShow(args []string) error {
 	outPath := fs.String("out", "", "write to this file instead of stdout")
 	pos, err := parsePositional(fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	if len(pos) < 1 {
-		return errors.New("show needs a run id, or a name to show its latest run: a username, or a repository as owner/name")
+		return errors.New("show needs a run id, or a name to show its latest run: a username, or a repository as owner/name. " +
+			"GitHub allows an all digit login, so write @name to mean the account and not the run id")
 	}
 	st, err := store.Open(*cachePath)
 	if err != nil {
@@ -483,11 +527,28 @@ func cmdShow(args []string) error {
 
 	var blob []byte
 	var kind store.RunKind
-	arg := pos[0]
-	if id, convErr := parseInt64(arg); convErr == nil {
+	arg := strings.TrimSpace(pos[0])
+	name := strings.TrimPrefix(arg, "@")
+	switch id, convErr := parseInt64(arg); {
+	case strings.HasPrefix(arg, "@"):
+		// Asked for by name, whatever the name looks like.
+		blob, kind, err = st.LatestRunKind(name)
+	case convErr == nil:
 		blob, kind, err = st.LoadRunKind(id)
-	} else {
-		blob, kind, err = st.LatestRunKind(strings.TrimPrefix(strings.TrimSpace(arg), "@"))
+		// GitHub allows an all digit login, so "show 123" is ambiguous and
+		// used to resolve against the account every time: a scan of the
+		// account named 123 was unreachable by name and the answer was
+		// "no such run". When no run carries the id, try the account
+		// before giving up, and say which reading answered.
+		if err != nil {
+			if blob2, kind2, err2 := st.LatestRunKind(name); err2 == nil {
+				fmt.Fprintf(os.Stderr, "no run has id %s; showing the latest run of the account named %s instead. "+
+					"Write @%s to ask for the account outright\n", arg, name, name)
+				blob, kind, err = blob2, kind2, nil
+			}
+		}
+	default:
+		blob, kind, err = st.LatestRunKind(name)
 	}
 	if err != nil {
 		return err
@@ -520,7 +581,7 @@ func cmdCache(args []string) error {
 	olderThan := fs.Duration("older-than", 0, "only purge entries older than this (0 purges everything)")
 	pos, err := parsePositional(fs, args)
 	if err != nil {
-		return err
+		return helpIsNotAnError(err)
 	}
 	if len(pos) < 1 || pos[0] != "purge" {
 		return errors.New("usage: gosint cache purge [-older-than 24h]")

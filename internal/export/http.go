@@ -115,6 +115,11 @@ func KnownSection(s CSVSection) bool {
 	return false
 }
 
+// FileSafe is fileSafe for callers outside this package. A value that ends
+// up in a response header, and that arrived from a client, is reduced to the
+// characters a GitHub login can contain.
+func FileSafe(s string) string { return fileSafe(s) }
+
 func fileSafe(s string) string {
 	var b strings.Builder
 	for _, c := range s {

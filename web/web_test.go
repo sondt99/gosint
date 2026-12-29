@@ -470,3 +470,28 @@ func TestThePageKnowsEveryCollectorTheServerRuns(t *testing.T) {
 		t.Errorf("the page has no scan log line for %v: add each to the collector lists in %s, with the sentence its step should show", missing, fixture)
 	}
 }
+
+// TestTheScanEndpointRefusesAnythingThatIsNotALogin. The collectors
+// concatenate the target into the API paths they build, so an unchecked
+// string reaches GitHub as part of a URL, and whatever comes back is
+// recorded with provenance "GET /users/<target>" and marked as GitHub
+// stating it about THIS account. /api/repo, in this same file, already
+// checked its arguments; /api/scan passed its own straight through.
+func TestTheScanEndpointRefusesAnythingThatIsNotALogin(t *testing.T) {
+	f := newFixture(t)
+	for _, query := range []string{
+		"?target=a%2F..%2F..%2Forgs%2Fgithub",
+		"?target=octocat%3Fper_page%3D1",
+		"?target=not--valid",
+		"?target=" + strings.Repeat("a", 40),
+		"?target=%22octocat%22",
+	} {
+		if rec := f.get("/api/scan" + query); rec.Code != http.StatusBadRequest {
+			t.Errorf("/api/scan%s answered %d, want 400", query, rec.Code)
+		}
+	}
+	// And nothing was spent or written down on the way to refusing.
+	if runs := decode[[]store.RunInfo](t, f.get("/api/runs")); len(runs) != 0 {
+		t.Errorf("a refused scan left %d run(s) behind", len(runs))
+	}
+}

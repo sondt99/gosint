@@ -387,6 +387,15 @@ func (s *server) handleScan(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "target is required"})
 		return
 	}
+	// The collectors concatenate this into the API paths they build, so an
+	// unchecked string reaches GitHub as part of a URL, and whatever comes
+	// back is recorded as GitHub stating it about THIS account. Every
+	// sibling entry point checks first; /api/repo, three handlers down in
+	// this same file, already does.
+	if !hosted.ValidTarget(target) {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "that is not a GitHub login"})
+		return
+	}
 	flusher, ok := w.(http.Flusher)
 	if !ok {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "streaming unsupported"})
@@ -569,7 +578,10 @@ func (s *server) handleExport(w http.ResponseWriter, r *http.Request) {
 	if section == "" {
 		section = "repos"
 	}
-	name := "gosint-" + rep.Target
+	// Into a Content-Disposition header, so it is reduced to what a GitHub
+	// login can hold rather than trusted. The report may have been loaded
+	// from the store or posted in.
+	name := "gosint-" + export.FileSafe(rep.Target)
 
 	switch format {
 	case "json":

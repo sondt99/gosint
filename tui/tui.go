@@ -608,7 +608,11 @@ func (m *uiModel) paneLines(key string) []string {
 				{"login", p.Login}, {"account id", fmt.Sprint(p.ID)}, {"name", p.Name},
 				{"company", p.Company}, {"location", p.Location}, {"blog", p.Blog},
 				{"public email", p.Email}, {"bio", oneLine(p.Bio)},
-				{"joined", p.CreatedAt.Format("2006-01-02")},
+				// Through dayOf like every other date here: formatted
+				// directly, an account whose creation date was never read
+				// printed as "joined 0001-01-01", which is not read shown
+				// as a measurement.
+				{"joined", dayOf(p.CreatedAt)},
 			}
 		}
 		// What the account says about itself beyond the profile record is
@@ -1290,11 +1294,19 @@ func (m *uiModel) wrapNote(s string) []string {
 	return lines
 }
 
+// dayOf is a date as the exports write it: UTC, so a pane and the file
+// exported from it cannot disagree about the day of the same record.
+//
+// It formatted in the machine's local zone before, which put a commit
+// authored at 20:00 UTC on one day in the pane and the next day in the
+// Markdown, JSON and CSV of the same report, for every operator east of
+// UTC. An off by one day on a first or last seen timestamp is exactly what
+// this tool gets used to establish.
 func dayOf(t time.Time) string {
 	if t.IsZero() {
 		return ""
 	}
-	return t.Format("2006-01-02")
+	return t.UTC().Format("2006-01-02")
 }
 
 // oneLine is the first line of a piece of text from the report, with every
