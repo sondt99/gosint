@@ -273,3 +273,104 @@ func TestTheCollectorRefusesAYearOfMeasuredZeros(t *testing.T) {
 		t.Errorf("the readable year was lost with the unreadable one: %v", got)
 	}
 }
+
+// TestAPageOfUnreadableCountsIsNotAYearOfSilence: the control that refuses a
+// page whose markup has moved is the only thing standing between a reworded
+// tooltip and a chart of measured silence for an account that committed
+// daily. It is the tokenless path, which is the one this collector exists for.
+func TestAPageOfUnreadableCountsIsNotAYearOfSilence(t *testing.T) {
+	now := time.Now().UTC().Year()
+	gh := newFakeGitHub(t)
+	for year := now - calendarYears + 1; year <= now; year++ {
+		var cells []string
+		for i := 0; i < 40; i++ {
+			cells = append(cells, cell(i, fmt.Sprintf("%d-%02d-%02d", year, 1+i/28, 1+i%28),
+				fmt.Sprintf("Contributions on day %d: 7", i)))
+		}
+		servePageFor(gh, year, cells...)
+	}
+	task := NewTask(anonymousClient(t, gh), "target", DefaultOptions())
+	task.SetProfile(model.Profile{CreatedAt: time.Date(now-3, time.June, 1, 0, 0, 0, 0, time.UTC)})
+	if err := runCollector(task, Calendar{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	for date, n := range calendarOf(report) {
+		if n == 0 {
+			t.Fatalf("%s was published as a measured zero off a tooltip nobody could read", date)
+		}
+	}
+	if report.Gaps() == 0 {
+		t.Error("every count on every page was unreadable and the report records no gap")
+	}
+}
+
+// TestThePageCapIsAGapAndNotANote: Task.Warn's own contract names "capped"
+// among the things it is for, and Task.Note says in as many words that
+// anything the section should hold and may be missing is a Warn, not a Note.
+// The page calendar stops at calendarYears, and the sentence it filed said so
+// itself, as a note.
+//
+// Filed that way, a twelve year old account read for five years was counted
+// in neither the gap count nor the heading listing what could not be read.
+// The GraphQL side caps the same way and warns.
+func TestThePageCapIsAGapAndNotANote(t *testing.T) {
+	now := time.Now().UTC().Year()
+	gh := newFakeGitHub(t)
+	for year := now - calendarYears + 1; year <= now; year++ {
+		servePageFor(gh, year, cell(0, fmt.Sprintf("%d-03-04", year), "5 contributions on March 4th."))
+	}
+	task := NewTask(anonymousClient(t, gh), "target", DefaultOptions())
+	task.SetProfile(model.Profile{CreatedAt: time.Date(now-12, time.January, 1, 0, 0, 0, 0, time.UTC)})
+	if err := runCollector(task, Calendar{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	if report := task.Report(); !hasGap(report, "calendar", "and no earlier year") {
+		t.Errorf("a calendar capped at five years of twelve is not recorded as a gap: %v", report.Warnings)
+	}
+}
+
+// TestDaysDrawnWithNoReadableCountAreCounted: the control refuses a page only
+// when three quarters of its days cannot be read, which is right: it is there
+// to catch markup that moved, not a handful of odd cells. Below that line the
+// page is used, and the days that could not be read are simply absent from
+// the chart.
+//
+// How many there were was handed to calendarReport as a literal nought on
+// this path, so the gap that names unread days could never fire from a page
+// read. A quarter of a year could be missing from the calendar with the
+// report saying nothing at all.
+func TestDaysDrawnWithNoReadableCountAreCounted(t *testing.T) {
+	now := time.Now().UTC().Year()
+	gh := newFakeGitHub(t)
+	for year := now - calendarYears + 1; year <= now; year++ {
+		var cells []string
+		for i := 0; i < 40; i++ {
+			date := fmt.Sprintf("%d-%02d-%02d", year, 1+i/28, 1+i%28)
+			// Ten of the forty carry a tooltip whose number cannot be read,
+			// which leaves the control well satisfied: thirty readable days
+			// is more than a quarter of forty.
+			if i < 10 {
+				cells = append(cells, cell(i, date, fmt.Sprintf("Contributions on day %d: 7", i)))
+				continue
+			}
+			cells = append(cells, cell(i, date, "7 contributions on that day."))
+		}
+		servePageFor(gh, year, cells...)
+	}
+	task := NewTask(anonymousClient(t, gh), "target", DefaultOptions())
+	task.SetProfile(model.Profile{CreatedAt: time.Date(now-3, time.June, 1, 0, 0, 0, 0, time.UTC)})
+	if err := runCollector(task, Calendar{}); err != nil {
+		t.Fatalf("Collect: %v", err)
+	}
+	report := task.Report()
+
+	// The readable days are there, so the page was used.
+	if len(report.Calendar) == 0 {
+		t.Fatal("a page the control accepted produced no days at all")
+	}
+	if !hasGap(report, "calendar", "could not be read") {
+		t.Errorf("days were drawn that nobody could read a count from, and no gap names them: %v", report.Warnings)
+	}
+}

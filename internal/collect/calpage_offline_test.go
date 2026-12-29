@@ -79,37 +79,67 @@ func TestNothingIsReadFromAPageThatIsNotOne(t *testing.T) {
 	}
 }
 
-// A cell whose tooltip cannot be read is a day with no count, not a day
-// dropped: the page said the day exists and said nothing about it.
-func TestADayWithNoReadableCountIsZeroAndNotMissing(t *testing.T) {
+// TestADayWhoseCountCannotBeReadIsMissingAndNotZero: this used to be the
+// other way round, and the other way round is the defect. A day the page drew
+// and whose tooltip this build cannot read is a day nobody read. Writing it
+// into the calendar as nought publishes a measurement: the chart, the counters
+// and the quiet runs all then rest on a number that was never on the page.
+//
+// Only two tooltips state a count: one that opens with its number, and the
+// one GitHub words for a day with nothing on it. Everything else is unread,
+// and the caller counts how many so the gap can name them.
+func TestADayWhoseCountCannotBeReadIsMissingAndNotZero(t *testing.T) {
 	html := page(
 		cell(0, "2024-04-12", "contributions on April 12th."),
 		cell(1, "2024-04-13", ""),
+		cell(2, "2024-04-14", "No contributions on April 14th."),
+		cell(3, "2024-04-15", "7 contributions on April 15th."),
 	)
-	got, _, _ := calendarFromPage(html, 2024)
-	if len(got) != 2 {
-		t.Fatalf("read %d day(s), want both: %v", len(got), got)
+	got, cells, read := calendarFromPage(html, 2024)
+	if cells != 4 {
+		t.Fatalf("drew %d cells, want 4", cells)
 	}
-	for date, n := range got {
-		if n != 0 {
-			t.Errorf("%s = %d, want 0 for a tooltip with no number in it", date, n)
-		}
+	if read != 2 {
+		t.Errorf("read %d count(s), want 2: a reworded tooltip is not a count", read)
+	}
+	if _, ok := got["2024-04-12"]; ok {
+		t.Error("a tooltip with no number in it was written into the calendar as a measured zero")
+	}
+	if _, ok := got["2024-04-13"]; ok {
+		t.Error("a day with no tooltip at all was written into the calendar as a measured zero")
+	}
+	if n, ok := got["2024-04-14"]; !ok || n != 0 {
+		t.Errorf(`"No contributions" = %d, %v: that one does state a count, and it is nought`, n, ok)
+	}
+	if n, ok := got["2024-04-15"]; !ok || n != 7 {
+		t.Errorf("a plain count = %d, %v", n, ok)
 	}
 }
 
 // The count is bounded. A number this large is a parse that went wrong, and
 // a day of a hundred thousand contributions is not a person.
 func TestACountTooLargeToBelieveIsNotBelieved(t *testing.T) {
-	cases := map[string]int{
-		"9999 contributions on April 12th.":       9999,
-		"10000 contributions on April 12th.":      10000,
-		"10001 contributions on April 12th.":      0,
-		"99999999 contributions on April 12th.":   0,
-		"999999999999999999999 contributions on.": 0,
+	type answer struct {
+		n    int
+		read bool
+	}
+	// Past the ceiling is not a busy day, it is a sign something other than
+	// a count was read, so it comes back unread rather than as a nought that
+	// would go into the chart.
+	cases := map[string]answer{
+		"9999 contributions on April 12th.":       {9999, true},
+		"10000 contributions on April 12th.":      {10000, true},
+		"10001 contributions on April 12th.":      {0, false},
+		"99999999 contributions on April 12th.":   {0, false},
+		"999999999999999999999 contributions on.": {0, false},
+		"No contributions on April 12th.":         {0, true},
+		"Contributions on April 12th: 54":         {0, false},
+		"":                                        {0, false},
 	}
 	for tip, want := range cases {
-		if got := calendarCount(tip); got != want {
-			t.Errorf("calendarCount(%q) = %d, want %d", tip, got, want)
+		n, read := calendarCount(tip)
+		if n != want.n || read != want.read {
+			t.Errorf("calendarCount(%q) = %d, %v, want %d, %v", tip, n, read, want.n, want.read)
 		}
 	}
 }
@@ -190,5 +220,33 @@ func TestAPageThatStillReadsIsNotRefused(t *testing.T) {
 	_, found, tipped := calendarFromPage(page(cells...), 2024)
 	if found > 0 && tipped*4 < found {
 		t.Errorf("the control refused a page it could read: %d cells, %d counts", found, tipped)
+	}
+}
+
+// TestAYearOfUnreadableTooltipsIsReadAsNothing: the parser's control asked
+// the wrong question. It counted how many day cells had a tool-tip element,
+// while the count itself was read out of that element's text by a second rule
+// that answered "none" for anything it did not understand.
+//
+// So GitHub rewording the tooltip, which it has done before and which is why
+// there is a page parser here at all, left every element in place and made
+// every count unreadable. The control passed on every day, and a full year of
+// measured zeros went into the report.
+func TestAYearOfUnreadableTooltipsIsReadAsNothing(t *testing.T) {
+	var cells []string
+	for i := 0; i < 40; i++ {
+		// Every element present, the number moved to the end.
+		cells = append(cells, cell(i, fmt.Sprintf("2024-%02d-%02d", 1+i/28, 1+i%28),
+			fmt.Sprintf("Contributions on day %d: 7", i)))
+	}
+	got, drawn, read := calendarFromPage(page(cells...), 2024)
+	if drawn != 40 {
+		t.Fatalf("drew %d cells, want 40", drawn)
+	}
+	if read != 0 {
+		t.Errorf("read %d count(s) out of a tooltip shaped differently, want none", read)
+	}
+	if len(got) != 0 {
+		t.Errorf("%d day(s) went into the calendar as measured zeros: %v", len(got), got)
 	}
 }

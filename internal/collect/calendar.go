@@ -169,11 +169,23 @@ func calendarNextDay(a, b string) bool {
 // calendarReport writes the days and says what they add up to. It is called
 // by the contributions collector, so it costs no step of its own.
 func calendarReport(t *Task, collector string, days map[string]int, bad int, missing []string) {
+	// Said first, and whether or not there are days to show. These two are
+	// the record that the calendar was attempted and fell short, and they
+	// used to sit after the early return below: a scan where every window
+	// answered without a calendar, or where every day failed to parse, left
+	// with no section, no gap naming it, and nothing in the gap count. The
+	// reader had no signal at all that the day by day record had been tried.
+	if bad > 0 {
+		t.Warn(collector, "%d day(s) of the contribution calendar came back with a date or a count that could not be read, so the days below are short of that many", bad)
+	}
+	if len(missing) > 0 {
+		t.Warn(collector, "%d window(s) answered without a contribution calendar (%s), so the days below do not cover them", len(missing), joinUpTo(missing, 3))
+	}
 	rows := calendarDays(days)
 	if len(rows) == 0 {
-		// Nothing is said here. A scan with no token has no GraphQL at all
-		// and the contributions collector has already said so, and saying
-		// it twice would read as two different things being missing.
+		// Nothing more is said here. A scan with no token has no GraphQL at
+		// all and the contributions collector has already said so, and
+		// saying it twice would read as two different things being missing.
 		return
 	}
 	t.SetCalendar(rows)
@@ -203,13 +215,6 @@ func calendarReport(t *Task, collector string, days map[string]int, bad int, mis
 				percentOf(f.WeekendContributions, f.Total), f.Total)})
 	}
 	t.AddStats(stats...)
-
-	if bad > 0 {
-		t.Warn(collector, "%d day(s) of the contribution calendar came back with a date or a count that could not be read, so the days below are short of that many", bad)
-	}
-	if len(missing) > 0 {
-		t.Warn(collector, "%d window(s) answered without a contribution calendar (%s), so the days below do not cover them", len(missing), joinUpTo(missing, 3))
-	}
 }
 
 // percentOf is a whole percentage, rounded to nearest, with no division by

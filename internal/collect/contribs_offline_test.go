@@ -90,7 +90,41 @@ func calBuckets(query, field string, repos []calRepo) []any {
 
 // calBody is the GraphQL answer for one window.
 func calBody(t testing.TB, query string, y calYear) string {
+	return calBodyFor(t, query, y, time.Time{}, time.Time{})
+}
+
+// calBodyFor is calBody with the window the query asked about, so the answer
+// can carry the day by day calendar GitHub returns alongside the totals.
+//
+// It used to be left out. The query asks for contributionCalendar on every
+// window, so every test in this file ran against an answer GitHub never
+// gives: the field requested and absent. The collector reads that as a
+// window that answered without a calendar, which is a real gap it is right
+// to record, and the gap was invisible because calendarReport dropped it
+// whenever no day survived to be shown.
+func calBodyFor(t testing.TB, query string, y calYear, from, to time.Time) string {
+	days := make([]any, 0, 8)
+	if !from.IsZero() {
+		total := 0
+		// One day a month across the window, which is enough for the
+		// collector to have a calendar without making the fixture a year
+		// long. Each carries the year's commit count spread over them.
+		for d := from; !d.After(to); d = d.AddDate(0, 1, 0) {
+			n := 0
+			if y.Commits > 0 {
+				n = 1
+			}
+			total += n
+			days = append(days, map[string]any{"date": d.Format("2006-01-02"), "contributionCount": n})
+		}
+		_ = total
+	}
+	cal := map[string]any{
+		"totalContributions": y.Commits,
+		"weeks":              []any{map[string]any{"contributionDays": days}},
+	}
 	return toJSON(t, map[string]any{"data": map[string]any{"user": map[string]any{"contributionsCollection": map[string]any{
+		"contributionCalendar":                 cal,
 		"totalCommitContributions":             y.Commits,
 		"restrictedContributionsCount":         y.Restricted,
 		"totalPullRequestContributions":        y.PRs,
@@ -119,8 +153,8 @@ func windowOf(t testing.TB, r fakeRequest) (time.Time, time.Time) {
 // is not in the table is a year with no activity.
 func calendar(t testing.TB, years map[int]calYear) func(fakeRequest) fakeReply {
 	return func(r fakeRequest) fakeReply {
-		from, _ := windowOf(t, r)
-		return fakeReply{Status: http.StatusOK, Body: calBody(t, r.GraphQL, years[from.Year()])}
+		from, to := windowOf(t, r)
+		return fakeReply{Status: http.StatusOK, Body: calBodyFor(t, r.GraphQL, years[from.Year()], from, to)}
 	}
 }
 

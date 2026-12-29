@@ -101,16 +101,22 @@ func (c Calendar) Collect(ctx context.Context, t *Task) error {
 	}
 
 	days := make(map[string]int)
+	// bad is the day cells that were drawn and carried no count this build
+	// could read. It used to be handed to calendarReport as a literal nought,
+	// so the gap that names unread days could never fire on this path, and a
+	// third of a year could be missing from the chart with nothing saying so.
+	bad := 0
 	var read, failed []string
 	for year := first; year <= now.Year(); year++ {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		got, err := c.year(ctx, t, login, year)
+		got, unread, err := c.year(ctx, t, login, year)
 		if err != nil {
 			failed = append(failed, strconv.Itoa(year))
 			continue
 		}
+		bad += unread
 		if len(got) == 0 {
 			failed = append(failed, strconv.Itoa(year))
 			continue
@@ -144,11 +150,17 @@ func (c Calendar) Collect(ctx context.Context, t *Task) error {
 	//
 	// The missing years are reported below in this collector's own words,
 	// which name the years, so none is handed over here.
-	calendarReport(t, c.Name(), days, 0, nil)
+	calendarReport(t, c.Name(), days, bad, nil)
 	// Said plainly, because the reader is owed the difference. These are the
 	// same counts GraphQL returns and they are bounded by what this
 	// collector asked for, which is not the account's whole life.
-	t.Note(c.Name(), "the day by day calendar was read from the account's own contributions page (%s) rather than from GraphQL, "+
+	// A gap and not a note. The calendar is capped at calendarYears, and the
+	// sentence itself says years are missing; Task.Note is for a result that
+	// is complete as it stands, and Task.Warn's own contract names "capped".
+	// Filed as a note, a twelve year old account read for five years was
+	// counted in neither the gap count nor the comparison between two scans.
+	// The GraphQL side caps the same way and warns.
+	t.Warn(c.Name(), "the day by day calendar was read from the account's own contributions page (%s) rather than from GraphQL, "+
 		"which this scan had no allowance for. It covers %s and no earlier year, so a quiet stretch before %s is a year nobody asked about",
 		calendarSource, strings.Join(read, ", "), read[0])
 	if len(failed) > 0 {
@@ -158,18 +170,19 @@ func (c Calendar) Collect(ctx context.Context, t *Task) error {
 	return nil
 }
 
-// year reads one year of the page and returns the day counts in it.
-func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (map[string]int, error) {
+// year reads one year of the page and returns the day counts in it, and how
+// many of its day cells carried no count this build could read.
+func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (map[string]int, int, error) {
 	page := fmt.Sprintf("https://github.com/users/%s/contributions?from=%d-01-01&to=%d-12-31",
 		url.PathEscape(login), year, year)
 	body, err := t.Client.GetRaw(ctx, page)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	if len(body) > calendarPage {
-		return nil, fmt.Errorf("the contributions page for %d is %d bytes, which is not one", year, len(body))
+		return nil, 0, fmt.Errorf("the contributions page for %d is %d bytes, which is not one", year, len(body))
 	}
-	got, cells, tipped := calendarFromPage(string(body), year)
+	got, cells, read := calendarFromPage(string(body), year)
 	// A control, in the way the advisories collector runs one. The cells
 	// and the tooltips are matched by two independent patterns, and the
 	// count lives only in the tooltip. If that markup alone changes, every
@@ -180,10 +193,16 @@ func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (ma
 	//
 	// Nothing was ever read wrongly here that a test could catch, because a
 	// test carries the markup the parser was written for.
-	if cells > 0 && tipped*4 < cells {
-		return nil, fmt.Errorf("the contributions page for %d drew %d days and only %d of them carried a readable count, so its markup has changed and the counts on it cannot be read", year, cells, tipped)
+	//
+	// read, and not merely "the tooltip element is still there". The control
+	// used to count the element, while the count was read out of its text by
+	// a second rule that answered none for anything it did not understand. So
+	// a reworded tooltip, "Contributions on April 12: 54", passed the control
+	// on every day and published a year of measured zeros anyway.
+	if cells > 0 && read*4 < cells {
+		return nil, 0, fmt.Errorf("the contributions page for %d drew %d days and only %d of them carried a readable count, so its markup has changed and the counts on it cannot be read", year, cells, read)
 	}
-	return got, nil
+	return got, cells - read, nil
 }
 
 // calendarFromPage reads the day counts out of one contributions page.
@@ -197,7 +216,7 @@ func (c Calendar) year(ctx context.Context, t *Task, login string, year int) (ma
 // how many of those had a tooltip to read a count from. The caller compares
 // the two: a day with no tooltip counts as none, so a change to the tooltip
 // markup alone would otherwise publish a year of measured zeros.
-func calendarFromPage(page string, year int) (out map[string]int, cells, tipped int) {
+func calendarFromPage(page string, year int) (out map[string]int, cells, read int) {
 	tips := make(map[string]string)
 	for _, m := range calendarTip.FindAllStringSubmatch(page, -1) {
 		tips[m[1]] = m[2]
@@ -209,31 +228,52 @@ func calendarFromPage(page string, year int) (out map[string]int, cells, tipped 
 			continue
 		}
 		cells++
-		if _, ok := tips[id]; ok {
-			tipped++
+		n, ok := calendarCount(tips[id])
+		if !ok {
+			// Not a measured zero. The day is left out of the map entirely,
+			// so it is a day nobody read rather than a day with nothing on
+			// it, and the caller counts how many there were.
+			continue
 		}
-		out[date] = calendarCount(tips[id])
+		read++
+		out[date] = n
 	}
-	return out, cells, tipped
+	return out, cells, read
 }
 
-// calendarCount reads the number a tooltip opens with. "No contributions on
-// December 14th." is none, "54 contributions on April 12th." is fifty four,
-// and anything else is none rather than a guess.
-func calendarCount(tip string) int {
+// calendarCount reads the number a tooltip opens with, and says whether it
+// read one at all.
+//
+// "54 contributions on April 12th." is a readable fifty four. "No
+// contributions on December 14th." is a readable none. Anything else is not a
+// count this build can read, and the second return value is the whole point
+// of the function: it used to answer none for both of the last two cases, so
+// a tooltip that still existed but no longer opened with its number was read
+// as a measured zero, on every day of every year.
+func calendarCount(tip string) (int, bool) {
 	tip = strings.TrimSpace(tip)
+	if tip == "" {
+		return 0, false
+	}
 	end := 0
 	for end < len(tip) && tip[end] >= '0' && tip[end] <= '9' {
 		end++
 	}
-	if end == 0 {
-		return 0
+	if end > 0 {
+		n, err := strconv.Atoi(tip[:end])
+		// A number past the ceiling is not a busy day, it is a sign that
+		// something other than a count was read.
+		if err != nil || n < 0 || n > calendarMaxDay {
+			return 0, false
+		}
+		return n, true
 	}
-	n, err := strconv.Atoi(tip[:end])
-	if err != nil || n < 0 || n > calendarMaxDay {
-		return 0
+	// The wording GitHub uses for a day with nothing on it. It is the one
+	// tooltip that carries no digits and still states a count.
+	if strings.HasPrefix(strings.ToLower(tip), "no contribution") {
+		return 0, true
 	}
-	return n
+	return 0, false
 }
 
 // calendarYearsIn lists the years a set of days covers, newest first. It is

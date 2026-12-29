@@ -201,6 +201,40 @@ func TestCalendarReportSaysNothingWhenThereAreNoDays(t *testing.T) {
 	}
 }
 
+// TestNoDaysIsNotAReasonToDropTheGaps: nothing is said when no calendar was
+// attempted, which is the case above. It is a different thing when one was
+// attempted and every part of it fell short, and the two used to leave by the
+// same door: bad and missing were reported after the early return, so a scan
+// where every window answered without a calendar, or where every day failed
+// to parse, ended with no section, no gap naming it, and nought in the gap
+// count. The reader had no signal that the day by day record had been tried
+// at all, which is the one shape of silence this package exists to prevent.
+func TestNoDaysIsNotAReasonToDropTheGaps(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		bad     int
+		missing []string
+		want    string
+	}{
+		{"every day failed to parse", 365, nil, "365 day(s) of the contribution calendar came back"},
+		{"every window answered without one", 0, []string{"2025", "2026"}, "2 window(s) answered without a contribution calendar"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			task := NewTask(nil, "target", DefaultOptions())
+			task.Begin("contribs")
+			calendarReport(task, "contribs", nil, tc.bad, tc.missing)
+			report := task.Report()
+
+			if len(report.Calendar) != 0 || len(report.Stats) != 0 {
+				t.Errorf("rows or counters were published with no days: %d days, %d stats", len(report.Calendar), len(report.Stats))
+			}
+			if !hasGap(report, "contribs", tc.want) {
+				t.Errorf("the calendar was attempted and fell short with nothing on record: %v", report.Warnings)
+			}
+		})
+	}
+}
+
 func TestJoinUpTo(t *testing.T) {
 	for _, tc := range []struct {
 		in   []string
