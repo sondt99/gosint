@@ -715,3 +715,37 @@ func TestAReasonIsNotKeptPastTheStepItBelongsTo(t *testing.T) {
 		t.Errorf("a run that moved on still holds %q", f.run.Stopped)
 	}
 }
+
+// TestAVisitorWithNothingLeftTakesNoRunSlot: the first step of a scan asks
+// the database twice, for this account's daily budget and to write the run
+// down, and both used to happen before the visitor's hourly limit was
+// charged. So an address that had spent its allowance went on taking a live
+// run slot per refused request: every one wrote a row, was refused, and left
+// the row until it expired. pgstore.MaxLiveRuns bounds those rows across the
+// whole deployment, so one visitor with nothing left could hold every slot
+// against everyone else while being told no each time.
+func TestAVisitorWithNothingLeftTakesNoRunSlot(t *testing.T) {
+	quiet(t)
+	t.Setenv("GOSINT_PUBLISH", "octocat")
+	// One collector run an hour, so the second request is over.
+	t.Setenv("GOSINT_VISITOR_RUNS", "1")
+	// The counter is package wide and every other test in this binary
+	// spends from it, so this one brings its own.
+	freshCounter(t, nil)
+	f := &fakeRuns{}
+	useRuns(t, f, nil)
+
+	first := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
+	if first.Code == http.StatusTooManyRequests {
+		t.Fatalf("the first request was already refused: %s", first.Body.String())
+	}
+	started := len(f.started)
+
+	second := postTo(t, "/api/step?target=octocat&collector="+scan.Names()[0]+"&run=new", nil)
+	if second.Code != http.StatusTooManyRequests {
+		t.Fatalf("status = %d, want 429 (body: %s)", second.Code, second.Body.String())
+	}
+	if len(f.started) != started {
+		t.Errorf("a refused request started a run anyway: %v", f.started)
+	}
+}

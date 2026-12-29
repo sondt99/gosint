@@ -538,9 +538,24 @@ type claimGist struct {
 //     in public. The listing an anonymous caller gets holds no secret gists at
 //     all, and this is the backstop for a deployment running on a token, which
 //     would be shown its own holder's.
+//
 //   - A gist OWNED by this login. The listing should hold nobody else's, and
-//     a forked or otherwise foreign row must not be read as this account
-//     speaking.
+//     a foreign row must not be read as this account speaking.
+//
+//     A fork is not told apart, and cannot be from here: measured against
+//     the live API on 2026-12-29, a row of GET /users/{login}/gists carries
+//     no fork_of and no fork flag, so one request cannot say whether a gist
+//     began on this account. Telling them apart would mean GET /gists/{id}
+//     for every gist, which is what the note above this type exists to
+//     avoid. This said it did tell them apart and it never has.
+//
+//     What makes the gap small is the string itself. It is random, made
+//     fresh for each claim, lives thirty minutes, and is handed only to
+//     whoever asked for it, so a gist forked onto this account would have to
+//     carry a description written before the string existed and guessing it.
+//     A fork is still somebody else's words, which is why the rule is worth
+//     keeping in view rather than deleting.
+//
 //   - The string in the description or in a file name. Both are things only
 //     somebody who can write to the account could have put there.
 func readProof(ctx context.Context, client *ghclient.Client, login, token string) (string, bool, error) {

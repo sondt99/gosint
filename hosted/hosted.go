@@ -517,6 +517,32 @@ func Step(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// The visitor's hourly limit, charged on the first step before anything
+	// this deployment keeps is touched, and on later steps where it always
+	// was.
+	//
+	// The first step asks the database twice: roomForAnother for the daily
+	// budget of this account, and openRun to write the run down. Both used
+	// to happen before the charge. So an address that had spent its
+	// allowance went on spending a database query and taking a live run
+	// slot per refused request: every one of them wrote a row, was refused,
+	// and left the row sitting there until it expired. pgstore.MaxLiveRuns
+	// bounds those rows across the whole deployment, so one visitor with
+	// nothing left could hold every slot against everyone else while being
+	// told no each time.
+	//
+	// Charged here and not earlier: the body is already read, so a
+	// malformed request still costs nothing, which is what the note further
+	// down is about.
+	charged := false
+	if at == 0 {
+		ok, _ := admitWhy(w, r, 1)
+		if !ok {
+			return
+		}
+		charged = true
+	}
+
 	// Only on the first step. A scan this deployment has no room to keep is
 	// refused before it starts rather than at the end, and asking again on
 	// every one of the twenty six steps would be twenty five questions whose
@@ -570,9 +596,11 @@ func Step(w http.ResponseWriter, r *http.Request) {
 	// Every later step is refused the same way, so this sentence is the whole
 	// story of a scan that stops here, and nothing else would carry it into
 	// the report that is kept.
-	if ok, said := admitWhy(w, r, 1); !ok {
-		noteStop(r.Context(), rs, said)
-		return
+	if !charged {
+		if ok, said := admitWhy(w, r, 1); !ok {
+			noteStop(r.Context(), rs, said)
+			return
+		}
 	}
 
 	ctx, cancel := context.WithTimeout(r.Context(), Budget())
