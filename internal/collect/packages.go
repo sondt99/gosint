@@ -116,7 +116,7 @@ func readPackageRepos(t *Task) packageRepos {
 		}
 	}
 	if !out.gathered {
-		out.gathered = planHasCollector(t, Repos{}.Name())
+		out.gathered = planEmptyListWasRead(t, Repos{}.Name())
 	}
 	sort.SliceStable(out.python, func(i, j int) bool {
 		if out.python[i].Stars != out.python[j].Stars {

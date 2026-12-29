@@ -60,10 +60,15 @@ const (
 //
 // A key is added here only after the same check: it signs commits across
 // unrelated accounts, which no person's key does.
+//
+// Key ids and not fingerprints: a signature is narrowed to an id before it
+// is looked up here, so both spellings of one key reach the same row. The
+// earlier key was only ever written here in its short form, and a signature
+// of its that named a fingerprint used to miss this table entirely and be
+// kept as a key of the account's own.
 var githubWebKeys = map[string]string{
-	"B5690EEEBB952194":                         "GitHub web flow",
-	"4AEE18F83AFDEB23":                         "GitHub web flow (earlier key)",
-	"968479A1AFF927E37D1A566BB5690EEEBB952194": "GitHub web flow",
+	"B5690EEEBB952194": "GitHub web flow",
+	"4AEE18F83AFDEB23": "GitHub web flow (earlier key)",
 }
 
 // signatureKey reads the key a signature was made with, and what kind of
@@ -170,6 +175,31 @@ func pgpIssuer(armored string) string {
 		}
 	}
 	return ""
+}
+
+// pgpKeyID reduces an OpenPGP issuer to the key id GitHub lists keys by.
+//
+// A signature says who made it in one of two ways, and modern GnuPG uses the
+// longer one: subpacket 33 carries the whole fingerprint, 40 hex for a
+// version 4 key and 64 for a version 5 or 6. GitHub's /users/{login}/gpg_keys
+// answers in key ids, 16 hex. Comparing the two as they come can only ever
+// fail, and it failed in the direction that states the opposite of the
+// truth: a key sitting on the profile in plain sight was reported as one the
+// account had rotated away, at the top of the table and marked verified.
+//
+// The key id is the last eight bytes of a version 4 fingerprint and the
+// first eight of a version 5 or 6 one. Anything else is handed back as it
+// came: this narrows an issuer to the form the other side uses, and invents
+// nothing when it cannot.
+func pgpKeyID(issuer string) string {
+	id := strings.ToUpper(strings.TrimSpace(issuer))
+	switch len(id) {
+	case 40:
+		return id[len(id)-16:]
+	case 64:
+		return id[:16]
+	}
+	return id
 }
 
 // pgpPacket reads the first packet out of a stream and returns its body and
@@ -393,7 +423,7 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 		}
 		kind := c.SigKind
 		if kind == sigPGP {
-			if _, web := githubWebKeys[c.SigKey]; web {
+			if _, web := githubWebKeys[pgpKeyID(c.SigKey)]; web {
 				kind = sigWeb
 				browser++
 			}
@@ -432,7 +462,14 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 				"GitHub's own key, which signs what is committed through the web interface: an edit in the browser, a merge button, an accepted suggestion. These commits were not made on a machine of this account's")
 		default:
 			if known, ok := listed[u.kind]; ok {
-				_, has := known[u.key]
+				// The listed set is GitHub's key ids. A PGP signature
+				// usually names its key by fingerprint, so it is narrowed
+				// to an id before the two are compared: see pgpKeyID.
+				probe := u.key
+				if u.kind == sigPGP {
+					probe = pgpKeyID(probe)
+				}
+				_, has := known[probe]
 				row.Listed = boolPtr(has)
 			}
 			note := "read out of the signature on commits this account authored"

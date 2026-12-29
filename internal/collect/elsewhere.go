@@ -898,6 +898,34 @@ func gravatarCouldHold(address string) bool {
 	return !strings.HasSuffix(domain, ".local") && !strings.HasSuffix(domain, ".localdomain")
 }
 
+// planEmptyListWasRead reports whether a collector that left nothing behind
+// left nothing because there was nothing, rather than because it could not
+// read.
+//
+// planHasCollector alone cannot answer that. A collector goes into the plan
+// when it begins, not when it finishes, so a collector that started and
+// failed outright looks exactly like one that ran and found none. Asked that
+// way, a repository list that could not be read was reported as "the account
+// owns no public repository" and "the account has no Python repository of
+// its own", both as settled answers rather than as gaps: the empty truth
+// this tool exists to avoid.
+//
+// Any gap from the collector settles it, because this is only asked when the
+// list came back empty, and a collector with nothing listed returns before
+// it can record a gap about anything else. It is the same reasoning as
+// orgListRead in access.go, which had it right.
+func planEmptyListWasRead(t *Task, name string) bool {
+	if !planHasCollector(t, name) {
+		return false
+	}
+	for _, w := range t.Report().Warnings {
+		if w.Collector == name && w.IsGap() {
+			return false
+		}
+	}
+	return true
+}
+
 // planHasCollector reports whether a collector is part of this scan, run now
 // or carried over from a saved one. It is how "found nothing" is told from
 // "was never looked for" when a collector reads what another one gathered.

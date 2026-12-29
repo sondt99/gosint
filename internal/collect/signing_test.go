@@ -243,14 +243,34 @@ func TestX509IsNamedAndNotRead(t *testing.T) {
 func TestGitHubsOwnKeysAreNamed(t *testing.T) {
 	// Verified by reading live commits: these sign what is committed in
 	// the browser, across unrelated accounts, which no person's key does.
-	for _, id := range []string{"B5690EEEBB952194", "4AEE18F83AFDEB23", "968479A1AFF927E37D1A566BB5690EEEBB952194"} {
-		if _, ok := githubWebKeys[id]; !ok {
-			t.Errorf("%s is not in the table", id)
+	//
+	// Asked through pgpKeyID, which is how the collector asks. The table
+	// holds key ids, and a signature names its key by fingerprint as often
+	// as by id, so what has to hold is that every spelling of one of these
+	// reaches the same row. It is also why a lower case id now counts: a
+	// key id is hex, and hex has no case.
+	for _, id := range []string{
+		"B5690EEEBB952194",
+		"4AEE18F83AFDEB23",
+		"968479A1AFF927E37D1A566BB5690EEEBB952194",
+		"5DE3E0509C47EA3CF04A42D34AEE18F83AFDEB23",
+		"b5690eeebb952194",
+	} {
+		if _, ok := githubWebKeys[pgpKeyID(id)]; !ok {
+			t.Errorf("%s was not recognised as GitHub's own key", id)
 		}
 	}
-	// And a key that merely looks like one is not.
-	for _, id := range []string{"b5690eeebb952194", "B5690EEEBB95219", "B5690EEEBB952194A", ""} {
-		if _, ok := githubWebKeys[id]; ok {
+	// And a key that merely looks like one is not. A length the format
+	// does not use is handed back as it came, so none of these can reach a
+	// row by being narrowed into one.
+	for _, id := range []string{
+		"B5690EEEBB95219",
+		"B5690EEEBB952194A",
+		"",
+		"0123456789ABCDEF",
+		"968479A1AFF927E37D1A566B0123456789ABCDEF",
+	} {
+		if _, ok := githubWebKeys[pgpKeyID(id)]; ok {
 			t.Errorf("%q was taken for GitHub's own key", id)
 		}
 	}

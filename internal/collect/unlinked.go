@@ -136,7 +136,7 @@ func readOwnRepos(t *Task) ownRepoSet {
 		out.repos = append(out.repos, ownRepo{Repo: r, name: name, path: "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name)})
 	}
 	if !out.listed {
-		out.listed = planHasCollector(t, Repos{}.Name())
+		out.listed = planEmptyListWasRead(t, Repos{}.Name())
 	}
 	return out
 }

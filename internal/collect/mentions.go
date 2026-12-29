@@ -223,6 +223,43 @@ func (m Mentions) discussionsFromGraph(ctx context.Context, t *Task, query strin
 	return out, total, nil
 }
 
+// textAddressesAccount reports whether text writes @login as a mention of
+// this account and not as part of a longer one.
+//
+// A plain search for "@"+login matched a prefix, so a discussion that said
+// @benjamin was filed as addressing @ben, and not as a guess: the row was
+// stamped verified, with a note telling the reader the quoted passage
+// addresses the account by name. A login is letters, digits and hyphens, so
+// what follows the match decides whether the match is the whole name, and
+// what stands before the @ decides whether it is a mention at all rather
+// than the local part of an address like someone@benjamin.example.
+//
+// The same boundary, and for the same reason, as textLinksGitHubAccount.
+func textAddressesAccount(text, login string) bool {
+	lower, want := strings.ToLower(text), strings.ToLower(strings.TrimSpace(login))
+	if want == "" {
+		return false
+	}
+	isName := func(c byte) bool {
+		return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' || c == '-'
+	}
+	for from := 0; ; {
+		i := strings.Index(lower[from:], "@"+want)
+		if i < 0 {
+			return false
+		}
+		at := from + i
+		from = at + 1
+		if at > 0 && (isName(lower[at-1]) || lower[at-1] == '.') {
+			continue
+		}
+		if end := at + 1 + len(want); end < len(lower) && isName(lower[end]) {
+			continue
+		}
+		return true
+	}
+}
+
 func (m Mentions) discussionsFromPage(ctx context.Context, t *Task, query string) ([]model.Mention, int, error) {
 	hits, total, _, err := searchDiscussionsPage(ctx, t, query, 1)
 	if err != nil {
@@ -231,7 +268,7 @@ func (m Mentions) discussionsFromPage(ctx context.Context, t *Task, query string
 	out := make([]model.Mention, 0, len(hits))
 	for _, h := range hits {
 		conf, note := model.Inferred, "the account's name appears in this discussion or its comments. GitHub has no index of mentions for discussions, so this is a text match and could be another use of the same word"
-		if strings.Contains(strings.ToLower(h.Excerpt), "@"+strings.ToLower(t.Target)) {
+		if textAddressesAccount(h.Excerpt, t.Target) {
 			conf, note = model.Verified, "the matching passage, quoted in the excerpt, addresses the account as @"+t.Target
 		}
 		out = append(out, model.Mention{
