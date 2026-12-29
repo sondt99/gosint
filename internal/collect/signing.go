@@ -445,7 +445,11 @@ func summariseSigning(ctx context.Context, t *Task, collector string) {
 	}
 
 	if withVerdict == 0 {
-		t.Note(collector, "no commit in this scan records a signature or GitHub's verdict on one, so the keys this account signs with were not read. Only a full walk of the repositories returns them: the commit search this scan used instead returns neither")
+		// A gap and not a note: the sentence says the keys were not read,
+		// and a note is for a result that is complete as it stands. Recorded
+		// as one, an unread section was left out of Gaps() and shown to a
+		// reader as an account that signs nothing.
+		t.Warn(collector, "no commit in this scan records a signature or GitHub's verdict on one, so the keys this account signs with were not read. Only a full walk of the repositories returns them: the commit search this scan used instead returns neither")
 		return
 	}
 

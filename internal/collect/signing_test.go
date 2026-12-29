@@ -481,8 +481,15 @@ func TestSigningSaysNothingWasReadRatherThanShowingAnEmptySection(t *testing.T) 
 	if len(report.Signing) != 0 {
 		t.Errorf("keys were recorded from commits that carry no signature: %+v", report.Signing)
 	}
-	if !hasNote(report, "commits", "no commit in this scan records a signature") {
+	// A gap and not a note. The sentence says the keys were not read, and
+	// a note is for a result that is complete as it stands: filed as one,
+	// this section was left out of Gaps() and the reader was shown an
+	// account that signs nothing.
+	if !hasGap(report, "commits", "no commit in this scan records a signature") {
 		t.Errorf("the report does not say why: %v", report.Warnings)
+	}
+	if report.Gaps() == 0 {
+		t.Error("a section nobody could read is not counted among the gaps")
 	}
 	if _, ok := statOf(report, "Signed commits"); ok {
 		t.Errorf("a count of signed commits was published from commits that were never checked")

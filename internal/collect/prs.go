@@ -101,6 +101,8 @@ func (p PullRequests) Collect(ctx context.Context, t *Task) error {
 
 	login := t.Target
 	base := prQuery(login)
+	// foreign counts rows the search returned that name another account.
+	foreign := 0
 
 	from, to, dated := prRange(t)
 	if !dated {
@@ -218,6 +220,10 @@ func (p PullRequests) Collect(ctx context.Context, t *Task) error {
 					t.Warn(p.Name(), "GitHub flagged window %s as an incomplete search, so some PRs in it are missing", w)
 				}
 				for _, it := range res.Items {
+					if prRowForeign(it, login) {
+						foreign++
+						continue
+					}
 					pr, ok := prToModel(it, login, shown)
 					if !ok {
 						continue
@@ -257,6 +263,7 @@ func (p PullRequests) Collect(ctx context.Context, t *Task) error {
 	if capped > 0 {
 		t.Warn(p.Name(), "%d window(s) hit the 1000 result ceiling during paging, so their tail is missing", capped)
 	}
+	prForeignWarning(t, p.Name(), foreign)
 	if len(out) > 0 {
 		t.AddPRs(out...)
 	}
@@ -290,6 +297,8 @@ func (p PullRequests) sampleNewest(ctx context.Context, t *Task) error {
 
 	var out []model.PullRequest
 	total := 0
+	// foreign counts rows the search returned that name another account.
+	foreign := 0
 	// answered is set once a search page came back.
 	answered := false
 	shown := newStandings(t)
@@ -310,6 +319,10 @@ func (p PullRequests) sampleNewest(ctx context.Context, t *Task) error {
 		}
 		total, answered = res.TotalCount, true
 		for _, it := range res.Items {
+			if prRowForeign(it, login) {
+				foreign++
+				continue
+			}
 			if pr, ok := prToModel(it, login, shown); ok {
 				out = append(out, pr)
 			}
@@ -337,6 +350,7 @@ func (p PullRequests) sampleNewest(ctx context.Context, t *Task) error {
 	if total > len(out) {
 		t.Warn(p.Name(), "pull request list is a sample: the newest %d of %d. The totals are exact", len(out), total)
 	}
+	prForeignWarning(t, p.Name(), foreign)
 	stats := []model.Stat{{Label: "Pull requests", Value: total, Note: "exact total, from search"}}
 	if merged >= 0 {
 		stats = append(stats, model.Stat{Label: "Merged pull requests", Value: merged, Note: "exact total, from search"})
@@ -410,6 +424,29 @@ func prStanding(it prIssueItem, repo, target string, shown *standings) string {
 	}
 	word, _ := shown.own(repo, it.AuthorAssociation)
 	return word
+}
+
+// prRowForeign reports whether a search row is somebody else's pull request.
+//
+// prStanding already measured this and answered half of it: a row naming
+// somebody else carries their standing, so the standing was dropped. The row
+// itself stayed, and that is the other half. Listed, it is another account's
+// work under "pull requests the account authored", marked verified, counted
+// in the totals, and scored as a relationship with that repository's owner.
+//
+// issues.go asks the same question of the same search and drops the row. A
+// row that names nobody cannot be checked and is left to the query, as
+// issues.go leaves it.
+func prRowForeign(it prIssueItem, target string) bool {
+	return it.User != nil && it.User.Login != "" && !strings.EqualFold(it.User.Login, target)
+}
+
+// prForeignWarning says how many rows named somebody else, so that dropping
+// them is not a silent loss.
+func prForeignWarning(t *Task, collector string, foreign int) {
+	if foreign > 0 {
+		t.Warn(collector, "%d row(s) the pull request search returned named another account as the author and were left out: they are not this account's pull requests", foreign)
+	}
 }
 
 // prToModel maps one search hit. It reports false for a hit that is not a pull

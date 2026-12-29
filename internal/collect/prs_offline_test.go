@@ -337,7 +337,8 @@ func TestPRKeepsTheStandingOfItsAuthor(t *testing.T) {
 		// A row that names no author cannot be checked, and is left to the
 		// query that asked for the account's own.
 		prHit{Repo: "octo-labs/engine", Number: 5, Association: "FIRST_TIME_CONTRIBUTOR"},
-		// Rows that name somebody else carry somebody else's standing.
+		// Rows that name somebody else are somebody else's pull requests,
+		// standing and all, and are not listed as this account's.
 		prHit{Repo: "acme-corp/platform", Number: 6, Association: "MEMBER", Author: "target-bot"},
 		prHit{Repo: "acme-corp/platform", Number: 7, Association: "COLLABORATOR", Author: "a-friend"},
 		// Not a standing at all.
@@ -359,18 +360,21 @@ func TestPRKeepsTheStandingOfItsAuthor(t *testing.T) {
 		"target/app#3":         "OWNER",
 		"open-org/site#4":      "MEMBER",
 		"octo-labs/engine#5":   "FIRST_TIME_CONTRIBUTOR",
-		"acme-corp/platform#6": "",
-		"acme-corp/platform#7": "",
 		"acme-corp/platform#8": "",
 		"acme-corp/platform#9": "",
 	}
 	if got := prStandings(report); !reflect.DeepEqual(got, want) {
 		t.Errorf("standings = %v, want %v", got, want)
 	}
-	// Nothing was replaced, so nothing is said: the row by target-bot was
-	// not the account's standing to begin with.
-	if len(report.Warnings) != 0 {
-		t.Errorf("warnings = %v, want none", report.Warnings)
+	// Dropping them is not a silent loss: the report says how many rows the
+	// search returned that were somebody else's.
+	if !hasGap(report, "prs", "named another account as the author") {
+		t.Errorf("the rows left out are not accounted for: %v", report.Warnings)
+	}
+	for _, w := range report.Warnings {
+		if strings.Contains(w.Message, "named another account") && !strings.Contains(w.Message, "2 row(s)") {
+			t.Errorf("the count is wrong: %q", w.Message)
+		}
 	}
 }
 
