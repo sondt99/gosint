@@ -185,10 +185,18 @@ type csvTable struct {
 // read from it.
 var csvTables = []csvTable{
 	{SectionRepos,
-		[]string{"full_name", "relation", "fork", "archived", "stars", "forks", "language", "license", "created_at", "pushed_at", "confidence"},
+		// partial says only the name and owner were read. Without it the
+		// unread columns are written as 0 and blank, which is a measured
+		// zero and a measured absence, and the confidence column says
+		// "verified" of the one thing that was read.
+		[]string{"full_name", "relation", "partial", "fork", "archived", "stars", "forks", "language", "license", "created_at", "pushed_at", "confidence"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.Repos {
-				out = append(out, []string{v.FullName, v.Relation, b(v.Fork), b(v.Archived), itoa(v.Stars), itoa(v.Forks), v.Language, v.License, d(v.CreatedAt), d(v.PushedAt), string(v.Prov.Confidence)})
+				stars, forks := itoa(v.Stars), itoa(v.Forks)
+				if v.Partial {
+					stars, forks = "", ""
+				}
+				out = append(out, []string{v.FullName, v.Relation, b(v.Partial), b(v.Fork), b(v.Archived), stars, forks, v.Language, v.License, d(v.CreatedAt), d(v.PushedAt), string(v.Prov.Confidence)})
 			}
 			return out
 		}},
@@ -197,10 +205,14 @@ var csvTables = []csvTable{
 		// not GitHub's verdict on it: "gpg_verified" is the verdict and
 		// "sig_reason" is the word GitHub gives for it. A sig_kind of "web"
 		// is GitHub's own key, which signs what is committed in a browser.
+		// co_authors holds the names, joined like every other list valued
+		// column in this file. It held a COUNT, under a plural noun, so a
+		// reader filtering it for a name found nothing and read it as
+		// absence, and "2" could not be told from a co-author named 2.
 		[]string{"sha", "repo", "authored_at", "author_name", "author_email", "gpg_verified", "sig_kind", "sig_key", "sig_reason", "co_authors", "subject"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.Commits {
-				out = append(out, []string{v.SHA, v.Repo, d(v.AuthoredAt), v.AuthorName, v.AuthorEmail, verdict(v.Verified), v.SigKind, v.SigKey, v.SigReason, strconv.Itoa(len(v.CoAuthors)), subject(v.Message)})
+				out = append(out, []string{v.SHA, v.Repo, d(v.AuthoredAt), v.AuthorName, v.AuthorEmail, verdict(v.Verified), v.SigKind, v.SigKey, v.SigReason, strings.Join(v.CoAuthors, "|"), subject(v.Message)})
 			}
 			return out
 		}},
@@ -216,22 +228,36 @@ var csvTables = []csvTable{
 			return out
 		}},
 	{SectionAdvisories,
-		[]string{"ghsa_id", "cve_id", "severity", "cvss", "repository", "target_role", "published_at", "summary"},
+		// A row whose detail record was never fetched holds a GHSA id and a
+		// URL and nothing else. Formatting its score as "%.1f" published
+		// 0.0, which is a VALID CVSS meaning "None": an unread record
+		// stated as a measured verdict of harmless. The JSON omits the
+		// field entirely for the same row, so the two formats of one report
+		// disagreed. The confidence and note columns are what say which.
+		[]string{"ghsa_id", "cve_id", "severity", "cvss", "repository", "target_role", "published_at", "summary", "confidence", "note"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.Advisories {
-				out = append(out, []string{v.GHSAID, v.CVEID, v.Severity, fmt.Sprintf("%.1f", v.CVSSScore), v.Repository, v.TargetRole, d(v.PublishedAt), v.Summary})
+				cvss := ""
+				if v.CVSSScore > 0 {
+					cvss = fmt.Sprintf("%.1f", v.CVSSScore)
+				}
+				out = append(out, []string{v.GHSAID, v.CVEID, v.Severity, cvss, v.Repository, v.TargetRole, d(v.PublishedAt), v.Summary, string(v.Prov.Confidence), v.Prov.Note})
 			}
 			return out
 		}},
 	{SectionEmails,
-		[]string{"address", "count", "github_noreply", "github_user_id", "names", "sources", "first_seen", "last_seen"},
+		// Attributing an address to an account is the strongest claim this
+		// tool makes, and this was the one table that dropped the mark
+		// separating what GitHub published from what the tool inferred off
+		// self asserted commit metadata.
+		[]string{"address", "count", "github_noreply", "github_user_id", "names", "sources", "first_seen", "last_seen", "confidence", "note"},
 		func(r *model.Report) (out [][]string) {
 			for _, v := range r.Emails {
 				kinds := make([]string, 0, len(v.Sources))
 				for _, s := range v.Sources {
 					kinds = append(kinds, s.Kind)
 				}
-				out = append(out, []string{v.Address, itoa(v.Count), b(v.NoReply), strconv.FormatInt(v.UserID, 10), strings.Join(v.Names, "|"), strings.Join(uniq(kinds), "|"), dp(v.FirstAt), dp(v.LastAt)})
+				out = append(out, []string{v.Address, itoa(v.Count), b(v.NoReply), strconv.FormatInt(v.UserID, 10), strings.Join(v.Names, "|"), strings.Join(uniq(kinds), "|"), dp(v.FirstAt), dp(v.LastAt), string(v.Prov.Confidence), v.Prov.Note})
 			}
 			return out
 		}},
@@ -594,7 +620,16 @@ func Markdown(w io.Writer, r *model.Report) error {
 
 	p("# gosint report: %s", escape(r.Target))
 	p("")
-	p("Scanned %s, finished in %s.", r.StartedAt.Format(time.RFC3339), r.FinishedAt.Sub(r.StartedAt).Round(time.Second))
+	// UTC like every other date in this document, which this one alone was
+	// not, and guarded: a report with no finish time saturates the
+	// subtraction into a duration of -2562047h, and a report arrives from
+	// the client on the render endpoint.
+	when := r.StartedAt.UTC().Format(time.RFC3339)
+	if r.FinishedAt.IsZero() || r.FinishedAt.Before(r.StartedAt) {
+		p("Scanned %s. How long it took was not recorded.", when)
+	} else {
+		p("Scanned %s, finished in %s.", when, r.FinishedAt.Sub(r.StartedAt).Round(time.Second))
+	}
 	p("")
 
 	// What the account says about itself beyond the profile record is read by
@@ -648,14 +683,27 @@ func Markdown(w io.Writer, r *model.Report) error {
 	if len(r.Advisories) > 0 {
 		p("## Security advisories credited")
 		p("")
-		p("| GHSA | CVE | Severity | Repository | Role |")
-		p("|---|---|---|---|---|")
+		// A row whose detail record was never fetched holds a GHSA id and
+		// nothing else, and every other cell comes out as a dash, which
+		// reads "no CVE, no severity, no repository" rather than "not
+		// read". The last column is what tells them apart.
+		p("| GHSA | CVE | Severity | Repository | Role | Read |")
+		p("|---|---|---|---|---|---|")
 		for _, a := range r.Advisories {
 			id := escape(a.GHSAID)
-			if strings.HasPrefix(a.URL, "https://github.com/advisories/") && !strings.ContainsAny(a.URL, " ()<>\"") {
-				id = "[" + id + "](" + a.URL + ")"
+			// Through linkTarget like every other link in this file. The
+			// character set checked here before missed newline, tab, pipe,
+			// backslash and backtick, any of which ends the table row or
+			// splits the cell, and the URL arrives from the client on the
+			// render endpoint.
+			if u, ok := linkTarget(a.URL); ok && strings.HasPrefix(a.URL, "https://github.com/advisories/") {
+				id = "[" + id + "](" + u + ")"
 			}
-			p("| %s | %s | %s | %s | %s |", id, dash(escape(a.CVEID)), dash(escape(a.Severity)), dash(escape(trimRepo(a.Repository))), dash(escape(a.TargetRole)))
+			read := "in full"
+			if a.Prov.Confidence != model.Verified {
+				read = dash(escape(a.Prov.Note))
+			}
+			p("| %s | %s | %s | %s | %s | %s |", id, dash(escape(a.CVEID)), dash(escape(a.Severity)), dash(escape(trimRepo(a.Repository))), dash(escape(a.TargetRole)), read)
 		}
 		p("")
 	}
@@ -684,14 +732,26 @@ func Markdown(w io.Writer, r *model.Report) error {
 	if len(r.Emails) > 0 {
 		p("## Email addresses")
 		p("")
-		p("| Address | Sightings | Sources | First seen | Last seen |")
-		p("|---|---:|---|---|---|")
+		// Attributing an address to an account is the strongest claim this
+		// tool makes, and this was the one table that listed an address the
+		// tool inferred off self asserted commit metadata beside one the
+		// account published itself, with nothing between them.
+		p("| Address | Sightings | Sources | First seen | Last seen | Confidence |")
+		p("|---|---:|---|---|---|---|")
 		for _, e := range r.Emails {
 			kinds := make([]string, 0, len(e.Sources))
 			for _, s := range e.Sources {
 				kinds = append(kinds, s.Kind)
 			}
-			p("| %s | %d | %s | %s | %s |", codeSpan(e.Address), e.Count, escape(strings.Join(uniq(kinds), ", ")), dp(e.FirstAt), dp(e.LastAt))
+			mark := string(e.Prov.Confidence)
+			if e.Prov.Confidence == model.Inferred {
+				mark = "**inferred**"
+			}
+			p("| %s | %d | %s | %s | %s | %s |", codeSpan(e.Address), e.Count, escape(strings.Join(uniq(kinds), ", ")), dp(e.FirstAt), dp(e.LastAt), dash(mark))
+		}
+		if note := emailNote(r.Emails); note != "" {
+			p("")
+			p("%s", note)
 		}
 		p("")
 	}
@@ -810,7 +870,11 @@ func Markdown(w io.Writer, r *model.Report) error {
 	mdRemoved(p, r.Removed)
 
 	if len(r.Activity) > 0 {
-		first, last := r.Activity[len(r.Activity)-1].At, r.Activity[0].At
+		// Off the timestamps, not off slice position. The collector sorts
+		// these, but Markdown also renders a report loaded from a file or
+		// posted to the render endpoint, which is bound to no order, and
+		// reading the span positionally printed it backwards.
+		first, last := activitySpan(r.Activity)
 		p("## Recent public activity")
 		p("")
 		p("A window, not a history: %d events from %s to %s. GitHub keeps only the newest few hundred.", len(r.Activity), d(first), d(last))
@@ -837,7 +901,12 @@ func Markdown(w io.Writer, r *model.Report) error {
 		p("")
 		p("| Repository | Starred on | Language |")
 		p("|---|---|---|")
-		for i, s := range r.Starred {
+		// Sorted here, because the heading says "newest" and a report
+		// loaded from a file is bound to no order. Every other section
+		// that makes this claim re-derives it the same way.
+		stars := append([]model.Star(nil), r.Starred...)
+		sort.SliceStable(stars, func(i, j int) bool { return stars[i].StarredAt.After(stars[j].StarredAt) })
+		for i, s := range stars {
 			if i >= 20 {
 				break
 			}
@@ -851,14 +920,28 @@ func Markdown(w io.Writer, r *model.Report) error {
 	if len(r.Contribs) > 0 {
 		p("## Contributions by year")
 		p("")
-		p("| Year | Commits | PRs | Reviews | Private (count only) |")
-		p("|---:|---:|---:|---:|---:|")
-		total := 0
+		// Issues and repositories created are in the record and were left
+		// out of the one format a person actually reads. So was Saturated,
+		// which the CSV and the TUI both carry: a year the repository cap
+		// truncated is a number with a caveat attached, and printing it
+		// bare makes it look exact.
+		p("| Year | Commits | PRs | Reviews | Issues | Repos created | Private (count only) | Exact |")
+		p("|---:|---:|---:|---:|---:|---:|---:|---|")
+		total, capped := 0, 0
 		for _, c := range r.Contribs {
-			p("| %d | %d | %d | %d | %d |", c.Year, c.Commits, c.PRs, c.Reviews, c.PrivateContributions)
+			exact := "yes"
+			if c.Saturated {
+				exact, capped = "**no, truncated**", capped+1
+			}
+			p("| %d | %d | %d | %d | %d | %d | %d | %s |",
+				c.Year, c.Commits, c.PRs, c.Reviews, c.Issues, c.ReposCreated, c.PrivateContributions, exact)
 			total += c.PrivateContributions
 		}
 		p("")
+		if capped > 0 {
+			p("%s hit the repository cap on the per repository tally, so the breakdown behind them is short of the total beside it.", plural(capped, "year", "years"))
+			p("")
+		}
 		if total > 0 {
 			p("%d private contributions are visible as a count only. GitHub never exposes which repositories they belong to.", total)
 			p("")
@@ -875,14 +958,28 @@ func Markdown(w io.Writer, r *model.Report) error {
 		p("| Repository | Relation | Stars | Language | Last push |")
 		p("|---|---|---:|---|---|")
 		rs := append([]model.Repo(nil), r.Repos...)
-		sort.Slice(rs, func(i, j int) bool { return rs[i].Stars > rs[j].Stars })
+		// Stable: most repositories share a star count, usually zero, so an
+		// unstable sort changes which ones make the table, and which the
+		// "N more omitted" line hides, between runs on the same report.
+		sort.SliceStable(rs, func(i, j int) bool { return rs[i].Stars > rs[j].Stars })
+		partial := 0
 		for i, v := range rs {
 			if i >= 40 {
 				p("")
 				p("%d more repositories omitted from this table. Use the JSON or CSV export for the full list.", len(rs)-40)
 				break
 			}
-			p("| %s | %s | %d | %s | %s |", escape(v.FullName), escape(v.Relation), v.Stars, dash(escape(v.Language)), d(v.PushedAt))
+			// A repository known only from a commit has no stars, language
+			// or dates read. Printed as 0 and blank they read as measured.
+			stars := itoa(v.Stars)
+			if v.Partial {
+				stars, partial = "not read", partial+1
+			}
+			p("| %s | %s | %s | %s | %s |", escape(v.FullName), escape(v.Relation), stars, dash(escape(v.Language)), d(v.PushedAt))
+		}
+		if partial > 0 {
+			p("")
+			p("%s of these were seen through a commit rather than listed, so their stars, language and dates were never fetched: those are unknown here, not zero.", plural(partial, "row", "rows"))
 		}
 		p("")
 	}
@@ -2559,4 +2656,45 @@ func uniq(xs []string) []string {
 		out = append(out, x)
 	}
 	return out
+}
+
+// emailNote is what the confidence column above means, said once rather
+// than repeated in every row. Empty when every address was published by the
+// account itself and there is nothing to explain.
+func emailNote(in []model.Email) string {
+	n := 0
+	for _, e := range in {
+		if e.Prov.Confidence == model.Inferred {
+			n++
+		}
+	}
+	if n == 0 {
+		return ""
+	}
+	which := "One address here was"
+	if n > 1 {
+		which = fmt.Sprintf("%d of these addresses were", n)
+	}
+	return which + " not published by the account. They were read out of commit metadata, " +
+		"which whoever made the commit wrote themselves, so the address is what a commit claims and not what GitHub states."
+}
+
+// activitySpan is the earliest and latest timestamp in a window of events.
+//
+// Read off slice position, a window that arrives in any other order prints
+// its endpoints backwards, which is a wrong date range rather than a
+// mislabelled list.
+func activitySpan(in []model.Activity) (first, last time.Time) {
+	for _, a := range in {
+		if a.At.IsZero() {
+			continue
+		}
+		if first.IsZero() || a.At.Before(first) {
+			first = a.At
+		}
+		if last.IsZero() || a.At.After(last) {
+			last = a.At
+		}
+	}
+	return first, last
 }

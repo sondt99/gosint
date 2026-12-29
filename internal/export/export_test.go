@@ -1428,3 +1428,109 @@ func fillReport(t *testing.T, v reflect.Value, path string) {
 		t.Fatalf("%s is a %s, which this test cannot fill: teach it to, so the field is checked and not skipped", path, v.Kind())
 	}
 }
+
+// TestAnUnreadRecordIsNeverPublishedAsAMeasurement. Three tables printed a
+// value where nothing had been read: a repository seen through a commit got
+// "0 stars", an advisory whose detail record was skipped got CVSS 0.0, which
+// is a valid score meaning "None", and an email the tool inferred off commit
+// metadata sat beside one the account published with nothing between them.
+func TestAnUnreadRecordIsNeverPublishedAsAMeasurement(t *testing.T) {
+	r := &model.Report{
+		Schema: model.SchemaVersion, Target: "octocat",
+		Profile: &model.Profile{Login: "octocat", ID: 1},
+		Repos: []model.Repo{
+			{FullName: "other/seen", Relation: "contributed", Partial: true,
+				Prov: model.Provenance{Confidence: model.Verified}},
+			{FullName: "octocat/real", Relation: "owned", Stars: 0,
+				Prov: model.Provenance{Confidence: model.Verified}},
+		},
+		Advisories: []model.Advisory{
+			{GHSAID: "GHSA-aaaa-bbbb-cccc", URL: "https://github.com/advisories/GHSA-aaaa-bbbb-cccc",
+				Prov: model.Provenance{Confidence: model.Inferred, Note: "the full record was not fetched"}},
+		},
+		Emails: []model.Email{
+			{Address: "guess@example.com", Count: 2, Prov: model.Provenance{Confidence: model.Inferred}},
+		},
+	}
+
+	var md strings.Builder
+	if err := Markdown(&md, r); err != nil {
+		t.Fatal(err)
+	}
+	doc := md.String()
+	if !strings.Contains(doc, "not read") {
+		t.Errorf("the repository seen through a commit is not marked: %s", doc)
+	}
+	if !strings.Contains(doc, "unknown here, not zero") {
+		t.Errorf("nothing says the unread columns are unknown: %s", doc)
+	}
+	if !strings.Contains(doc, "the full record was not fetched") {
+		t.Errorf("the advisory does not say what went unread: %s", doc)
+	}
+	if !strings.Contains(doc, "**inferred**") || !strings.Contains(doc, "not published by the account") {
+		t.Errorf("the inferred address is not marked: %s", doc)
+	}
+
+	// The CSV has to agree with it. An unread score is empty, not 0.0.
+	var csv strings.Builder
+	if err := CSV(&csv, r, SectionAdvisories); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(csv.String(), "0.0") {
+		t.Errorf("an unread CVSS was published as a measured score of harmless: %s", csv.String())
+	}
+	csv.Reset()
+	if err := CSV(&csv, r, SectionRepos); err != nil {
+		t.Fatal(err)
+	}
+	rows := csv.String()
+	if !strings.Contains(rows, "partial") {
+		t.Errorf("the repos CSV does not say which rows hold only a name: %s", rows)
+	}
+	if strings.Contains(rows, "other/seen,contributed,true,false,false,0,0") {
+		t.Errorf("an unread star and fork count were published as zero: %s", rows)
+	}
+}
+
+// TestADurationIsNotPrintedFromATimeThatWasNeverSet. Markdown renders a
+// report posted to the render endpoint as well as one just collected, and
+// subtracting a zero finish time saturates into -2562047h47m17s.
+func TestADurationIsNotPrintedFromATimeThatWasNeverSet(t *testing.T) {
+	r := &model.Report{
+		Schema: model.SchemaVersion, Target: "octocat",
+		StartedAt: time.Date(2026, 5, 1, 10, 0, 0, 0, time.UTC),
+		Profile:   &model.Profile{Login: "octocat", ID: 1},
+	}
+	var md strings.Builder
+	if err := Markdown(&md, r); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(md.String(), "-2562047") || strings.Contains(md.String(), "finished in -") {
+		t.Errorf("a saturated duration was published: %s", md.String())
+	}
+	if !strings.Contains(md.String(), "not recorded") {
+		t.Errorf("nothing says the duration was not recorded: %s", md.String())
+	}
+}
+
+// TestAWindowReadsItsEndpointsOffTheTimestamps, not off slice position. A
+// report loaded from a file or posted in is bound to no order, and reading
+// the span positionally printed the date range backwards.
+func TestAWindowReadsItsEndpointsOffTheTimestamps(t *testing.T) {
+	early := time.Date(2025, 1, 2, 0, 0, 0, 0, time.UTC)
+	late := time.Date(2026, 11, 3, 0, 0, 0, 0, time.UTC)
+	r := &model.Report{
+		Schema: model.SchemaVersion, Target: "octocat",
+		Profile: &model.Profile{Login: "octocat", ID: 1},
+		// Oldest first: the order a stored report need not keep.
+		Activity: []model.Activity{{Kind: "PushEvent", At: early}, {Kind: "PushEvent", At: late}},
+	}
+	var md strings.Builder
+	if err := Markdown(&md, r); err != nil {
+		t.Fatal(err)
+	}
+	want := "from 2025-01-02 to 2026-11-03"
+	if !strings.Contains(md.String(), want) {
+		t.Errorf("the window does not read %q: %s", want, md.String())
+	}
+}

@@ -45,11 +45,17 @@ func RepoHistoryMarkdown(w io.Writer, h *model.RepoHistory) error {
 	if h.Author != "" {
 		p("%d commits by this account were read%s: %s.", h.CommitsRead, span, whole)
 	} else {
-		by := fmt.Sprintf("%d authors", len(h.Authors))
-		if len(h.Authors) == 1 {
-			by = "one author"
+		// A count of zero here means the author summary was not collected,
+		// not that the commits are by nobody, and "by 0 authors" states the
+		// second. The sentence is simply left off.
+		switch n := len(h.Authors); {
+		case n == 1:
+			p("%d commits were read%s: %s. They are by one author.", h.CommitsRead, span, whole)
+		case n > 1:
+			p("%d commits were read%s: %s. They are by %d authors.", h.CommitsRead, span, whole, n)
+		default:
+			p("%d commits were read%s: %s. Who they are by was not worked out.", h.CommitsRead, span, whole)
 		}
-		p("%d commits were read%s: %s. They are by %s.", h.CommitsRead, span, whole, by)
 	}
 	p("")
 
@@ -104,15 +110,17 @@ func RepoHistoryMarkdown(w io.Writer, h *model.RepoHistory) error {
 	}
 
 	if len(h.Commits) > 0 {
-		signed := 0
+		signed, undated := 0, 0
 		years := map[int]int{}
 		for _, c := range h.Commits {
 			if c.Signed() {
 				signed++
 			}
-			if !c.AuthoredAt.IsZero() {
-				years[c.AuthoredAt.UTC().Year()]++
+			if c.AuthoredAt.IsZero() {
+				undated++
+				continue
 			}
+			years[c.AuthoredAt.UTC().Year()]++
 		}
 		p("## Over time")
 		p("")
@@ -128,19 +136,31 @@ func RepoHistoryMarkdown(w io.Writer, h *model.RepoHistory) error {
 		for _, y := range order {
 			p("| %d | %d |", y, years[y])
 		}
+		if undated > 0 {
+			// The column used to sum to fewer commits than the sentence
+			// above counted, with nothing saying why.
+			p("")
+			p("%s carried no author date and are in none of these years.", plural(undated, "commit", "commits"))
+		}
 		p("")
 
 		p("## Commits, newest first")
 		p("")
-		for i, c := range h.Commits {
+		// Sorted here, because the heading says so and a history read back
+		// from JSON is bound to no order. Without it the truncation below
+		// drops whatever happens to be at the tail.
+		shown := append([]model.Commit(nil), h.Commits...)
+		sort.SliceStable(shown, func(i, j int) bool { return shown[i].AuthoredAt.After(shown[j].AuthoredAt) })
+		for i, c := range shown {
 			if i == repoCommitsShown {
 				p("- and %d more, all of them in the JSON output", len(h.Commits)-repoCommitsShown)
 				break
 			}
-			sha := c.SHA
-			if len(sha) > 8 {
-				sha = sha[:8]
-			}
+			// ShortID, the package's own, which counts runes: slicing
+			// bytes can split a UTF-8 sequence and emit invalid UTF-8 for
+			// a SHA that is not hex, which a history read from JSON need
+			// not be.
+			sha := ShortID(c.SHA)
 			p("- %s %s %s", d(c.AuthoredAt), codeSpan(sha), escape(subject(c.Message)))
 		}
 		p("")
@@ -158,5 +178,15 @@ func percent(part, whole int) string {
 	if whole <= 0 {
 		return "n/a"
 	}
-	return fmt.Sprintf("%d%%", (part*100+whole/2)/whole)
+	v := (part*100 + whole/2) / whole
+	// The two endpoints are claims, not roundings. 100% says "every one of
+	// them" and 0% says "not one", so a single commit the other way has to
+	// keep them off those words: 299 of 300 verified is not all of them.
+	switch {
+	case v >= 100 && part < whole:
+		return ">99%"
+	case v <= 0 && part > 0:
+		return "<1%"
+	}
+	return fmt.Sprintf("%d%%", v)
 }
