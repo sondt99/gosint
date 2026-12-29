@@ -154,8 +154,19 @@ type Options struct {
 // address on each. That recovers most of what the GraphQL calendar would have
 // given, which was thought lost without a token until it was measured.
 func (o Options) Anonymous() Options {
+	// clamp is for an option documented as "0 means no cap": zero asks for
+	// everything, so an anonymous scan gives it the anonymous ceiling.
 	clamp := func(v *int, max int) {
 		if *v <= 0 || *v > max {
+			*v = max
+		}
+	}
+	// cap is for an option documented as "0 turns the collector off". There
+	// zero is an answer and not a blank, and clamping it to a positive page
+	// budget ran a collector the caller had switched off, spending an
+	// allowance they were trying to save. Negative is still a blank.
+	cap := func(v *int, max int) {
+		if *v < 0 || *v > max {
 			*v = max
 		}
 	}
@@ -171,20 +182,20 @@ func (o Options) Anonymous() Options {
 	clamp(&o.FollowPages, 2)
 	clamp(&o.AdvisoryDetailCap, 10)
 	clamp(&o.RelationTop, 60)
-	clamp(&o.CommitSearchPages, 6)
-	clamp(&o.PRSearchPages, 1)
-	clamp(&o.StarPages, 1)
+	cap(&o.CommitSearchPages, 6)
+	cap(&o.PRSearchPages, 1)
+	cap(&o.StarPages, 1)
 	clamp(&o.ActivityPages, 1)
-	clamp(&o.MentionPages, 1)
-	clamp(&o.DiscussionPages, 1)
+	cap(&o.MentionPages, 1)
+	cap(&o.DiscussionPages, 1)
 	clamp(&o.CommentPages, 1)
 	clamp(&o.CoAuthorLookups, 2)
-	clamp(&o.IssuePages, 1)
+	cap(&o.IssuePages, 1)
 	// One core call each, out of sixty an hour.
-	clamp(&o.RemovedLookups, 5)
+	cap(&o.RemovedLookups, 5)
 	// One core call, out of sixty an hour that every visitor of a
 	// deployment shares: measured, a scan already spends about 28 of them.
-	clamp(&o.UnlinkedRepos, 1)
+	cap(&o.UnlinkedRepos, 1)
 	// Each needs a token: the Pages record refuses an anonymous caller,
 	// and GraphQL and code search have no anonymous allowance at all.
 	o.FootprintRepos = 0
@@ -294,11 +305,17 @@ func NewTask(c *ghclient.Client, target string, opts Options) *Task {
 }
 
 // Report returns a copy of the accumulated report.
+//
+// A real copy. Assigning the struct copies the pointers and the slice
+// headers, so Profile, Extras and Circle were shared and every slice shared
+// its backing array with the task. Nothing writes through them today, which
+// is why this never showed, but a caller who sorted rep.Repos or cleared
+// rep.Profile.Email would have been writing into a running scan, and the
+// doc here promises otherwise.
 func (t *Task) Report() model.Report {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	r := t.report
-	return r
+	return t.report.Clone()
 }
 
 // Finish stamps the completion time and returns the final report.
@@ -312,7 +329,9 @@ func (t *Task) Finish() model.Report {
 			"%d private repository/repositories were kept out of this report. The token running the scan could see them, an outside observer cannot, and a report on public exposure must read the same whoever runs it",
 			t.privateDropped))
 	}
-	return t.report
+	// A real copy, as Report gives: the task is not finished with in the
+	// sense of unreachable, and the caller owns what it is handed.
+	return t.report.Clone()
 }
 
 // publicOnlyLocked is the one door every repository passes through.
