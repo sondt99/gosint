@@ -25,7 +25,12 @@ const claimContact = "privacy@example.com"
 // that a test reads the same way twice.
 const (
 	standingToken = "gosint-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
-	otherToken    = "gosint-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+	// standingSecret is the private half of that claim: the string an acting
+	// request has to carry. The published half shows the account agreed;
+	// this one shows it is the account asking, which the published half
+	// cannot do, because the instructions require it to be world readable.
+	standingSecret = "gosint-CCCCCCCCCCCCCCCCCCCCCCCCCCCCCCCC"
+	otherToken     = "gosint-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
 )
 
 /* ------------------------------------------------------------- the fakes --- */
@@ -52,24 +57,31 @@ func newFakeClaims() *fakeClaims { return &fakeClaims{fakeDB: newFakeDB()} }
 // standingFor is a store where a string has been issued for a login and is
 // still live, which is where both acting routes start.
 func standingFor(login, token string) *fakeClaims {
+	return standingWith(login, token, standingSecret)
+}
+
+// standingWith is standingFor with the private half named, for the tests
+// that are about that half.
+func standingWith(login, token, secret string) *fakeClaims {
 	f := newFakeClaims()
 	f.standing = true
 	f.claim = pgstore.Claim{
-		Login: login, Token: token,
+		Login: login, Token: token, Secret: secret,
 		IssuedAt:  time.Now().UTC().Add(-time.Minute),
 		ExpiresAt: time.Now().UTC().Add(pgstore.ClaimLife),
 	}
 	return f
 }
 
-func (f *fakeClaims) IssueClaim(_ context.Context, login, token string) (pgstore.Claim, error) {
+func (f *fakeClaims) IssueClaim(_ context.Context, login, token, secret string) (pgstore.Claim, error) {
 	if f.issueErr != nil {
 		return pgstore.Claim{}, f.issueErr
 	}
 	f.minted = append(f.minted, token)
+	f.minted = append(f.minted, secret)
 	if !f.standing {
 		f.claim = pgstore.Claim{
-			Login: login, Token: token,
+			Login: login, Token: token, Secret: secret,
 			IssuedAt:  time.Now().UTC(),
 			ExpiresAt: time.Now().UTC().Add(pgstore.ClaimLife),
 		}
@@ -239,8 +251,8 @@ func TestClaimingIsOffUnlessTheOwnerTurnsItOn(t *testing.T) {
 			useStore(t, f, nil)
 			for _, call := range []struct{ method, url string }{
 				{http.MethodPost, "/api/claim?login=octocat"},
-				{http.MethodPost, "/api/claim?login=octocat&verify=1&proof=" + standingToken},
-				{http.MethodDelete, "/api/claim?login=octocat&proof=" + standingToken},
+				{http.MethodPost, "/api/claim?login=octocat&verify=1&proof=" + standingSecret},
+				{http.MethodDelete, "/api/claim?login=octocat&proof=" + standingSecret},
 			} {
 				rec := askClaim(call.method, call.url)
 				if rec.Code != http.StatusForbidden {
@@ -262,8 +274,8 @@ func TestClaimingRefusesWhatCouldNotBeALogin(t *testing.T) {
 	for _, call := range []struct{ method, url string }{
 		{http.MethodPost, "/api/claim"},
 		{http.MethodPost, "/api/claim?login=not--valid"},
-		{http.MethodPost, "/api/claim?login=octocat%2F..%2Fadmin&verify=1&proof=" + standingToken},
-		{http.MethodDelete, "/api/claim?login=-nope&proof=" + standingToken},
+		{http.MethodPost, "/api/claim?login=octocat%2F..%2Fadmin&verify=1&proof=" + standingSecret},
+		{http.MethodDelete, "/api/claim?login=-nope&proof=" + standingSecret},
 	} {
 		rec := askClaim(call.method, call.url)
 		if rec.Code != http.StatusBadRequest {
@@ -308,11 +320,19 @@ func TestAskingForAString(t *testing.T) {
 	if got.Mode != "claim" || got.Login != "octocat" || got.Live || got.Verified {
 		t.Errorf("claim = %+v, want a new string for octocat", got)
 	}
-	if !pgstore.ValidClaimToken(got.Proof) {
-		t.Errorf("the string handed out is not one this store would accept: %q", got.Proof)
+	// Two strings, and they are not the same string. One is published and
+	// one is kept: with one doing both jobs, anybody who read the gist
+	// could take the page down or force a rescan.
+	for what, v := range map[string]string{"publish": got.Publish, "proof": got.Proof} {
+		if !pgstore.ValidClaimToken(v) {
+			t.Errorf("the %s string is not one this store would accept: %q", what, v)
+		}
+		if strings.Contains(strings.ToLower(v), "octocat") {
+			t.Errorf("the %s string is made out of the login: %q", what, v)
+		}
 	}
-	if strings.Contains(strings.ToLower(got.Proof), "octocat") {
-		t.Errorf("the string is made out of the login: %q", got.Proof)
+	if got.Publish == got.Proof {
+		t.Errorf("both halves are the same string: %q", got.Proof)
 	}
 	if left := time.Until(got.ExpiresAt); left <= 0 || left > pgstore.ClaimLife+time.Minute {
 		t.Errorf("the string stands for %v, want about %v", left, pgstore.ClaimLife)
@@ -323,7 +343,14 @@ func TestAskingForAString(t *testing.T) {
 	// The instructions have to carry the whole of it: what to publish, where,
 	// and that a file's contents are not read.
 	steps := strings.Join(got.Steps, " ")
-	for _, says := range []string{"PUBLIC gist", "description", "file name", got.Proof, "verify=1"} {
+	// The published half is in the instructions; the private half is not
+	// repeated there, because it is already the field above and a
+	// deployment that prints it twice is one that prints it in two places
+	// somebody might copy from.
+	if strings.Contains(steps, got.Proof) {
+		t.Errorf("the private half is repeated in the instructions: %v", got.Steps)
+	}
+	for _, says := range []string{"PUBLIC gist", "description", "file name", got.Publish, "verify=1"} {
 		if !strings.Contains(steps, says) {
 			t.Errorf("the instructions do not mention %q: %v", says, got.Steps)
 		}
@@ -398,7 +425,7 @@ func TestProvingWithTheStringWhereItIsAccepted(t *testing.T) {
 			gistsOf(t, "octocat", c.gists...)
 			scans := useClaimScan(t, aServerScan)
 
-			rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken)
+			rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret)
 			if rec.Code != c.want {
 				t.Fatalf("status = %d, want %d (body: %s)", rec.Code, c.want, rec.Body.String())
 			}
@@ -449,7 +476,7 @@ func TestTheScanBehindAClaimedPageIsTheServersOwn(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	r := httptest.NewRequest(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken, strings.NewReader(string(fabricated)))
+	r := httptest.NewRequest(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret, strings.NewReader(string(fabricated)))
 	rec := httptest.NewRecorder()
 	Claim(rec, r)
 	if rec.Code != http.StatusOK {
@@ -484,7 +511,7 @@ func TestEveryPagePublishedThisWaySaysWhoToWriteTo(t *testing.T) {
 	gistsOf(t, "octocat", aGist("octocat", true, standingToken))
 	useClaimScan(t, aServerScan)
 
-	if rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken); rec.Code != http.StatusOK {
+	if rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret); rec.Code != http.StatusOK {
 		t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 	}
 	if len(f.saved) != 1 {
@@ -549,7 +576,7 @@ func TestProvingWithNoStringStanding(t *testing.T) {
 	useStore(t, f, nil)
 	gh := gistsOf(t, "octocat", aGist("octocat", true, standingToken))
 
-	rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken)
+	rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret)
 	if rec.Code != http.StatusNotFound {
 		t.Fatalf("status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -574,7 +601,7 @@ func TestRemovalWithAProofAndWithout(t *testing.T) {
 		useStore(t, f, nil)
 		gistsOf(t, "octocat", aGist("octocat", true, standingToken))
 
-		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingToken)
+		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingSecret)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200 (body: %s)", rec.Code, rec.Body.String())
 		}
@@ -600,7 +627,7 @@ func TestRemovalWithAProofAndWithout(t *testing.T) {
 		// who no longer holds it looks like.
 		gistsOf(t, "octocat", aGist("octocat", true, "nothing to see"))
 
-		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingToken)
+		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingSecret)
 		if rec.Code != http.StatusForbidden {
 			t.Fatalf("status = %d, want 403 (body: %s)", rec.Code, rec.Body.String())
 		}
@@ -616,7 +643,7 @@ func TestRemovalWithAProofAndWithout(t *testing.T) {
 		useStore(t, f, nil)
 		gistsOf(t, "octocat", aGist("octocat", true, standingToken))
 
-		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingToken)
+		rec := askClaim(http.MethodDelete, "/api/claim?login=octocat&proof="+standingSecret)
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d, want 404 (body: %s)", rec.Code, rec.Body.String())
 		}
@@ -674,7 +701,7 @@ func TestAProofThatFailsCostsWhatOneThatSucceedsCosts(t *testing.T) {
 		}
 		useStub(t, gh)
 
-		rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken)
+		rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret)
 		if rec.Code != http.StatusOK && rec.Code != http.StatusForbidden {
 			t.Fatalf("status = %d (body: %s)", rec.Code, rec.Body.String())
 		}
@@ -765,8 +792,8 @@ func TestNoClaimAnswerCarriesTheCredential(t *testing.T) {
 
 			for _, call := range []struct{ method, url string }{
 				{http.MethodPost, "/api/claim?login=octocat"},
-				{http.MethodPost, "/api/claim?login=octocat&verify=1&proof=" + standingToken},
-				{http.MethodDelete, "/api/claim?login=octocat&proof=" + standingToken},
+				{http.MethodPost, "/api/claim?login=octocat&verify=1&proof=" + standingSecret},
+				{http.MethodDelete, "/api/claim?login=octocat&proof=" + standingSecret},
 			} {
 				rec := askClaim(call.method, call.url)
 				if rec.Code == http.StatusOK {
@@ -809,7 +836,7 @@ func TestAScanThatCouldNotBeRunLeavesTheProofStanding(t *testing.T) {
 		return nil, http.StatusTooManyRequests, "GitHub's anonymous allowance for this server is used up."
 	})
 
-	rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken)
+	rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingSecret)
 	if rec.Code != http.StatusTooManyRequests {
 		t.Fatalf("status = %d, want the status the scan failed with (body: %s)", rec.Code, rec.Body.String())
 	}
@@ -873,5 +900,60 @@ func TestNoErrorCarriesARequestAddressToAVisitor(t *testing.T) {
 	}
 	if code, _ := explain(errors.New("Bad credentials"), "target", false); code != http.StatusUnauthorized {
 		t.Errorf("a bad token = %d", code)
+	}
+}
+
+// TestThePublishedStringIsNotAnAuthenticator. The instructions require the
+// claim string to be put in a PUBLIC gist, so everybody who can read that
+// gist holds it. Taking it as the thing that says who is asking let any
+// stranger take the page down, or force this deployment to rescan and
+// republish an account, which is a claim this deployment makes about a
+// person being changed by somebody who is not that person.
+//
+// The published half shows the account agreed. The private half shows it is
+// the account asking. One string cannot do both.
+func TestThePublishedStringIsNotAnAuthenticator(t *testing.T) {
+	for _, route := range []struct{ method, url string }{
+		{http.MethodPost, "/api/claim?login=octocat&verify=1&proof=" + standingToken},
+		{http.MethodDelete, "/api/claim?login=octocat&proof=" + standingToken},
+	} {
+		claimingOn(t)
+		f := standingFor("octocat", standingToken)
+		useStore(t, f, nil)
+		gistsOf(t, "octocat", aGist("octocat", true, "proving gosint: "+standingToken))
+		scans := useClaimScan(t, aServerScan)
+
+		rec := askClaim(route.method, route.url)
+		if rec.Code != http.StatusForbidden {
+			t.Errorf("%s answered %d to the string anybody can read, want 403: %s",
+				route.method, rec.Code, rec.Body.String())
+		}
+		if f.dropped != 0 || f.proved != 0 || *scans != 0 {
+			t.Errorf("%s acted on the published string: dropped %d, proved %d, scans %d",
+				route.method, f.dropped, f.proved, *scans)
+		}
+	}
+}
+
+// TestAClaimFromBeforeTheTwoHalvesFailsClosed. A claim issued before the
+// private half existed has none, and the only other thing that could be
+// accepted is the published half, which is the hole. So it is refused and
+// the caller is told to ask for a new pair.
+func TestAClaimFromBeforeTheTwoHalvesFailsClosed(t *testing.T) {
+	claimingOn(t)
+	f := standingWith("octocat", standingToken, "")
+	useStore(t, f, nil)
+	gistsOf(t, "octocat", aGist("octocat", true, "proving gosint: "+standingToken))
+	scans := useClaimScan(t, aServerScan)
+
+	rec := askClaim(http.MethodPost, "/api/claim?login=octocat&verify=1&proof="+standingToken)
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("status = %d, want 403: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "ask for a new pair") {
+		t.Errorf("the caller is not told what to do: %s", rec.Body.String())
+	}
+	if f.proved != 0 || *scans != 0 {
+		t.Error("a claim with no private half was acted on")
 	}
 }

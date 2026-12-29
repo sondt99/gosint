@@ -107,7 +107,7 @@ func turnedOn(v string) bool {
 // one exists at all: the transport underneath pgstore speaks to one host over
 // HTTPS and cannot be pointed at a server that exists only in a test.
 type claimStore interface {
-	IssueClaim(ctx context.Context, login, token string) (pgstore.Claim, error)
+	IssueClaim(ctx context.Context, login, token, secret string) (pgstore.Claim, error)
 	LiveClaim(ctx context.Context, login string) (pgstore.Claim, error)
 	ProveClaim(ctx context.Context, login string) (pgstore.Claim, error)
 	DropClaim(ctx context.Context, login string) error
@@ -136,8 +136,16 @@ func claimStoreFor(ctx context.Context) (claimStore, error) {
 type ClaimIssued struct {
 	Mode  string `json:"mode"`
 	Login string `json:"login"`
-	// Proof is the string to publish. It is empty when a claim was already
-	// standing for this login: see claimIssue.
+	// Publish is the string to put on the account. It is world readable by
+	// design: that is how this deployment reads it back.
+	//
+	// Empty when a claim was already standing for this login: see
+	// claimIssue.
+	Publish string `json:"publish,omitempty"`
+	// Proof is the other half, and is what later requests have to carry. It
+	// is sent exactly once, here, and this deployment will not send it
+	// again: a string that must be published cannot also be the one that
+	// says who is asking, because everybody who reads the gist holds it.
 	Proof string `json:"proof,omitempty"`
 	// Live says a claim was already standing and this request minted nothing.
 	Live bool `json:"live"`
@@ -263,10 +271,15 @@ func claimIssue(w http.ResponseWriter, r *http.Request, login string, s claimSto
 		fail(w, http.StatusServiceUnavailable, "a string could not be made for this account just now")
 		return
 	}
+	secret, err := pgstore.NewClaimToken()
+	if err != nil {
+		fail(w, http.StatusServiceUnavailable, "a string could not be made for this account just now")
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), claimTimeout)
 	defer cancel()
 
-	claim, err := s.IssueClaim(ctx, login, token)
+	claim, err := s.IssueClaim(ctx, login, token, secret)
 	if err != nil {
 		fail(w, http.StatusServiceUnavailable, "that claim could not be written down: "+pgstore.Safe(err))
 		return
@@ -277,13 +290,15 @@ func claimIssue(w http.ResponseWriter, r *http.Request, login string, s claimSto
 		ExpiresAt: claim.ExpiresAt, Contact: ContactLine(),
 	}
 	if !out.Live {
-		out.Proof = claim.Token
+		out.Publish = claim.Token
+		out.Proof = claim.Secret
 		out.Steps = claimSteps(login, claim.Token)
 	} else {
 		out.Steps = []string{
 			"A string is already standing for " + login + ", and this did not make a new one. " +
 				"Whoever asked for it has it, and if it has already been published on the account it can be read there.",
-			"Prove it with POST /api/claim?login=" + login + "&verify=1&proof=<the string>.",
+			"Proving it needs the private half that went out with it, which this deployment keeps no copy of and " +
+				"will not send again. Without that half, wait for the standing string to run out and ask for a new pair.",
 			"A string that was never proved runs out by itself, and a new one can be asked for then.",
 		}
 	}
@@ -293,14 +308,17 @@ func claimIssue(w http.ResponseWriter, r *http.Request, login string, s claimSto
 // claimSteps is what to do with a string, in words.
 func claimSteps(login, token string) []string {
 	return []string{
-		"Publish this string on the GitHub account " + login + ": make a PUBLIC gist whose description is the string, " +
-			"or whose file is named after it. The string is read from the gist listing, which does not carry file contents, " +
-			"so the string has to be in the description or in a file name and not inside a file.",
+		"There are two strings. Publish the one marked publish; keep the one marked proof to yourself. " +
+			"The published one shows the account agreed to this. The private one shows it is you asking, " +
+			"and it is sent once and never again, so save it now.",
+		"Publish this string on the GitHub account " + login + ": " + token + ". Make a PUBLIC gist whose " +
+			"description is the string, or whose file is named after it. The string is read from the gist listing, " +
+			"which does not carry file contents, so it has to be in the description or in a file name and not inside a file.",
 		"Only the newest 100 gists of an account are read, so put it in a new gist rather than in an old one.",
-		"Then come back with POST /api/claim?login=" + login + "&verify=1&proof=" + token +
+		"Then come back with POST /api/claim?login=" + login + "&verify=1&proof=<the private string>" +
 			". The server reads the gist, and then runs its own scan of the account and publishes it at /" + login + ".",
-		"To take the page down again: DELETE /api/claim?login=" + login + "&proof=" + token +
-			", with the string still published. That removes the account and every scan of it.",
+		"To take the page down again: DELETE /api/claim?login=" + login + "&proof=<the private string>" +
+			", with the published string still on the account. That removes the account and every scan of it.",
 	}
 }
 
@@ -328,7 +346,11 @@ func claimProve(w http.ResponseWriter, r *http.Request, login string, s claimSto
 	out := ClaimProved{
 		Mode: "claim", Login: login, ProvedBy: claim.where,
 		ProofStandsUntil: proved.ExpiresAt, Contact: ContactLine(),
-		Removal: "DELETE /api/claim?login=" + login + "&proof=" + proved.Token + ", with the string still published on the account",
+		// The private half is not repeated here. It went out once when the
+		// pair was issued, and a deployment that echoes it back on every
+		// proof turns every answer into another copy of it.
+		Removal: "DELETE /api/claim?login=" + login + "&proof=<the private string issued with this claim>" +
+			", with the published string still on the account",
 	}
 
 	// The scan behind the page is this deployment's own, run here and now. It
@@ -449,10 +471,18 @@ func provenNow(w http.ResponseWriter, r *http.Request, login string, s claimStor
 		fail(w, http.StatusServiceUnavailable, "that claim could not be read: "+pgstore.Safe(err))
 		return proof{}, false
 	}
-	// A plain comparison: the string is published on a gist for anyone to
-	// read, so there is nothing here for a timing difference to give away.
-	if given != claim.Token {
-		fail(w, http.StatusForbidden, "that is not the string standing for "+login+" on this deployment")
+	// The private half, in constant time. The published half is on a gist
+	// for anyone to read, so taking it as the thing that says who is
+	// asking let a stranger take down the page or force a rescan: it shows
+	// the account agreed, never that this caller is the account.
+	if !claim.Authenticates(given) {
+		if claim.Secret == "" {
+			fail(w, http.StatusForbidden,
+				"the string standing for "+login+" was issued before this deployment told the two halves apart, so it can no longer be acted on. "+
+					"It runs out by itself; ask for a new pair then.")
+			return proof{}, false
+		}
+		fail(w, http.StatusForbidden, "that is not the private string standing for "+login+" on this deployment")
 		return proof{}, false
 	}
 

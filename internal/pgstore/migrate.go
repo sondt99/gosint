@@ -251,6 +251,19 @@ var migrations = []migration{
 			`CREATE INDEX IF NOT EXISTS scans_login_digest_idx ON scans (login, digest, created_at DESC)`,
 		},
 	},
+	{
+		version: 7,
+		note:    "a claim's private half, so a published string is not an authenticator",
+		stmts: []string{
+			// Null on every claim issued before this step. A claim with no
+			// secret cannot be used to remove or republish a page: see
+			// Claim.Authenticates. Null and not a default, because a
+			// default would be a secret everybody shares.
+			`ALTER TABLE claims ADD COLUMN IF NOT EXISTS secret text`,
+			`ALTER TABLE claims DROP CONSTRAINT IF EXISTS claims_secret_shape`,
+			`ALTER TABLE claims ADD CONSTRAINT claims_secret_shape CHECK (secret IS NULL OR secret ~ '^gosint-[A-Z2-7]{32}$')`,
+		},
+	},
 }
 
 // migrateLock is the advisory lock two instances contend for. Two serverless

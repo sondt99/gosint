@@ -3,6 +3,7 @@ package pgstore
 import (
 	"context"
 	"crypto/rand"
+	"crypto/subtle"
 	"encoding/base32"
 	"fmt"
 	"regexp"
@@ -99,7 +100,22 @@ type Claim struct {
 	Login string `json:"login"`
 	// Token is the string the account has to publish. It is public by
 	// design: see the note at the top of this file.
-	Token     string    `json:"token"`
+	Token string `json:"token"`
+	// Secret is the other half, and never leaves this deployment except in
+	// the one answer that issues it.
+	//
+	// The published string proves the account AGREED to the claim: only
+	// somebody who can write to it could have put it there. It cannot also
+	// prove WHO IS ASKING, because the instructions require it to be world
+	// readable, so anybody who reads the gist holds it. With one string
+	// doing both jobs a stranger could take down the page or force a
+	// rescan, which is a claim this deployment makes about the account
+	// being changed by somebody who is not the account.
+	//
+	// Empty on a claim issued before this existed. Such a claim still
+	// identifies an account and is no longer enough to act on one: see
+	// Authenticates.
+	Secret    string    `json:"-"`
 	IssuedAt  time.Time `json:"issued_at"`
 	ExpiresAt time.Time `json:"expires_at"`
 	// VerifiedAt is when control was last proved, and is zero while it never
@@ -110,13 +126,30 @@ type Claim struct {
 // Verified reports whether this claim has ever been proved.
 func (c Claim) Verified() bool { return !c.VerifiedAt.IsZero() }
 
+// Authenticates reports whether given is the private half of this claim.
+//
+// False for a claim with no secret, which is one issued before the two
+// halves were told apart. Those still name an account and can no longer be
+// acted on: the caller is told to ask for a new string. Failing closed is
+// the only safe direction, because the alternative is accepting the
+// published half, which is what made a stranger able to act.
+//
+// Constant time, unlike the comparison of the published half: this one is
+// a secret, so the time it takes must not say how much of it is right.
+func (c Claim) Authenticates(given string) bool {
+	if c.Secret == "" || given == "" {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(c.Secret), []byte(given)) == 1
+}
+
 // claimColumns is every column a Claim is read from, in one place so the
 // queries that return one cannot drift apart.
-const claimColumns = `login::text AS login, token, issued_at, expires_at, verified_at`
+const claimColumns = `login::text AS login, token, COALESCE(secret, '') AS secret, issued_at, expires_at, verified_at`
 
 func readClaim(r row) Claim {
 	return Claim{
-		Login: r.text("login"), Token: r.text("token"),
+		Login: r.text("login"), Token: r.text("token"), Secret: r.text("secret"),
 		IssuedAt: r.stamp("issued_at"), ExpiresAt: r.stamp("expires_at"),
 		VerifiedAt: r.stamp("verified_at"),
 	}
@@ -134,15 +167,19 @@ func readClaim(r row) Claim {
 //
 // Every expiry is worked out by the database, so nothing depends on the clock
 // of the function that happens to be serving the request.
-func (s *Store) IssueClaim(ctx context.Context, login, token string) (Claim, error) {
+func (s *Store) IssueClaim(ctx context.Context, login, token, secret string) (Claim, error) {
 	if !s.ready() {
 		return Claim{}, ErrNotConfigured
 	}
 	if !ValidLogin(login) {
 		return Claim{}, ErrNoRow
 	}
-	if !ValidClaimToken(token) {
+	if !ValidClaimToken(token) || !ValidClaimToken(secret) {
 		return Claim{}, fmt.Errorf("pgstore: that is not a claim string this store issues")
+	}
+	if token == secret {
+		// The whole point is that one is published and the other is not.
+		return Claim{}, fmt.Errorf("pgstore: a claim's two halves must not be the same string")
 	}
 	ctx, cancel := context.WithTimeout(ctx, queryTimeout)
 	defer cancel()
@@ -157,15 +194,16 @@ func (s *Store) IssueClaim(ctx context.Context, login, token string) (Claim, err
 		// only replaced once it has expired. ON CONFLICT DO UPDATE with a
 		// condition that fails writes nothing at all, which is why the row is
 		// read back rather than returned from here.
-		{Query: `INSERT INTO claims (login, token, issued_at, expires_at)
-		         VALUES ($1, $2, now(), now() + ($3::double precision * interval '1 second'))
+		{Query: `INSERT INTO claims (login, token, secret, issued_at, expires_at)
+		         VALUES ($1, $2, $3, now(), now() + ($4::double precision * interval '1 second'))
 		         ON CONFLICT (login) DO UPDATE SET
 		           token       = EXCLUDED.token,
+		           secret      = EXCLUDED.secret,
 		           issued_at   = now(),
 		           expires_at  = EXCLUDED.expires_at,
 		           verified_at = NULL
 		         WHERE claims.expires_at <= now()`,
-			Params: []any{login, token, ClaimLife.Seconds()}},
+			Params: []any{login, token, secret, ClaimLife.Seconds()}},
 		{Query: `SELECT ` + claimColumns + ` FROM claims WHERE login = $1`, Params: []any{login}},
 	})
 	if err != nil {

@@ -34,6 +34,10 @@ func issuedClaim(rows string) string {
 // test does not depend on what the generator happened to produce.
 const aToken = "gosint-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
+// aSecret is the private half: the string a claim is acted on with, which
+// is never published and never sent twice.
+const aSecret = "gosint-BBBBBBBBBBBBBBBBBBBBBBBBBBBBBBBB"
+
 func TestAClaimStringIsUnguessableAndSaysNothingAboutTheLogin(t *testing.T) {
 	seen := map[string]bool{}
 	for i := 0; i < 200; i++ {
@@ -73,7 +77,7 @@ func TestIssuingIsOneTransactionThatReadsTheLiveClaimBack(t *testing.T) {
 		aClaimRow("octocat", aToken, "2026-12-12 10:30:00+00", "")))})
 	s := f.store(madeUp)
 
-	got, err := s.IssueClaim(context.Background(), "octocat", aToken)
+	got, err := s.IssueClaim(context.Background(), "octocat", aToken, aSecret)
 	if err != nil {
 		t.Fatalf("IssueClaim: %v", err)
 	}
@@ -101,12 +105,18 @@ func TestIssuingIsOneTransactionThatReadsTheLiveClaimBack(t *testing.T) {
 	if strings.Contains(stmts[1], "2026") {
 		t.Errorf("a date was written into the statement: %s", stmts[1])
 	}
+	// Four now: the login, the string that gets published, the one that
+	// does not, and the life. The two strings go in as parameters like
+	// everything else, so neither can reach the statement text.
 	params := paramsOf(seen, 1)
-	if len(params) != 3 || params[0] != "octocat" || params[1] != aToken {
-		t.Errorf("params = %v, want the login and the string apart from the statement", params)
+	if len(params) != 4 || params[0] != "octocat" || params[1] != aToken || params[2] != aSecret {
+		t.Errorf("params = %v, want the login and both strings apart from the statement", params)
 	}
-	if life, ok := params[2].(float64); !ok || time.Duration(life)*time.Second != ClaimLife {
-		t.Errorf("the claim was given %v seconds, want ClaimLife", params[2])
+	if life, ok := params[3].(float64); !ok || time.Duration(life)*time.Second != ClaimLife {
+		t.Errorf("the claim was given %v seconds, want ClaimLife", params[3])
+	}
+	if strings.Contains(stmts[1], aSecret) || strings.Contains(stmts[1], aToken) {
+		t.Errorf("a claim string was written into the statement: %s", stmts[1])
 	}
 }
 
@@ -120,7 +130,7 @@ func TestIssuingTwiceKeepsTheStringAlreadyStanding(t *testing.T) {
 		aClaimRow("octocat", standing, "2026-12-12 10:30:00+00", "2026-12-12 10:05:00+00")))})
 	s := f.store(madeUp)
 
-	got, err := s.IssueClaim(context.Background(), "octocat", aToken)
+	got, err := s.IssueClaim(context.Background(), "octocat", aToken, aSecret)
 	if err != nil {
 		t.Fatalf("IssueClaim: %v", err)
 	}
@@ -136,12 +146,12 @@ func TestIssuingRefusesWhatCouldNotBeAClaim(t *testing.T) {
 	f := newFakeDB(t)
 	s := f.store(madeUp)
 	for _, login := range []string{"", "not a login", "a--b", "-x", "x/y", "'; DROP TABLE claims; --"} {
-		if _, err := s.IssueClaim(context.Background(), login, aToken); err == nil {
+		if _, err := s.IssueClaim(context.Background(), login, aToken, aSecret); err == nil {
 			t.Errorf("a claim for %q was issued", login)
 		}
 	}
 	for _, token := range []string{"", "octocat", strings.ToLower(aToken), "gosint-short"} {
-		if _, err := s.IssueClaim(context.Background(), "octocat", token); err == nil {
+		if _, err := s.IssueClaim(context.Background(), "octocat", token, aSecret); err == nil {
 			t.Errorf("a claim was written with %q as its string", token)
 		}
 	}
@@ -222,7 +232,7 @@ func TestDroppingAClaim(t *testing.T) {
 func TestClaimsSaySoWhenNoDatabaseIsConfigured(t *testing.T) {
 	var s *Store
 	ctx := context.Background()
-	if _, err := s.IssueClaim(ctx, "octocat", aToken); !errors.Is(err, ErrNotConfigured) {
+	if _, err := s.IssueClaim(ctx, "octocat", aToken, aSecret); !errors.Is(err, ErrNotConfigured) {
 		t.Errorf("IssueClaim on no store = %v, want ErrNotConfigured", err)
 	}
 	if _, err := s.LiveClaim(ctx, "octocat"); !errors.Is(err, ErrNotConfigured) {
@@ -252,7 +262,7 @@ func TestAClaimFailureNeverCarriesTheCredential(t *testing.T) {
 		name string
 		run  func() error
 	}{
-		{"issuing", func() error { _, err := s.IssueClaim(ctx, "octocat", aToken); return err }},
+		{"issuing", func() error { _, err := s.IssueClaim(ctx, "octocat", aToken, aSecret); return err }},
 		{"reading", func() error { _, err := s.LiveClaim(ctx, "octocat"); return err }},
 		{"proving", func() error { _, err := s.ProveClaim(ctx, "octocat"); return err }},
 		{"dropping", func() error { return s.DropClaim(ctx, "octocat") }},
@@ -295,7 +305,7 @@ func TestLiveClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	claim, err := s.IssueClaim(ctx, login, first)
+	claim, err := s.IssueClaim(ctx, login, first, aSecret)
 	if err != nil {
 		t.Fatalf("IssueClaim: %v", err)
 	}
@@ -311,7 +321,7 @@ func TestLiveClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	again, err := s.IssueClaim(ctx, login, second)
+	again, err := s.IssueClaim(ctx, login, second, aSecret)
 	if err != nil {
 		t.Fatalf("IssueClaim again: %v", err)
 	}
