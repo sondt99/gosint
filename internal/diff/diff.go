@@ -658,6 +658,10 @@ type unit struct {
 	label string
 	// collector is the collector whose warnings speak for this unit.
 	collector string
+	// also names any other collector that writes into this unit. A unit two
+	// collectors fill cannot be spoken for by one of them: the other can
+	// have fallen short and the section still look collected.
+	also []string
 	// claim is what goes unsaid when the unit cannot be compared. Empty means
 	// the wording for a list of records.
 	claim string
@@ -681,9 +685,19 @@ func (u unit) disclaimer() string {
 // would call it collected and then report every organization repository as
 // gone. Sections filled by one collector are one unit.
 var (
-	unitOwnedRepos   = unit{id: "repositories.owned", label: "owned repositories", collector: "repos"}
-	unitOrgRepos     = unit{id: "repositories.org", label: "organization repositories", collector: "orgs"}
-	unitSeenRepos    = unit{id: "repositories.contributed", label: "repositories known only from commits", collector: "commits"}
+	unitOwnedRepos = unit{id: "repositories.owned", label: "owned repositories", collector: "repos"}
+	unitOrgRepos   = unit{id: "repositories.org", label: "organization repositories", collector: "orgs"}
+	// Two collectors write these rows: the commit search leaves a stub for
+	// a repository it saw a commit in, and the contributions cross check
+	// adds one the year walk never named. A gap in either leaves the
+	// section short, so both have to be consulted.
+	unitSeenRepos = unit{id: "repositories.contributed",
+		label: "repositories seen through contributions", collector: "commits", also: []string{"contribs"}}
+	// A repository GitHub returned in the account's own listing that the
+	// account does not own. Which of collaborator, organization member or
+	// something else it is was not read, so it is neither owned nor an
+	// organization's here: see model.Repo.Relation.
+	unitListedRepos  = unit{id: "repositories.listed", label: "repositories listed with the account", collector: "repos"}
 	unitListedOrgs   = unit{id: "organizations.listed", label: "publicly listed organizations", collector: "orgs"}
 	unitInferredOrgs = unit{id: "organizations.inferred", label: "inferred organizations", collector: "contribs"}
 	unitAdvisories   = unit{id: "advisories", label: "advisories", collector: "advisories"}
@@ -820,6 +834,9 @@ type reason struct {
 	// collector is set when the collector behind the section said it fell
 	// short, which is the one case with warnings to quote.
 	collector bool
+	// which names that collector. A unit can be filled by more than one, so
+	// the warnings quoted have to come from the one that actually gapped.
+	which string
 	// whole is set when the reason is about the scan and not this section.
 	whole bool
 }
@@ -829,10 +846,13 @@ func (r reason) none() bool { return r.text == "" }
 // why finds the reason for one collector's section. structural is a reason
 // the caller read off the data itself. A unit that names no collector has no
 // warnings of its own to consult, so only the other reasons apply to it.
-func (s *scan) why(collector, structural string) reason {
+func (s *scan) why(u unit, structural string) reason {
+	for _, name := range append([]string{u.collector}, u.also...) {
+		if name != "" && len(s.gaps[name]) > 0 {
+			return reason{text: "the " + name + " collector reported a gap", collector: true, which: name}
+		}
+	}
 	switch {
-	case collector != "" && len(s.gaps[collector]) > 0:
-		return reason{text: "the " + collector + " collector reported a gap", collector: true}
 	case s.r.Profile == nil:
 		// The runner stores a scan that died in the profile collector as a
 		// finished run with no warning in it. Its empty sections are the
@@ -1051,10 +1071,10 @@ func (c *comparer) quote(s *scan, source string, msgs []string) []string {
 func (c *comparer) cover(u unit, nFrom, nTo int, structFrom, structTo string) coverage {
 	var whyFrom, whyTo reason
 	if nFrom == 0 {
-		whyFrom = c.from.why(u.collector, structFrom)
+		whyFrom = c.from.why(u, structFrom)
 	}
 	if nTo == 0 {
-		whyTo = c.to.why(u.collector, structTo)
+		whyTo = c.to.why(u, structTo)
 	}
 	cov := coverage{from: whyFrom.none(), to: whyTo.none()}
 	if cov.both() {
@@ -1067,12 +1087,12 @@ func (c *comparer) cover(u unit, nFrom, nTo int, structFrom, structTo string) co
 
 	var evidence []string
 	if whyFrom.collector {
-		c.gapped[u.collector] = true
-		evidence = append(evidence, c.quote(c.from, u.collector, c.from.gaps[u.collector])...)
+		c.gapped[whyFrom.which] = true
+		evidence = append(evidence, c.quote(c.from, whyFrom.which, c.from.gaps[whyFrom.which])...)
 	}
 	if whyTo.collector {
-		c.gapped[u.collector] = true
-		evidence = append(evidence, c.quote(c.to, u.collector, c.to.gaps[u.collector])...)
+		c.gapped[whyTo.which] = true
+		evidence = append(evidence, c.quote(c.to, whyTo.which, c.to.gaps[whyTo.which])...)
 	}
 	c.caveat(u.id, notCollected(u.label, whyFrom.text, whyTo.text, u.disclaimer()), evidence)
 	return cov
@@ -1190,15 +1210,26 @@ func (c *comparer) repos() {
 	gone = slices.DeleteFunc(gone, func(k string) bool { return renamed[k] })
 	fresh = slices.DeleteFunc(fresh, func(k string) bool { return renamed[k] })
 
-	units := []unit{unitOwnedRepos, unitOrgRepos, unitSeenRepos}
+	units := []unit{unitOwnedRepos, unitOrgRepos, unitSeenRepos, unitListedRepos}
 	nFrom, nTo := countBy(from, repoUnit), countBy(to, repoUnit)
 	cov := make(map[string]coverage, len(units))
+	// spoken names every collector a kind already considered speaks for.
+	spoken := make(map[string]bool, len(units))
 	for i, u := range units {
-		// Owned repositories are always accounted for. The other two kinds
+		// Owned repositories are always accounted for. The other kinds
 		// only exist for some accounts and some scans, and a line about a
 		// kind that neither scan holds would be noise in every comparison.
-		if i > 0 && nFrom[u.id]+nTo[u.id] == 0 {
+		//
+		// Unless a collector NO EARLIER KIND SPEAKS FOR said it fell
+		// short, in which case "neither scan holds any" cannot be told
+		// from "neither scan could read them", and skipping the kind here
+		// publishes the first. The qualifier keeps one gap from being
+		// reported once per kind that shares the collector.
+		if i > 0 && nFrom[u.id]+nTo[u.id] == 0 && !gapUnheard(c, spoken, u) {
 			continue
+		}
+		for _, name := range append([]string{u.collector}, u.also...) {
+			spoken[name] = true
 		}
 		heldFrom, heldTo := nFrom[u.id], nTo[u.id]
 		if u.id == unitSeenRepos.id {
@@ -1206,8 +1237,14 @@ func (c *comparer) repos() {
 			// contribution rows to say the same thing with. One that has the
 			// rows did not skip these repositories, it holds them in another
 			// form, and the rows are consulted below.
-			heldFrom += len(c.from.r.RepoContribs)
-			heldTo += len(c.to.r.RepoContribs)
+			//
+			// Not when the contributions collector fell short, though. Its
+			// cross check adds exactly the repositories the rows do NOT
+			// name, so counting the rows there would say the section was
+			// collected on the strength of the records that cannot stand
+			// for it, and the gap would never be read.
+			heldFrom += standInRows(c.from)
+			heldTo += standInRows(c.to)
 		}
 		cov[u.id] = c.cover(u, heldFrom, heldTo, "", "")
 	}
@@ -1222,7 +1259,13 @@ func (c *comparer) repos() {
 	namedFrom, namedTo := contributedTo(c.from.r), contributedTo(c.to.r)
 	changed := make(map[string]bool)
 	for _, r := range c.res.Repos.Renamed {
-		changed[repoUnit(to[strings.ToLower(r.To.FullName)]).id] = true
+		// Both ends: a repository that moved from the account to an
+		// organization changed two sections, and marking only where it
+		// landed let the other one report itself identical. repoKey and
+		// not ToLower alone, or a name with space around it misses the map
+		// and marks whatever the zero Repo maps to.
+		changed[repoUnit(to[repoNameKey(r.To.FullName)]).id] = true
+		changed[repoUnit(from[repoNameKey(r.From.FullName)]).id] = true
 	}
 	for _, k := range gone {
 		u := repoUnit(from[k])
@@ -2048,10 +2091,10 @@ func (c *comparer) feeders() {
 	} {
 		var whyFrom, whyTo reason
 		if f.nFrom == 0 {
-			whyFrom = c.from.why(f.u.collector, "")
+			whyFrom = c.from.why(f.u, "")
 		}
 		if f.nTo == 0 {
-			whyTo = c.to.why(f.u.collector, "")
+			whyTo = c.to.why(f.u, "")
 		}
 		// Two scans that both lack them stand on the same footing, and so do
 		// two that both hold them.
@@ -2252,7 +2295,36 @@ func countBy[T any](recs map[string]T, unitOf func(T) unit) map[string]int {
 	return out
 }
 
-func repoKey(r model.Repo) string { return strings.ToLower(strings.TrimSpace(r.FullName)) }
+// gapUnheard reports whether either scan has a gap in a collector that fills
+// this unit and that no unit already considered speaks for.
+func gapUnheard(c *comparer, spoken map[string]bool, u unit) bool {
+	for _, name := range append([]string{u.collector}, u.also...) {
+		if name == "" || spoken[name] {
+			continue
+		}
+		if len(c.from.gaps[name]) > 0 || len(c.to.gaps[name]) > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// standInRows is how many contribution rows may stand for the repositories
+// a scan did not list separately. None, once the collector that fills the
+// gap between the two said it fell short: see the caller.
+func standInRows(s *scan) int {
+	if len(s.gaps["contribs"]) > 0 {
+		return 0
+	}
+	return len(s.r.RepoContribs)
+}
+
+func repoKey(r model.Repo) string { return repoNameKey(r.FullName) }
+
+// repoNameKey is repoKey for a name on its own, so the two cannot drift.
+// A name with space around it has to reach the same entry: missing the map
+// returns the zero Repo, whose relation is the empty string.
+func repoNameKey(name string) string { return strings.ToLower(strings.TrimSpace(name)) }
 
 func repoUnit(r model.Repo) unit {
 	switch strings.ToLower(r.Relation) {
@@ -2260,8 +2332,19 @@ func repoUnit(r model.Repo) unit {
 		return unitOrgRepos
 	case "contributed":
 		return unitSeenRepos
+	case "listed", "collaborator":
+		// "collaborator" is what reports written before the two were told
+		// apart spell this, and it means the same unread thing. Neither
+		// belongs under "owned repositories": that label is the section's
+		// own verdict, and it would assert an ownership the record
+		// declines to assert.
+		return unitListedRepos
+	case "owned":
+		return unitOwnedRepos
 	}
-	return unitOwnedRepos
+	// A relation this version does not know. Counting it as owned would
+	// make the unknown case the strongest claim available.
+	return unitListedRepos
 }
 
 func repoRef(r model.Repo) RepoRef {

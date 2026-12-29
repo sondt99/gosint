@@ -189,8 +189,13 @@ func repoLine(r RepoRef) string {
 		facts = append(facts, "organization repository")
 	case "contributed":
 		facts = append(facts, "known only from commits")
-	case "collaborator":
-		facts = append(facts, "another account's, as a collaborator")
+	case "listed", "collaborator":
+		// GitHub answers the account's own repository listing with what it
+		// owns, what it was added to, and what belongs to an organization
+		// it is in, without saying which. "collaborator" is what reports
+		// written before that was said spell it, and naming one of the
+		// three states a working arrangement nobody read.
+		facts = append(facts, "listed with the account, basis not read")
 	default:
 		facts = append(facts, escape(r.Relation))
 	}

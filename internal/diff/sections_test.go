@@ -1648,3 +1648,86 @@ func TestSectionsNotComparedAreNamedWithTheReason(t *testing.T) {
 			"the calendar gains a day every day, and a tally moves whenever one of those accounts edits its own profile.",
 		"All of these are in each scan in full.")
 }
+
+// TestARepositoryListedWithTheAccountIsNotCalledOwned. GitHub answers an
+// account's repository listing with what it owns, what it was added to, and
+// what belongs to an organization it is in, without saying which. The
+// collector records that as "listed" and says the basis was not read.
+//
+// Everything that was not "org" or "contributed" used to fall through to the
+// owned unit, so the section verdict, the caveat and the footer all asserted
+// an ownership the record declines to assert. Reports written before the two
+// were told apart spell the same unread thing "collaborator"; a relation a
+// later version invents must not land in "owned" either, because the unknown
+// case would then be the strongest claim available.
+func TestARepositoryListedWithTheAccountIsNotCalledOwned(t *testing.T) {
+	for _, spelling := range []string{"listed", "collaborator", "something-new"} {
+		from, to := pair()
+		to.Repos = append(to.Repos, model.Repo{
+			FullName: "other-co/thing", Relation: spelling, Prov: stated(),
+		})
+		res := Compare(from, to)
+
+		if got := statusOf(res, unitOwnedRepos.id); got == StatusChanged {
+			t.Errorf("%q was counted as a repository the account owns", spelling)
+		}
+		if got := statusOf(res, unitListedRepos.id); got != StatusChanged {
+			t.Errorf("%q: listed section = %q, want %q", spelling, got, StatusChanged)
+		}
+		doc := markdown(t, res)
+		if strings.Contains(doc, "as a collaborator") {
+			t.Errorf("%q is published as a working arrangement nobody read: %s", spelling, doc)
+		}
+		if spelling != "something-new" && !strings.Contains(doc, "basis not read") {
+			t.Errorf("%q does not say the basis was not read: %s", spelling, doc)
+		}
+	}
+}
+
+// TestAContributionsGapIsNotHiddenByTheRowsItWouldHaveFilled. Two collectors
+// write the repositories seen through contributions: the commit search
+// leaves a stub for one it saw a commit in, and the contributions cross
+// check adds one the year walk never named.
+//
+// The unit named only the first, so a cross check that failed left the
+// section short and nothing said so. Counting the year walk's own rows as
+// standing for the section made it worse: the cross check adds exactly the
+// repositories those rows do not name.
+//
+// BOTH scans gap here on purpose. One scan gapping raises the drift caveat,
+// which quotes the warning whatever this section decides, so it cannot tell
+// the fix from its absence. Two scans gapping is silent there, and the
+// section's own verdict is the only thing left to say so.
+func TestAContributionsGapIsNotHiddenByTheRowsItWouldHaveFilled(t *testing.T) {
+	const fell = "repositoriesContributedTo cross check failed, the repository list is the year walk alone"
+	from, to := pair()
+	warn(from, "contribs", fell)
+	warn(to, "contribs", fell)
+	res := Compare(from, to)
+
+	if got := statusOf(res, unitSeenRepos.id); got != StatusNotCompared {
+		t.Errorf("a section both scans gapped on was reported %q, want %q", got, StatusNotCompared)
+	}
+	if contains(res.Identical(), unitSeenRepos.label) {
+		t.Errorf("an uncollected section was listed as compared and identical: %v", res.Identical())
+	}
+	doc := markdown(t, res)
+	if !strings.Contains(doc, "cross check failed") {
+		t.Errorf("the collector's own words are nowhere in the comparison: %s", doc)
+	}
+}
+
+// TestTheRowsStillStandForTheSectionWhenNothingFellShort is the other half:
+// the stand in is only withdrawn by a gap. A scan that walked its years
+// cleanly holds those repositories in another form, and a line about them
+// going missing would be in every comparison.
+func TestTheRowsStillStandForTheSectionWhenNothingFellShort(t *testing.T) {
+	from, to := pair()
+	res := Compare(from, to)
+	if c := caveatFor(res, unitSeenRepos.id); c != nil {
+		t.Errorf("a clean scan was told its contributed repositories went uncollected: %+v", c)
+	}
+	if got := statusOf(res, unitSeenRepos.id); got == StatusNotCompared {
+		t.Errorf("a clean scan's contributed repositories were reported %q", got)
+	}
+}
